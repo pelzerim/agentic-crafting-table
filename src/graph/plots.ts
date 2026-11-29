@@ -60,12 +60,26 @@ function clusters(members: readonly PlotBox[], reach: (a: PlotBox, b: PlotBox) =
 }
 const bySize = (a: readonly PlotBox[], b: readonly PlotBox[]) => b.length - a.length || a[0].id.localeCompare(b[0].id);
 
-/** The groups of members a plot is painted as, largest first: linked members a
- * little apart share one patch, so a plot reads as one field; only members
- * further than PLOT_BRIDGE from the rest get a patch of their own, so a long link
- * never paints over unrelated cards. */
+/** The groups of members that sit close together, largest first: members a little
+ * apart share one patch; members further than PLOT_BRIDGE from the rest get one
+ * of their own. The map rounds its ground around each patch and fills the area
+ * between them (`plotSpan`). */
 export function plotPatches(boxes: readonly PlotBox[]) {
   return clusters(boxes, () => PLOT_BRIDGE).sort(bySize);
+}
+/** The whole area a plot's members span: the convex outline around every member's footprint and `margin`, clockwise from
+ * the top left on screen. A plot whose members sit far apart is painted as this one ground, so nothing dark lies between
+ * them; what else lies inside is on the plot's ground too. */
+export function plotSpan(boxes: readonly PlotBox[], margin: number): { x: number; y: number }[] {
+  const corners = boxes.flatMap(box => { const w = box.width / 2 + margin, h = box.height / 2 + margin; return [{ x: box.x - w, y: box.y - h }, { x: box.x + w, y: box.y - h }, { x: box.x + w, y: box.y + h }, { x: box.x - w, y: box.y + h }]; })
+    .sort((a, b) => a.x - b.x || a.y - b.y);
+  if (corners.length < 3) return corners;
+  const turn = (o: { x: number; y: number }, a: { x: number; y: number }, b: { x: number; y: number }) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+  const chain = (points: readonly { x: number; y: number }[]) => { const kept: { x: number; y: number }[] = []; for (const point of points) { while (kept.length > 1 && turn(kept[kept.length - 2], kept[kept.length - 1], point) <= 0) kept.pop(); kept.push(point); } kept.pop(); return kept; };
+  const outline = [...chain(corners), ...chain([...corners].reverse())];
+  const first = outline.reduce((best, point, index) => point.y < outline[best].y || point.y === outline[best].y && point.x < outline[best].x ? index : best, 0);
+  const rotated = [...outline.slice(first), ...outline.slice(0, first)];
+  return turn(rotated[0], rotated[1], rotated[2]) < 0 ? [rotated[0], ...rotated.slice(1).reverse()] : rotated;
 }
 
 interface PlotGroup { ids: string[]; linked: boolean; pinned?: string }

@@ -15,6 +15,7 @@ import webLink from '../items/web-link/renderer.ts';
 import textFile from '../items/text-file/renderer.ts';
 import githubIssue from '../items/github-issue/renderer.ts';
 import video from '../items/video/renderer.ts';
+import advent from '../items/advent/renderer.ts';
 
 export const bundledRendererModules: Readonly<Record<string, RendererModule>> = {
   'agent.session': agentSession,
@@ -32,4 +33,5 @@ export const bundledRendererModules: Readonly<Record<string, RendererModule>> = 
   'workspace.text': textFile,
   'github.issue': githubIssue,
   'workspace.video': video,
+  'advent': advent,
 };

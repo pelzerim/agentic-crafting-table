@@ -1,0 +1,498 @@
+/* Queued messages for an agent (QUEUE-02, -03): a corner control in the view's bottom gutter and its popover. */
+
+.native-terminal[data-agent-messages] {
+  position: relative;
+}
+
+/* The gutter holds the whole control in every state of the view: it sits across from the resize grip and never covers
+   the terminal. */
+.agent-messages-gutter {
+  flex: none;
+  height: 26px;
+  display: flex;
+  align-items: center;
+}
+
+.agent-messages-button {
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--act-ink-faint);
+  font: var(--act-fs-meta)/1 var(--act-font-ui);
+  clip-path: var(--act-shape-control);
+  cursor: pointer;
+}
+
+.agent-messages-button svg {
+  width: 12px;
+  height: 12px;
+  flex: none;
+}
+
+.agent-messages-button:hover,
+.agent-messages-button[data-queued] {
+  background: var(--act-control);
+  color: var(--act-ink-soft);
+  border-color: var(--act-line-control);
+}
+
+.agent-messages-button[aria-expanded=true] {
+  background: var(--act-selected);
+  color: var(--act-ink-on-selected);
+  border-color: var(--act-line-accent);
+}
+
+.agent-messages-button:focus-visible {
+  outline: 0;
+  box-shadow: inset 0 0 0 2px var(--act-focus);
+}
+
+.agent-messages-count {
+  font: 600 var(--act-fs-meta)/1 var(--act-font-mono);
+}
+
+.agent-messages-armed {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--act-pending);
+}
+
+.agent-messages-armed[data-held] {
+  color: var(--act-ink-faint);
+}
+
+.agent-messages-armed svg {
+  width: 8px;
+  height: 8px;
+}
+
+.agent-messages-editor {
+  position: absolute;
+  left: 0;
+  bottom: 30px;
+  z-index: 5;
+  width: 420px;
+  max-width: calc(100% - 8px);
+  max-height: min(420px, calc(100% - 24px));
+  display: flex;
+  flex-direction: column;
+  background: var(--act-raised);
+  color: var(--act-ink);
+  border: 1px solid var(--act-line-strong);
+  box-shadow: 0 6px 14px var(--act-shade-soft);
+  font-size: var(--act-fs-ui);
+}
+
+.agent-messages-editor svg {
+  width: 8px;
+  height: 8px;
+  flex: none;
+}
+
+.agent-messages-head {
+  flex: none;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 6px 0 10px;
+  border-bottom: 1px solid var(--act-line);
+}
+
+.agent-messages-head > svg {
+  width: 12px;
+  height: 12px;
+}
+
+.agent-messages-head h4 {
+  margin: 0;
+  font-size: var(--act-fs-body);
+  font-weight: 600;
+  color: var(--act-ink-bright);
+  white-space: nowrap;
+}
+
+.agent-messages-head-count {
+  flex: 1;
+  font: 600 var(--act-fs-meta)/1 var(--act-font-mono);
+  color: var(--act-ink-faint);
+}
+
+.agent-messages-order {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--act-fs-meta);
+  color: var(--act-ink-dim);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.agent-messages-order input {
+  appearance: none;
+  position: relative;
+  width: 26px;
+  height: 14px;
+  margin: 0;
+  background: var(--act-control);
+  border: 1px solid var(--act-line-control);
+  clip-path: var(--act-shape-control);
+  cursor: pointer;
+}
+
+.agent-messages-order input::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 8px;
+  height: 8px;
+  background: var(--act-ink-faint);
+}
+
+.agent-messages-order input:checked {
+  background: var(--act-accent-bg);
+  border-color: var(--act-line-accent);
+}
+
+.agent-messages-order input:checked::after {
+  left: 14px;
+  background: var(--act-accent);
+}
+
+.agent-messages-order input:focus-visible {
+  outline: var(--act-focus-ring);
+  outline-offset: 1px;
+}
+
+.agent-messages-main {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.agent-messages-banner,
+.agent-messages-error {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+  margin: 8px 10px 0;
+  padding: 6px 8px;
+  font-size: var(--act-fs-meta);
+  line-height: 1.35;
+  background: var(--act-sunken);
+  color: var(--act-ink-dim);
+  border: 1px solid var(--act-line);
+}
+
+.agent-messages-banner svg {
+  margin-top: 2px;
+}
+
+.agent-messages-error {
+  color: var(--act-error);
+}
+
+.agent-messages-confirm {
+  margin: 8px 10px 0;
+}
+
+.agent-messages-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 0;
+  padding: 6px 6px 4px;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.agent-messages-empty {
+  padding: 14px 10px;
+  color: var(--act-ink-faint);
+  line-height: 1.4;
+}
+
+.agent-messages-row {
+  display: grid;
+  grid-template-columns: 18px 1fr;
+  gap: 2px 4px;
+  margin-bottom: 2px;
+  padding: 6px 6px 6px 2px;
+  background: var(--act-raised);
+}
+
+.agent-messages-row:hover,
+.agent-messages-row:focus-within {
+  background: var(--act-hover);
+  box-shadow: inset 0 0 0 1px var(--act-todo-hover-line);
+}
+
+.agent-messages-row[data-state=armed],
+.agent-messages-row[data-state=countdown] {
+  box-shadow: inset 2px 0 0 var(--act-pending);
+}
+
+.agent-messages-row[data-state=armed]:is(:hover, :focus-within),
+.agent-messages-row[data-state=countdown]:is(:hover, :focus-within) {
+  box-shadow: inset 2px 0 0 var(--act-pending), inset 0 0 0 1px var(--act-todo-hover-line);
+}
+
+.agent-messages-row[data-state=failed] {
+  box-shadow: inset 2px 0 0 var(--act-error);
+}
+
+.agent-messages-row[data-dragging] {
+  background: var(--act-selected);
+  box-shadow: inset 0 0 0 1px var(--act-accent);
+}
+
+.agent-messages-grip {
+  grid-row: 1 / span 2;
+  align-self: start;
+  width: 18px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--act-ink-faint);
+  cursor: grab;
+  touch-action: none;
+}
+
+.agent-messages-grip:hover {
+  color: var(--act-ink-soft);
+}
+
+.agent-messages-grip:focus-visible,
+.agent-messages-text:focus-visible,
+.agent-messages-action:focus-visible,
+.agent-messages-icon:focus-visible {
+  outline: var(--act-focus-ring);
+  outline-offset: -2px;
+}
+
+.agent-messages-text {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin: 0;
+  padding: 2px 4px;
+  border: 0;
+  background: transparent;
+  color: var(--act-ink);
+  font: var(--act-fs-ui)/1.4 var(--act-font-ui);
+  text-align: left;
+  white-space: pre-wrap;
+  word-break: break-word;
+  cursor: text;
+}
+
+.agent-messages-text:hover:not(:disabled) {
+  background: var(--act-control);
+}
+
+.agent-messages-edit,
+.agent-messages-compose textarea {
+  width: 100%;
+  padding: 4px 6px;
+  font: var(--act-fs-ui)/1.4 var(--act-font-ui);
+  background: var(--act-sunken);
+  color: var(--act-ink);
+  border: 1px solid var(--act-line-control);
+}
+
+.agent-messages-edit {
+  min-height: 54px;
+  resize: vertical;
+  border-color: var(--act-line-accent);
+}
+
+.agent-messages-edit:focus,
+.agent-messages-compose textarea:focus {
+  outline: 2px solid var(--act-focus);
+  outline-offset: -2px;
+}
+
+.agent-messages-foot {
+  grid-column: 2;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 3px;
+  padding-left: 4px;
+}
+
+/* The cue takes what the actions leave and is cut; its full text is its tooltip. */
+.agent-messages-cue {
+  flex: 1 1 0;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--act-fs-meta);
+  line-height: 1.3;
+  color: var(--act-ink-faint);
+}
+
+.agent-messages-cue > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-messages-row:is([data-state=armed], [data-state=countdown]) .agent-messages-cue {
+  color: var(--act-pending);
+}
+
+.agent-messages-row[data-state=armed][data-held] .agent-messages-cue {
+  color: var(--act-ink-dim);
+}
+
+.agent-messages-row[data-state=failed] .agent-messages-cue {
+  color: var(--act-error);
+}
+
+.agent-messages-row[data-state=sending] .agent-messages-cue {
+  color: var(--act-accent);
+}
+
+.agent-messages-action,
+.agent-messages-icon {
+  flex: none;
+  height: 24px;
+  min-width: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 0 5px;
+  border: 1px solid var(--act-line-control);
+  background: var(--act-control);
+  color: var(--act-ink-soft);
+  font: var(--act-fs-meta)/1 var(--act-font-ui);
+  white-space: nowrap;
+  clip-path: var(--act-shape-control);
+  cursor: pointer;
+}
+
+.agent-messages-action:hover:not(:disabled),
+.agent-messages-icon:hover:not(:disabled) {
+  background: var(--act-control-hover);
+  color: var(--act-ink-bright);
+}
+
+.agent-messages-action:disabled,
+.agent-messages-icon:disabled {
+  opacity: .45;
+  cursor: not-allowed;
+}
+
+.agent-messages-action[aria-pressed=true] {
+  background: var(--act-pending-bg);
+  border-color: var(--act-pending-line);
+  color: var(--act-pending);
+}
+
+.agent-messages-action[data-primary] {
+  background: var(--act-accent);
+  border-color: var(--act-accent);
+  color: var(--act-ink-on-accent);
+  font-weight: 600;
+}
+
+.agent-messages-icon {
+  width: 24px;
+  padding: 0;
+  background: transparent;
+  border-color: transparent;
+  color: var(--act-ink-faint);
+}
+
+.agent-messages-delete {
+  opacity: 0;
+}
+
+.agent-messages-row:is(:hover, :focus-within) .agent-messages-delete:not(:disabled) {
+  opacity: 1;
+}
+
+.agent-messages-compose {
+  flex: none;
+  display: grid;
+  gap: 6px;
+  padding: 8px 10px 10px;
+  border-top: 1px solid var(--act-line);
+  background: var(--act-panel);
+}
+
+.agent-messages-compose textarea {
+  min-height: 52px;
+  max-height: 140px;
+  resize: none;
+}
+
+.agent-messages-compose textarea::placeholder {
+  color: var(--act-ink-faint);
+}
+
+.agent-messages-compose-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.agent-messages-keys {
+  margin-right: auto;
+  font-size: var(--act-fs-meta);
+  color: var(--act-ink-faint);
+}
+
+.agent-messages-compose-actions svg[data-glyph=plus] {
+  width: 12px;
+  height: 12px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .agent-messages-editor {
+    animation: agent-messages-open .12s ease-out;
+  }
+
+  @keyframes agent-messages-open {
+    from { opacity: 0; transform: translateY(4px); }
+  }
+}
+
+/* The card mark (QUEUE-13): the queue mark and count, in the pending tone while a message is armed. */
+.item-indicators .card-agent-messages {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--act-ink-dim);
+}
+
+.item-indicators .card-agent-messages[data-armed] {
+  color: var(--act-pending);
+}
+
+.item-indicators .card-agent-messages svg {
+  width: 8px;
+  height: 8px;
+}
+
+/* A card in Needs me speaks in amber: the mark there stays neutral, so the pending tone is never read as amber. */
+.map-card[data-tier] .item-indicators .card-agent-messages,
+.map-card[data-tier] .item-indicators .card-agent-messages[data-armed] {
+  color: var(--act-ink-dim);
+}

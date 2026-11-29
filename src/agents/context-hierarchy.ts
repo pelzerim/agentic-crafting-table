@@ -94,3 +94,27 @@ export function contextHierarchy(state: WorkspaceState, agentId: string, registr
     omittedItems: included.size - entries.length,
     scope: 'Entries are items connected to this agent, directly or through other connected items. projectItems are other members of its project, as brief background only. Parent/depth is display order; links retain their original direction and meaning. A blocks link means its source must be finished first: facts.blockedBy lists an entry’s blockers (resolved ones marked), facts.blocks what waits on it. Archived and Undermap items are excluded; done items remain marked. Other project membership is not traversed.' };
 }
+
+/** The hierarchy of an agent on a box (BOX-MCP-04): what the person's own links reach, as for any agent, and from the
+ * links a box agent saved only the item at their other end, listed by its title and summary, without facts and without
+ * going further. `boxOnly` names those items, whose content is never loaded. */
+export function boxAgentHierarchy(state: WorkspaceState, agentId: string, registry: ResourcePluginRegistry) {
+  const trusted = contextHierarchy({ ...state, links: state.links.filter(link => !link.addedFromBox) }, agentId, registry);
+  const listed = new Set(trusted.entries.flatMap(entry => [entry.nodeId, ...(entry.resourceId ? [`resource:${entry.resourceId}`] : [])]));
+  const resources = new Map(state.resources.map(resource => [resource.id, resource]));
+  const away = (node: Node) => Boolean(node.archivedAt || node.belowAt || state.nodes.find(other => other.id === node.projectId)?.archivedAt);
+  const boxLinks = state.links.filter(link => link.addedFromBox && (link.sourceId === agentId || link.targetId === agentId));
+  const ends: ContextEntry[] = [];
+  for (const link of boxLinks) {
+    const node = state.nodes.find(candidate => candidate.id === (link.sourceId === agentId ? link.targetId : link.sourceId));
+    if (!node || node.id === agentId || away(node) || listed.has(node.id) || (node.resourceId && listed.has(`resource:${node.resourceId}`))) continue;
+    listed.add(node.id); if (node.resourceId) listed.add(`resource:${node.resourceId}`);
+    ends.push({ nodeId: node.id, ...(node.resourceId ? { resourceId: node.resourceId } : {}), depth: 0, title: node.title.slice(0, 160), type: resources.get(node.resourceId ?? '')?.pluginId ?? 'project',
+      summary: node.summary.slice(0, 240), activity: node.activity, attention: node.attention, done: Boolean(node.completedAt), facts: {} });
+  }
+  const endIds = new Set(ends.map(entry => entry.nodeId));
+  const links = boxLinks.filter(link => endIds.has(link.sourceId) || endIds.has(link.targetId))
+    .map(link => ({ id: link.id, sourceId: link.sourceId, targetId: link.targetId, kind: link.kind, label: link.label.slice(0, 120) }));
+  return { hierarchy: { ...trusted, entries: [...trusted.entries, ...ends].slice(0, MAX_CONTEXT_ITEMS), links: [...trusted.links, ...links],
+    projectItems: trusted.projectItems.filter(item => !endIds.has(item.nodeId)) }, boxOnly: endIds };
+}

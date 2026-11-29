@@ -1,7 +1,7 @@
 import { PLUGIN_API, parsePluginManifest } from '../../packages/plugin-sdk/manifest.ts';
 import { ResourceViewRegistry } from './views.ts';
 import type { ResourcePluginRegistry } from './registry.ts';
-import { bundledPackages } from './bundled/packages.generated.ts';
+import { bundledPackages } from './bundled/packages.ts';
 import { bundledRendererModules } from './bundled/renderer.generated.ts';
 import { activateInstalledRenderers } from './installed.client.ts';
 

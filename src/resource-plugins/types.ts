@@ -56,6 +56,9 @@ export interface ResourceAppearance {
   /** The card face is the item's text on a paper tile; `paperField` names the
    * optional paper colour. Colour is decoration and never encodes status. */
   paper?: { textField: string; paperField?: string };
+  /** The card is the type's map view (`ResourcePluginViews.mountNode`) alone, on no card face, title or summary: an object
+   * standing on the map. It selects, moves, links and opens like any card, and is an icon tile at icon zoom. */
+  sprite?: boolean;
   tone: 'neutral' | 'mint' | 'teal' | 'violet' | 'blue' | 'rose' | 'stone' | 'copper';
   shape: 'rounded' | 'folder' | 'terminal' | 'branch' | 'document' | 'server' | 'ticket' | 'artifact';
 }
@@ -203,6 +206,11 @@ export interface ResourcePluginDefinition {
   /** Account adapter used for authenticated content. No credentials in records. */
   connectionProvider?: string;
   migrations?: readonly ResourceDataMigration[];
+  /** The Advent gift that brings this type (ADVENT-G4): the window offers the type and draws its items only while that
+   * gift is in effect, and keeps them as they are otherwise. The service and agents treat the type like any other. */
+  advent?: { gift: string };
+  /** The map menu offers archiving an item of this type under this label, such as Remove sled. */
+  archiveLabel?: string;
   validateData: (data: JsonObject) => boolean;
 }
 
@@ -330,6 +338,18 @@ export interface MountedResourceView {
 }
 
 export interface AgentPromptStatus { state: 'none' | 'queued' | 'acknowledged' | 'unavailable'; message: string }
+export interface AgentGoalLimits { iterations: number; hours: number; repeats: number }
+/** An agent's goal as its item keeps it: no check output beyond the last line. */
+export interface AgentGoalView {
+  state: 'proposed' | 'running' | 'paused' | 'met' | 'stopped'; text: string; check: string[]; timeoutSeconds?: number; iterations: number; limits: AgentGoalLimits;
+  /** Paused because the person stopped its agent. */
+  agentStopped?: boolean;
+  stopReason?: 'iterations' | 'hours' | 'repeats' | 'person' | 'not-continued' | 'replaced' | 'agent-errors' | 'not-responding';
+  lastCheck?: { exitCode: number | null; timedOut: boolean; at: string; line?: string };
+  /** A turn end not checked yet because the agent's own background work still runs. */
+  waitingFor?: { since: string; tasks: { type: string; label?: string }[] };
+}
+export interface AgentGoalInput { text: string; check: string[]; limits: AgentGoalLimits }
 export interface NativeTerminalOptions {
   resume?(): Promise<void>; resumeLabel?: string; resumeWhenStopped?: boolean; launchLabel?: string;
   /** Replaces `launchLabel` as it changes, such as the model and effort an agent runs on now (AGENT-04b). Returns the unsubscribe. */
@@ -349,6 +369,15 @@ export interface NativeTerminalOptions {
   /** Keep the session controls above the terminal instead of in the expanded frame's title bar. */
   inlineToolbar?: boolean;
   prompt?(operation: 'queue' | 'status'): Promise<AgentPromptStatus>;
+  /** Reads, sets and stops the agent's goal; absent for agents whose turns the table cannot see. */
+  goal?: { read(): Promise<AgentGoalView | undefined>; set(input: AgentGoalInput): Promise<unknown>; confirm(): Promise<unknown>; resume(): Promise<unknown>; stop(): Promise<unknown> };
+  /** Runs the item's `agent.messages` operation (QUEUE-01); absent for agents whose turns the table cannot see. */
+  messages?: { run(input: JsonObject): Promise<JsonValue | void> };
+  /** The box the agent runs on: its menu entries, progress and forms join the view (BOX-MAP-03). */
+  boxId?: string;
+  /** The agent waits for its box (no session yet): the view shows the box's progress and no terminal, until it launches. */
+  awaitingBox?: boolean;
+  observeAwaitingBox?(listener: (awaiting: boolean) => void): () => void;
 }
 
 export interface RelatedResourceItem {
@@ -440,8 +469,9 @@ export interface ResourceMenuGroup {
 }
 
 /** `irreversible` lists Cancel first with focus and asks again before applying a picked option.
- * With `pickConfirms`, the loaded prompt is that question and picking an option answers it. */
-export interface ChoiceSource { load: string; apply: string; loadingLabel?: string; runtime?: string; irreversible?: boolean; pickConfirms?: boolean }
+ * With `pickConfirms`, the loaded prompt is that question and picking an option answers it.
+ * `dismissLabel` names the way out when “Cancel” would read as the action itself. */
+export interface ChoiceSource { load: string; apply: string; loadingLabel?: string; runtime?: string; irreversible?: boolean; pickConfirms?: boolean; dismissLabel?: string }
 /** Map nodes/links to highlight while an option is hovered. */
 export interface ChoiceHighlight { nodes: string[]; links: string[] }
 /** One answer of a confirmation's pick: its `plan` lines and `foot` say what confirming with it will do. */

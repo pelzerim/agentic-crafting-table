@@ -21,7 +21,8 @@ export function rolloutFixture() {
   ];
   let gates: RolloutGate[] = [], code = 200, headers: Record<string, string> = {}, noRuns = false;
   const queue: QueueFixture = { runs: [], successes: [], pulls: {}, merged: {}, jobs: {}, gates: {} };
-  const approvals: { path: string; environmentIds: number[] }[] = [];
+  const approvals: { path: string; environmentIds: number[] }[] = [], cancels: string[] = [];
+  let cancelReply: (() => { status: number; body: unknown; headers?: Record<string, string> }) | undefined;
   let approvalReply: (() => { status: number; body: unknown; headers?: Record<string, string> }) | undefined;
   const paths: string[] = [], accounts = [{ id: 'github-fixture', providerId: 'github', account: 'fixture-user', enabled: true, isDefault: true }];
   const connections = new ProviderConnections(() => accounts, [{ id: 'github', name: 'GitHub', setupHint: 'Fixture account', accounts: async () => [{ id: 'fixture-user', label: 'fixture-user', active: true, available: true, credentialSource: 'fixture' }] }]);
@@ -49,9 +50,16 @@ export function rolloutFixture() {
     if (!gates.length) { run.status = 'in_progress'; jobs = jobs.map(job => job.status === 'waiting' ? { ...job, status: 'in_progress' } : job); }
     // GitHub returns the created deployments; `environment` is the environment name.
     return { status: 200, body: approved.map(gate => ({ id: 1000 + gate.environment.id, sha: run.head_sha, ref: run.head_branch, task: 'deploy', environment: gate.environment.name, original_environment: gate.environment.name, created_at: '2026-09-29T20:00:00Z' })), headers: new Headers() };
+  }, async cancelRun(target: { owner: string; repo: string; runId: number }, signal: AbortSignal) {
+    signal.throwIfAborted(); cancels.push(`/repos/${target.owner}/${target.repo}/actions/runs/${target.runId}/cancel`);
+    const custom = cancelReply?.();
+    if (custom) return { status: custom.status, body: custom.body, headers: new Headers(custom.headers) };
+    run = { ...run, status: 'completed', conclusion: 'cancelled' }; gates = [];
+    jobs = jobs.map(job => job.status === 'completed' ? job : { ...job, status: 'completed', conclusion: 'cancelled' });
+    return { status: 202, body: {}, headers: new Headers() };
   } };
   const client = new GitHubRolloutClient(transport, Date.now, { pulls: new Map(), durations: new Map() });
-  return { client, transport, paths, accounts, connections, approvals, queue, replyToApproval(reply: typeof approvalReply) { approvalReply = reply; },
+  return { client, transport, paths, accounts, connections, approvals, cancels, queue, replyToApproval(reply: typeof approvalReply) { approvalReply = reply; }, replyToCancel(reply: typeof cancelReply) { cancelReply = reply; },
     /** GitHub stops answering reads until the returned function is called. */
     hold() { let release = () => {}; held = new Promise<void>(resolve => { release = resolve; }); return () => { held = undefined; release(); }; },
     get run() { return run; }, set run(value) { run = value; }, get jobs() { return jobs; }, set jobs(value) { jobs = value; },

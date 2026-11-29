@@ -228,5 +228,9 @@
 .settings-editor .plugin-contributions [data-change=removed]{color:var(--act-error)}
 .settings-editor .plugin-review .settings-confirm-actions{justify-content:flex-end}
 .settings-editor .settings-confirm select{margin-left:8px}
+.settings-editor .secret-source{display:grid;gap:8px;padding:8px 12px}
+.settings-editor .secret-source label{display:grid;gap:3px;font-size:var(--act-fs-ui);color:var(--act-ink-soft)}
+.settings-editor .secret-source textarea{font-family:var(--act-font-mono)}
+.settings-editor .secret-grant{display:inline-flex;align-items:center;gap:4px;margin-right:10px}
 .settings-editor .plugin-review button[data-solid]:not(:disabled){background:var(--act-accent);color:var(--act-ink-on-accent);border:0;border-image:none;font-weight:var(--act-fw-strong)}
 .plugin-view-error{margin:0;padding:10px 12px;color:var(--act-error);background:var(--act-error-bg);font-size:var(--act-fs-ui)}

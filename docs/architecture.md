@@ -77,6 +77,239 @@ enough runtime identity to reconnect after a service restart. SQLite stores the
 durable session registry; runtime processes are reconciled with it on startup.
 Keep this small: no distributed scheduler is needed.
 
+Several supervisors (BOX-RUNTIME-01): the local one, started on demand from the app's
+data folder, and others that are already running and reached by a socket and token,
+such as a supervisor on another machine whose socket is forwarded here.
+`SupervisorRouter` (`packages/session-runtime/supervisors.ts`) holds one connection per
+supervisor id and answers the calls a single connection answers: a call naming a
+session goes to that session's supervisor, a session list joins every connected
+supervisor's list, everything else goes to the local one. The workspace service's
+`SessionCoordinator` binds each launch to its supervisor and saves a non-local id in
+the launch job's arguments (`supervisorId`), which is where a session's supervisor
+identity is persisted; after a restart the router finds it there. The window's main
+process asks the workspace service once per session (`sessions.supervisor`), which
+answers the id and, for a connected non-local supervisor, its address, and routes the
+terminal calls and wake-ups the same way (`apps/desktop/session-router.ts`). The
+address includes the supervisor's token, so any client holding the workspace token can
+read it, as it can already control every session.
+
+Hook journal (BOX-RUNTIME-03): a hook command started with `--supervisor` reports to
+its machine's supervisor (`hooks.report`), which journals the event in
+`supervisor.sqlite` (`hook_events`, sequence `AUTOINCREMENT`) and tells subscribed
+readers. The workspace service's `JournaledHookReader` reads from the acknowledged
+sequence (`hooks.read`), hands each event to the agent hook handler, then
+acknowledges it (`hooks.acknowledge`, which deletes it). Polling reconnects a dropped
+connection. The cursor lives on the supervisor, so a restarted workspace service
+continues where it acknowledged; an event handled but not yet acknowledged when the
+workspace service dies is handled again (the reader remembers handled sequences only
+in memory). Unacknowledged events are capped at 10,000, oldest dropped; the journal
+remembers the highest dropped sequence and the reader logs that range as a gap once. Hook replies
+cannot wait for the workspace service, which may be asleep: the reader holds the
+handler's answer to a prompt hook on the supervisor (`hooks.reply`), and that
+session's next prompt hook prints it, once. A reply for the very first prompt hook has
+to be held at launch (still open). A launch prepared for a box (BOX-RUNTIME-02,
+`prepareClaude` with the item's `runsOn`) names only box paths and carries its files
+(`LaunchRequest.files`), which the box supervisor writes in `agent-launches/<session id>`;
+`AgentCoordinator` keeps `runsOn` through resume and conversation switches and writes a
+followed conversation on the box through `conversations.follow`. The standalone build (`dist/supervisor-node/`, BOX-RUNTIME-04) carries
+the supervisor, its native process owner and the hook command, with a manifest naming
+the protocol number `hello` answers.
+
+Goals (BOX-GOAL-01 … -09): the supervisor runs every goal of its sessions in a
+`GoalLoop` (`packages/session-runtime/goals.ts`) and journals them in
+`supervisor.sqlite` (`goals`, `goal_journal`; each change takes the next revision).
+A goal belongs to an item and acts on its session's process. Turn signals reach the loop
+by one path per source: Claude hooks reported to the supervisor (`hooks.report` from a
+box, `goals.signal` from a local hook, which gets the local supervisor's folder as its
+last argument and still reports to the workspace service), and Codex's native status
+inside the supervisor. The loop types its instruction into the PTY as `promptAgent` does
+(`prompt-input.ts`: the request typed, the details pasted, then Enter). A process that
+ends is started again under the same session id (`relaunch` in `supervisor.ts`) from
+`continuationLaunch`: the launch's `continueArgs`, which `prepareClaude` records, or the
+Codex thread the session reached; the session shows `starting`, never `exited`, so the
+workspace service starts no second process. A stop through the supervisor's
+`sessions.stop` or an archive marks the goal so its process is not continued; the
+supervisor's own shutdown does not, so a restarted supervisor continues it. The
+workspace service reads each supervisor's goals with a `GoalReader` (`goals.list` from
+the last revision applied, `goals.subscribe` notices, a poll) and `GoalCoordinator`
+(`packages/workspace-service/goals.ts`) writes the item's `goal` data and attention;
+`agent.goal` and the MCP goal tools go through it. A goal an agent sets on a session that
+asks before acting is `proposed` (BOX-GOAL-10) and runs nothing until the person accepts
+it (`goals.confirm`, window only), because its check runs commands as the person outside
+the agent's permission mode; the launch property `withoutPermissionPrompts` (read from
+the journaled launch request) lets it start at once. A goal keeps a `generation` per
+process it acts on and drops an instruction made for another; an instruction with no
+`working` signal within 60 s is typed once more, then the goal stops. Error ends and
+deaths back off (`FAILURE_BACKOFF_MS`) before the loop checks or relaunches, and three
+error ends in a row stop the goal. The person's stop (`sessions.stop`, or an end within
+five seconds of their typing) pauses it until the next launch or `goals.resume`. Hours run
+on `performance.now()` within a run; the elapsed time is noted each minute without a new
+revision (`noteGoalElapsed`) and the wall-clock gap across a restart is added, never
+negative. A record
+the coordinator refuses (`GOAL_REFUSED`: malformed, or a session bound elsewhere) is
+logged and passed over; any other failure is read again. A check's result is dropped
+when the goal moved, was instructed or awaits a new process meanwhile; an instruction
+that could not be typed is not counted and waits for `ready`. A failed turn
+(StopFailure) pauses the goal; no-progress compares outputs with their numbers
+replaced; hooks report the conversation they follow, which a continued Claude process
+resumes.
+
+Queued messages (QUEUE-01 … -13): the supervisor's one entry for turn signals,
+`turnSignal` in `supervisor.ts`, feeds each signal to the `GoalLoop` and records the
+session's last one on its record as `turn` (`nextTurn` in `goals.ts`: signal, a sequence
+counted per session, the time, and how much background work a turn end reported); the
+record also carries `personInputAt`, when the person last typed in its terminal, kept in
+memory. There is no second
+listener: the workspace service reads these fields from the `sessions.list` its
+`SessionCoordinator.monitor` pass already makes each second and hands them to
+`AgentMessageQueues` (`packages/workspace-service/agent-messages.ts`) through
+`onSessionsObserved`. The queue itself lives on this computer only, in host storage
+`host.agent-messages` (collection `queues`, one record per node id: `version`,
+`sendInOrder`, `messages`), read loosely so fields a later build adds are kept; the
+domain edits, states and row cues are pure functions in `packages/core/agent-messages.ts`,
+shared by the service and the renderer. Every send decision is a pure function of the
+queue, the record and what this run of the service has seen
+(`packages/workspace-service/agent-message-sender.ts`: `agentCondition`,
+`observeSession`, `decideSend`, `armedWhileWaiting`), with the clock passed in: a turn
+sequence first seen with the item is a baseline and never sends, so nothing is replayed
+after a restart; a session the item got during this run counts from its start, so a
+Resume's `ready` sends; a box that comes back counts the turn end its supervisor recorded
+meanwhile. A send types through `sessions.input` with `messageInput` (`prompt-input.ts`:
+the first line typed, the rest one bracketed paste, then Enter), without `source: 'user'`,
+so it is never the person's typing; `sendingSince` is written first, so a service that
+stops mid-send leaves a message shown failed "may be partly typed" (`recover`). The
+operation `agent.messages` is `humanOnly` and window-only, denied to box callers; the
+window's snapshot carries per-item counts (`agentMessages`) for the card mark, which the
+MCP `workspace_read` (state only) and a box's read leave out. A box supervisor older than
+the `turn` field reports no turn: its agent's armed messages never go by themselves until
+the box runs the new standalone build; Send now still types them while the item shows the
+agent at its prompt. `nextTurn` keeps a session start inside an open turn out of the record
+(the goal loop keeps its own rule). A countdown is bound in memory to the turn it started on,
+so a new turn ends it. Each key of a send is typed only while the item is still there, not
+archived, with that session; nothing is written for a gone item, and a gone item's record
+is kept `DELETED_QUEUE_KEPT_MS` (ten minutes) before it is removed. Turn ends used and sends
+in flight are also kept per session, so two items on one session type one message per turn.
+
+Secrets (SECRET-01 … -09): `SecretStore` (`packages/workspace-service/secrets.ts`)
+keeps each secret's name, source, note and grants as package storage rows
+(`host.secrets`: `secrets`, `launches` for what an item's last launch got, `requests`,
+`placements` for the project the person last put each agent item in; package ids `host`
+and `host.…` are reserved). A keychain source's value is written with the credential
+store's `writeCommand` (`packages/provider-runtime/keychain.ts`: `security -i` with the
+value as hexadecimal on standard input, `secret-tool store` reading it from standard
+input) and read with its `readArguments`, one trailing line break dropped. A command
+source keeps its program as a full path found when it is added, and runs through
+`runSecretCommand` (no shell, 10 s, 64 KB, its process group ended after it, fixed reasons
+only) once its `confirmation` verifies: an HMAC of the secret id and argv keyed with a
+per-installation key in the keychain (`dev.agentcraftingtable.secret-confirmation`).
+`AgentSecrets` resolves an item's own grants and those of the project the person put it in
+(a `WorkspaceControl.guard` records the person's placements; an item an agent started is
+marked through `placedByAgent`), writes the item's `secrets`, `secret-request` and
+`secrets-project` attention and serves the `secrets` (Settings; `windowOnly`, so the
+service refuses every caller but the window) and `agent.secrets` (the calling agent's own
+item, behind the MCP tools `secrets_list` and `secrets_request`) operations; the window's
+Settings → Secrets page (`secrets-settings.tsx`) uses the first through `runtimeRun`.
+`SessionCoordinator.provideSecrets` runs for `agent.create` and `agent.resume` launches,
+also from launch recovery: it resolves, sends `secrets.provide` to the session's
+supervisor before `sessions.launch`, and records the result, every name "not delivered"
+when the supervisor refused. `resendSecrets(supervisorId?, nodeIds?)` runs for every
+session launched with secrets after each supervisor connect (`SupervisorRouter.onConnect`
+names the supervisor), and for the reached items' sessions only after a change of
+secrets, grants or placements (`AgentSecrets.observe` on each broadcast); each session is
+handled on its own, failures retried after 30 s, requests coalesced. The supervisor keeps
+the sets in a map by session id, sets one on the process `start` spawns (below the
+launch's bindings, which no secret name can take), marks the session `launchedWithSecrets`
+when a set was held at its reservation, and drops it when the session ends for good, its
+first start fails, or no launch claims it within ten minutes (`pruneSecrets`, also at
+start and on every provide). A `relaunch` of such a session without a held set waits in
+`waitingForSecrets` until `secrets.provide` arrives. `keepSecretsInFile` (the standalone
+entry's `--keep-secrets-in-file` argument, which the app never passes; its launcher also
+drops the old `ACT_SUPERVISOR_SECRETS_FILE` variable) adds `secrets.json`, mode 0600,
+created exclusively under a random name in the 0700 folder, synced and renamed, and
+removed when empty. A supervisor's own shutdown keeps the sets of the sessions it stops,
+so its goals continue after the restart.
+
+Remote boxes (BOX-CREATE-*, BOX-CONFIG-*, BOX-COST-01, BOX-SPOT-*, BOX-LINK-*,
+BOX-STATE-01): `packages/remote-boxes` is the only code that names the cloud provider.
+`BoxMachines` (`machines.ts`) is every provider operation a box needs: image id, default
+subnets, the inbound-free security group, launch, listings by tag or id, stop, start,
+terminate, type change, disk attach, detach, delete and growth, spot request cancel, tags,
+remote commands and the ssh proxy command. `CliMachines` implements it with the
+provider's command (`execFile`, no shell, JSON output, the configured profile and region,
+errors classified by code; each call is told to `onCall` first); `FakeMachines` is an
+in-memory account with zones, capacity per type and market, persistent spot requests that
+replace a terminated machine unless cancelled, state changes that complete one listing
+later and failures injected before or after any operation. `BoxCloud` (`lifecycle.ts`)
+holds the box operations over it: create (the launch walk, continued by tag), trust (the
+key in, the host key out, through remote commands), start, stop, resize, set market,
+replace an interrupted machine, move the disk (`MoveState`, saved before each step,
+continued from what exists), grow, terminate and the inventory by tag. `BoxLink`
+(`link.ts`) holds one ssh process per box with backoff and a ready probe on the forwarded
+socket; commands and copies are scripts on standard input over its control connection
+(copies as base64 heredocs). `install.ts` writes the install script and reads its status;
+`idle.ts` and `interruption.ts` are the pure decisions of the box's idle check and stop
+watcher, whose programs (`box/`) the build puts beside the standalone supervisor. The
+supervisor answers `machine.activity` and journals `machine.stopping`
+(`machine_stopping` in `supervisor.sqlite`), which calls `GoalLoop.machineStopping`.
+The bundled package `box` (`src/resource-plugins/items/remote-box`) keeps the records
+(`boxes`, `configuration` in its package storage) in `Boxes` (`boxes.ts`), runs one
+background operation per box, registers each connected box supervisor with
+`SessionCoordinator.addSupervisor` under the box id (address: the forwarded local socket
+and the token read over the link) and removes it when the link is closed for a stop, a
+move or a refused host key. The `box.boxes` operation is `windowOnly` for every operation
+that changes something (`PERSON_ONLY_OPERATIONS`); `windowOnly` takes a list of
+`arguments.operation` values, as `agent.goal` uses for `confirm`. `scripts/box-live.mjs`
+drives the same `Boxes` against a real account for the supervised live run, with its
+records, key and sockets in a folder of its own; `live-run.ts` holds its safety: terminate
+only for a box of its state folder whose resources all carry `act:test=1`, and a sweep
+that removes exactly the resources so tagged, each by its own id. A failed or interrupted
+run closes its links, terminates the boxes it created and lists what is left. Boxes are
+scoped to the installation (`act:installation`, an id in the package's storage) and to the
+profile and account each record keeps. Terminate runs beside a running operation (a second
+key in `Boxes.running`); an operation that ends after its box was terminated has its
+leftovers terminated again. A build prepared beside a busy supervisor is the record's
+`pendingBundle`, switched by `restart` when `liveSessions` answers none.
+The box setup agent (BOX-SETUP-AGENT-*) is driven by `Boxes.followSetupAgent`, run after every
+operation and every refresh: a bring-up failure (create, start, connect; not capacity) not yet
+handed (`lastFailure.count` against the record's `boxSetupAgent.handedFailure`) starts it through
+the `boxSetupAgent` dependency, or is typed into its terminal. The service starts it with the hosted
+launch (`HostedLaunch` with `withoutPermissionPrompts`, `environment` from
+`setup-agent-environment.ts`, which the session protocol's `bindings` allow, and `tools`, which the
+bridge reads as `ACT_TOOLS` and registers alone) and an item `hidden` under "box setup agent". Its
+goal runs on the local supervisor with `/bin/sh` reading the status file the app writes in
+`boxes/setup-<box id>.status`; the goal's end, read through `goals.status`, ends the session as fixed
+or given up. `subnetIds` in the configuration reaches `BoxSpec`; `BoxMachines.namedSubnets` reads the
+subnets and `securityGroup` takes the subnet whose network holds the group. A start needs a typed cause from
+`setupAgentCause` (`packages/remote-boxes/setup-agent.ts`, by `lastFailure.code`: the provider's error code or `TimedOut`)
+and the box's account read again; `followSetupAgent` runs once per box at a time and `refresh` once at a time. The hosted
+launch also sets `providerVariablesFromBindingsOnly`, which the supervisor applies with `withoutProviderVariables`, and
+the item's `resumeAtStartup: false`, which the startup recovery honours for any item. The service's first `start` ends a
+setup agent left at work; `SETUP_AGENT_DEADLINE_MS` ends one the goal never reported. The session protocol's bindings list
+and the supervisor import the provider's variable names from `setup-agent-environment.ts`, a file without imports, so the
+general launch protocol depends on the remote boxes package there.
+
+The person's placement of an agent on a box (BOX-MAP-02) goes through `box.boxes` (`create`
+with an `agent` request, or `place`): `Boxes` records the placement through
+`WorkspaceServices.placements`, and `HostedAgents.place` prepares the Claude launch and
+applies its graph commands under the launch's own command id (`<requestId>:node`), so the
+item is on the map at once and `HostedAgents.launchPlaced` later launches it as the same item
+(the envelope replays). `Boxes.advance`, run after every operation and each minute, moves a
+placed agent on: the setup operation as soon as the box is connected, copying what
+`transferList` (`transfer.ts`) gives for the configuration's `transfer` choices (no per-box
+review; a box session's secrets are its agent's grants, `SessionCoordinator.resolveFor`), the
+setup goal's end read through `goals.status`, the doctor's lines over the link, then the launch. Agent tools on a box (BOX-MCP-01/-03): the box package
+contributes `box_status`, `box_resize`, `box_disk_grow` and `box_idle_set` as plugin MCP tools
+that call `box.boxes` with `own-*` operations and the caller's binding; the service accepts
+them only when the binding's node is the caller and `placements.boxOf` names its box. On each
+connect `Boxes.openTools` opens a `BoxMcpEndpoints` socket in the runtime folder, copies a
+fresh token to the box and asks the link's control master to forward it to
+`~/.act-box/mcp/app.sock` (`BoxLink.forwardToBox`); a box launch names `box-mcp-pipe.cjs` as
+its MCP server, and the endpoint answers an accepted connection with the app's own
+`mcp-bridge.cjs` bound to that item, so MCP transport code has no box branch. The window
+reads the records with `useBoxes` (`box.boxes list`, every four seconds while a box agent is
+on the map, the start form or Settings → Remote boxes is open); `card.ts` and
+`start-form.ts` hold the pure presentation and the start form's request.
+
 Workspace and supervisor connections own their sockets from the initial handshake
 through subscription/initialization and ready state. Closing cancels the pending
 socket and service-start polling, rejects setup and suppresses late ready events.
@@ -503,6 +736,11 @@ four paths. With **Plain colour**, a custom color, a muted project or the Underm
 there is no biome layer for that field and the SVG is the former markup unchanged.
 `ACT_TEST_NEIGHBORHOOD_STYLE` pins the drawn style in test launches only; it
 reaches the renderer in the page address and never changes saved settings.
+`ACT_TEST_ADVENT_DATE` does the same for the Advent calendar's date (`apps/desktop/renderer/advent/advent-date-pin.ts`): a test launch
+without it passes `advent=off` and shows no calendar; outside tests the renderer reads the real clock. The calendar's rules
+are pure functions of that date and the `advent` settings in `packages/core/advent/advent.ts`; the renderer's gift
+(`advent-calendar.tsx`), Settings page (`advent-settings.tsx`) and gifts (Santa hats in the working mark, `snowfall.tsx`)
+read them, and doors are opened through the ordinary settings write.
 
 The `appearance` setting (SETTINGS-APPEARANCE) becomes Electron's
 `nativeTheme.themeSource` in main (`apps/desktop/appearance.ts`), which also picks the
@@ -706,6 +944,47 @@ and applies results through ordinary revisioned commands after checking current
 data/title/lifecycle. No graph or MCP transport branches select a Note provider.
 The `tiny` appearance category uses a 144×32 detailed footprint; `openFromIcon`
 exposes a keyboard-accessible icon button while the rest of the bubble still drags.
+
+### Advent calendar: adding a gift
+
+The calendar's rules are pure functions in `packages/core/advent/advent.ts` (door list, season, grid, Settings summary, map menu,
+Advent Sundays); its state is `settings.advent` (`enabled`, `opened` per season, `switchedOff`, `giftOptions`). On screen,
+everything on screen lives in `apps/desktop/renderer/advent/`: `advent-host.tsx` is the map's one hook into it (`useAdventHost`),
+`advent-calendar.tsx` draws the present and the sheet, `advent-settings.tsx` the Settings page, and `advent-gifts.tsx` holds
+the gift registry, the shared context and the gift window. `ADVENT_CALENDAR_BUILT_IN` switches all of it off; how to remove
+the calendar is in `docs/advent-calendar.md` section 6. A gift plugs in at these seams, with no branch per gift elsewhere:
+
+1. **Door list.** Its entry in `ADVENT_GIFTS` (id, title, one-line description, kind). Set `ready: true` once its goodie is
+   built; until then its door says it arrives in a later build and it has no switch or Start. `inMapMenu: true` gives an
+   appearance gift a ticked row in the map menu's Christmas submenu; the tick is its switch.
+2. **Switch row.** Automatic: every opened, ready appearance gift gets its row in Settings → Advent Calendar. Further
+   switches go in its registry entry's `Settings` component (it receives `advent`, `change` and `disabled`) and keep their
+   values in `advent.giftOptions[id]`.
+3. **Registry entry.** `ADVENT_GIFT_MODULES[id]` in `advent-gifts.tsx` (the map gifts of Days 3, 4, 8, 23, 24 and the
+   greeting come from `WORLD_GIFT_MODULES` in `advent-world.tsx`): `opened` (run once when its door is opened, with the
+   map's `AdventWorld`: its items of a type, the part in view, and the ordinary add, save and move commands), `opensWith`
+   (doors opened first with it), `Door` (controls under its entry in the calendar sheet), `start` (an activity that does
+   its own thing, such as creating a video item; it gets a `GiftStartContext` to read the workspace, apply commands beside
+   the middle of the view and open an item) or `window` (`{ glyph, width?, Body }`, mounted in the shared gift window, one
+   at a time, with focus return; `Body` gets `close`, the calendar's `now` and the gift's `options` with `saveOptions`,
+   which writes `advent.giftOptions[id]` through the settings write path); `UnderCards` (drawn inside the map's viewport
+   over the links and under the cards, in React Flow's edge label layer, like the snow) or `OverMap` (drawn over the map in
+   screen space). The map mounts a layer only while `giftMayDraw` allows it (in effect, on the map, the window shown, no
+   item open). A layer reads `AdventContext` (`advent-scene.ts`): `advent` (the calendar's settings, for its
+   `giftOptions`), `changeAdvent` (writes them; a failed write shows as the map's error), `hideGift(id, title)` (switches the
+   gift off with an Undo toast, like Hide wreath), `world` and `showGreeting`. `Keeper` is mounted while the map shows, in
+   effect or not, with `inEffect`, the `advent` settings and the reminders, so a gift keeps what it made in step with
+   ADVENT-G4 (the cocoa reminder). `reminder` (`{ id, Notice, Row }`) draws a reminder the gift made its own way in the
+   notice and the list while the gift is in effect (`giftReminderArt`).
+4. **Drawing rules.** Code that changes existing drawing (like the Santa hats in the working mark) reads
+   `useAdventGift(id)`: `inEffect`, `mayDraw` (ADVENT-G3/G4, `whileItemOpen` for gifts that show while an item is open) and
+   `still` (reduced motion, ADVENT-G2).
+5. **Colours and glyphs.** `--act-advent-*` tokens (`docs/design-tokens.md`) and the glyphs in `pixel-glyphs.ts`; sprites
+   are letter rows with a token palette (`advent-sprites.ts` shows the pattern).
+6. **Item types** (tree, snowman, sled) are item-type plugins like any other. A type that a gift brings names it in its
+   definition, `advent: { gift }`; the window then offers the type (`offeredItemTypes`) and draws its items
+   (`giftHiddenItems`, applied where the map's nodes are chosen) only while that gift is in effect, and keeps the items
+   as they are otherwise (ADVENT-G4). The service, the MCP tools and the graph treat the type like any other.
 
 ### Plugin packages and host extension points
 

@@ -2,7 +2,7 @@ import { creationConnections, requestConnections } from '../core/resource-creati
 import { randomUUID } from 'node:crypto';
 import { agentLastLine } from '../core/last-line.ts';
 import { redactSecrets } from '../session-runtime/activity-summary.ts';
-import { completionAttention } from '../core/completion-attention.ts';
+import { completionAttention, goalMetSince } from '../core/completion-attention.ts';
 import * as z from 'zod/v4';
 import type { ResourceCreate } from '../core/resource-creation.ts';
 import type { WorkspaceControl, WorkspaceCommand } from '../core/control.ts';
@@ -31,14 +31,27 @@ import { applyAtHead } from './apply-at-head.ts';
 import { pendingName } from './agent-names.ts';
 import { parseClaudeArtifactUrl } from '../../src/resource-plugins/items/claude-artifact/url.ts';
 import { findById } from '../../src/graph/lookup.ts';
+import { BOX_AGENT_EXECUTABLES } from '../remote-boxes/install.ts';
+import type { AgentCapability } from '../session-runtime/agent-plan.ts';
+import type { BoxPlacements } from './box-placements.ts';
+import type { WorkspaceState } from '../core/control.ts';
+
+/** The box an item's agent runs on, from its data; undefined for this computer. */
+const boxOf = (data: Record<string, unknown> | undefined) => typeof data?.runsOn === 'string' && data.runsOn ? data.runsOn : undefined;
+/** What launches the provider's CLI: found on this computer, or the one the base script installed on a box (BOX-RUNTIME-02). */
+async function capabilityFor(provider: unknown, runsOn: string | undefined): Promise<AgentCapability> {
+  if (!runsOn) return agentProvider(provider).probe();
+  if ((provider ?? 'claude') !== 'claude') throw new Error(`${agentProvider(provider).name} does not run on a box yet. Use Claude there.`);
+  return BOX_AGENT_EXECUTABLES.claude;
+}
 
 /** Hooks that say something about the session without being a step of its turn: they are recorded and never change the item's status. */
 const NOTED = ['SubagentStart', 'PreCompact', 'PostCompact', 'PostToolUseFailure', 'PermissionDenied', 'TaskCreated', 'TaskCompleted', 'PostModelSwitch'] as const;
-const hookSchema = z.object({ nodeId: z.string().min(1), processSessionId: z.string().uuid(), nativeSessionId: z.string().uuid(),
+export const hookSchema = z.object({ nodeId: z.string().min(1).max(200), processSessionId: z.string().uuid(), nativeSessionId: z.string().uuid(),
   switched: z.object({ kind: z.enum(['new', 'fork', 'resume']), nativeSessionId: z.string().uuid() }).optional(), endReason: z.string().max(200).optional(),
   observedAt: z.number().int().positive(), event: z.enum(['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PermissionRequest', 'Notification', 'Stop', 'StopFailure', 'SessionEnd', 'SubagentStop', 'SubagentToolUse', 'SubagentToolStart', 'TeammateIdle', ...NOTED]),
   lastMessage: z.string().max(2000).optional(), taskId: z.string().min(1).max(200).optional(), model: z.string().min(1).max(200).optional(), previousModel: z.string().min(1).max(200).optional(), effort: z.string().regex(EFFORT).optional(), interrupt: z.boolean().optional(), worktree: z.boolean().optional(),
-  notificationType: z.string().optional(), toolName: z.string().optional(), recipient: z.string().min(1).max(64).optional(), agentId: z.string().min(1).max(200).optional(), teammate: z.string().min(1).max(200).optional(),
+  notificationType: z.string().max(100).optional(), toolName: z.string().max(500).optional(), recipient: z.string().min(1).max(64).optional(), agentId: z.string().min(1).max(200).optional(), teammate: z.string().min(1).max(200).optional(),
   backgroundTasks: z.array(z.object({ id: z.string().min(1).max(200), type: z.string().max(100), status: z.string().max(100).optional(), name: z.string().min(1).max(64).optional() })).max(100).optional(),
   launched: z.object({ id: z.string().min(1).max(200), kind: z.literal('subagent') }).optional(),
   artifact: z.object({ url: z.string().max(2048).refine(url => Boolean(parseClaudeArtifactUrl(url)), 'Not a claude.ai artifact URL'), title: z.string().trim().min(1).max(200).optional() }).optional(),
@@ -53,6 +66,9 @@ export interface HostedAgents {
   /** Rejects with the reason Claude cannot be started here. */
   ready(): Promise<unknown>;
   launch(request: ResourceCreate, hosted: HostedLaunch): Promise<unknown>;
+  /** Shows an agent the person placed on a box before its box is ready, and launches it later as the same item. */
+  place?(request: ResourceCreate): Promise<void>;
+  launchPlaced?(request: ResourceCreate): Promise<unknown>;
   /** Where a launch without a project folder starts. */
   fallbackDirectory(): string;
 }
@@ -73,6 +89,14 @@ export class AgentCoordinator {
   private quitOnCtrlC = new Set<string>();
   /** Told when a person's session view should follow a switch from one item to another. */
   onSwitched?: (fromNodeId: string, toNodeId: string) => void;
+  /** Where the person placed agent items on boxes; without it no agent launches on a box. */
+  placements?: BoxPlacements;
+  /** Refuses a launch on a box the person did not choose for this item (BOX-RUNTIME-02). */
+  private checkBox(state: WorkspaceState, nodeId: string, data: Record<string, unknown>) {
+    if (!boxOf(data)) return;
+    if (!this.placements) throw new Error('Agents cannot run on a box here.');
+    this.placements.check(state, nodeId, data);
+  }
   constructor(directory: string, options: RuntimeOptions, control: WorkspaceControl, sessions: SessionCoordinator, context: AgentContextCoordinator, changed: () => Promise<void>, observations: Observations) {
     this.directory = directory; this.options = options; this.control = control; this.sessions = sessions; this.context = context; this.changed = changed;
     this.observations = observations;
@@ -217,19 +241,52 @@ export class AgentCoordinator {
       this.resuming.set(key, pending); return pending;
     }
     if (typeof request.data.resumeNodeId === 'string' && request.data.resumeNodeId) return this.resume(request.data.resumeNodeId, request.requestId, request.projectId, request);
-    const provider = agentProvider(request.data.provider), capability = await provider.probe(), state = await this.control.read();
+    const provider = agentProvider(request.data.provider), capability = await capabilityFor(request.data.provider, boxOf(request.data)), state = await this.control.read();
+    this.checkBox(state, request.nodeId, request.data);
     // A launch that names no model, such as one from an agent, gets the provider's current default.
     const model = typeof request.data.model === 'string' && request.data.model.trim() ? request.data.model : (await provider.models()).default;
     return this.sessions.launchPrepared(provider.prepare({ request: { ...request, data: { ...request.data, model } }, state, directory: this.directory, runtime: this.options, capability, fallbackDirectory: this.sessions.fallbackDirectory(), blank }, this.observations.readSettings().value));
   }
   /** A new Claude session whose opening prompt the host built (never the renderer). */
+  /** Shows an agent the person placed on a box that is not ready yet: its item is on the map now, under the launch's own
+   * command id, so `launchPlaced` later starts it as that same item (BOX-MAP-02). */
+  async place(request: ResourceCreate) {
+    const plan = await this.prepareOnBox(request);
+    await applyAtHead(this.control, { commandId: `${plan.requestId}:node`, actor: { kind: 'user', id: 'desktop' }, commands: plan.commands });
+    await this.markAwaitingBox(request.nodeId, true);
+    await this.changed();
+  }
+  async launchPlaced(request: ResourceCreate) {
+    const launched = await this.sessions.launchPrepared(await this.prepareOnBox(request));
+    await this.markAwaitingBox(request.nodeId, false);
+    return launched;
+  }
+  /** An item placed on a box that is not ready has no conversation yet, so nothing resumes it until its launch. */
+  private async markAwaitingBox(nodeId: string, awaiting: boolean) {
+    const state = await this.control.read(), resource = findById(state.resources, findById(state.nodes, nodeId)?.resourceId);
+    if (!resource || Boolean(resource.data.awaitingBox) === awaiting) return;
+    const data = Object.fromEntries(Object.entries(resource.data).filter(([key]) => key !== 'awaitingBox'));
+    await applyAtHead(this.control, { commandId: randomUUID(), actor: { kind: 'user', id: 'desktop' }, commands: [{ type: 'item.update', id: nodeId, data: awaiting ? { ...data, awaitingBox: true } : data }] });
+  }
+  private async prepareOnBox(request: ResourceCreate) {
+    if (!boxOf(request.data)) throw new Error('Only an agent placed on a box is shown before it launches.');
+    const saved = readAgentPlan(this.directory, request.requestId);
+    if (saved) {
+      if (canonical(saved.source) !== canonical({ request })) throw new Error('Agent launch ID was reused with different input');
+      return saved;
+    }
+    const provider = agentProvider(request.data.provider), capability = await capabilityFor(request.data.provider, boxOf(request.data)), state = await this.control.read();
+    this.checkBox(state, request.nodeId, request.data);
+    return provider.prepare({ request, state, directory: this.directory, runtime: this.options, capability }, this.observations.readSettings().value);
+  }
   async launchHosted(request: ResourceCreate, hosted: HostedLaunch) {
     const saved = readAgentPlan(this.directory, request.requestId);
     if (saved) {
       if (canonical(saved.source) !== canonical({ request, hosted })) throw new Error('Agent launch ID was reused with different input');
       return this.sessions.launchPrepared(saved);
     }
-    const provider = agentProvider('claude'), capability = await provider.probe(), state = await this.control.read();
+    const provider = agentProvider('claude'), capability = await capabilityFor('claude', boxOf(request.data)), state = await this.control.read();
+    this.checkBox(state, request.nodeId, request.data);
     return this.sessions.launchPrepared(provider.prepare({ request, state, directory: this.directory, runtime: this.options, capability, hosted }, this.observations.readSettings().value));
   }
   private async importNative(request: ResourceCreate, id: string) {
@@ -245,7 +302,10 @@ export class AgentCoordinator {
       if (isBelow(existing, state.nodes)) throw new Error('Bring this item back from Undermap before resuming it.');
       return this.resume(existing.id, request.requestId, undefined, request);
     }
-    const provider = agentProvider(request.data.provider), native = await provider.resolve(id), capability = await provider.probe();
+    // A conversation on a box is read there; its folder comes with the request that followed it.
+    const runsOn = boxOf(request.data), provider = agentProvider(request.data.provider);
+    this.checkBox(state, request.nodeId, request.data);
+    const native = runsOn ? { nativeSessionId: id, cwd: String(request.data.cwd ?? '') } : await provider.resolve(id), capability = await capabilityFor(request.data.provider, runsOn);
     return this.sessions.launchPrepared(provider.prepare({ request, state, directory: this.directory, runtime: this.options, capability, native }, this.observations.readSettings().value));
   }
   async resume(nodeId: string, requestId: string, projectId?: string, originRequest?: ResourceCreate, continueWork = false) {
@@ -270,9 +330,11 @@ export class AgentCoordinator {
   private async resumeOnce(nodeId: string, requestId: string, projectId?: string, originRequest?: ResourceCreate, continueWork = false) {
     const state = await this.control.read(), node = findById(state.nodes, nodeId), resource = findById(state.resources, node?.resourceId);
     if (!node || !resource || typeof resource.data.nativeSessionId !== 'string') throw new Error('No saved native conversation for this item');
+    if (resource.data.awaitingBox) throw new Error('This agent starts once its box is set up; its view says what the box waits for.');
     if (isArchived(node, state.nodes)) throw new Error('Restore this archived item before resuming it.');
     if (isBelow(node, state.nodes)) throw new Error('Bring this item back from Undermap before resuming it.');
     if (projectId !== undefined && node.projectId !== projectId) throw new Error('Resume the session in its existing project');
+    this.checkBox(state, nodeId, resource.data);
     const saved = readAgentPlan(this.directory, requestId);
     if (saved) {
       if (saved.action !== 'agent.resume' || saved.nodeId !== nodeId || (originRequest && canonical(saved.source) !== canonical({ request: originRequest }))) throw new Error('Resume request ID was reused for a different session');
@@ -289,7 +351,7 @@ export class AgentCoordinator {
       }
       return current; // Reattach sends no prompt and starts no CLI.
     }
-    const provider = agentProvider(resource.data.provider), capability = await provider.probe();
+    const provider = agentProvider(resource.data.provider), capability = await capabilityFor(resource.data.provider, boxOf(resource.data));
     // Probing the CLI takes seconds while status updates keep changing the graph.
     const fresh = await this.control.read();
     return this.sessions.launchPrepared(provider.prepare({ request: { requestId, nodeId, resourceId: resource.id, expectedRevision: fresh.revision, pluginId: resource.pluginId, title: node.title, projectId: node.projectId, position: node.position, data: {} }, state: fresh, directory: this.directory, runtime: this.options, capability, resumeNodeId: nodeId, originRequest, continueWork }, this.observations.readSettings().value));
@@ -303,6 +365,18 @@ export class AgentCoordinator {
       const state = await this.control.read(), node = findById(state.nodes, nodeId), resource = findById(state.resources, node?.resourceId);
       if (!node || !resource || resource.data.sessionId !== processSessionId || typeof resource.data.nativeSessionId !== 'string') return;
       const provider = String(resource.data.provider), left = resource.data.nativeSessionId, isMoved = this.moved.delete(processSessionId);
+      // One agent item runs on a box: a `/clear` or `/resume` there is followed in place, on the box, and a fork stays a
+      // background session of the CLI on the box; neither opens or touches another item.
+      const runsOn = boxOf(resource.data);
+      if (runsOn) {
+        if (switched.kind !== 'fork') await this.follow(nodeId, processSessionId, provider, switched.nativeSessionId, runsOn);
+        // The fork is invisible otherwise: the item records it, so its card can say that it runs on the box.
+        else {
+          await applyAtHead(this.control, { commandId: randomUUID(), actor: { kind: 'system', id: 'agent-switch' }, commands: [{ type: 'item.update', id: nodeId, data: { ...resource.data, boxFork: { nativeSessionId: switched.nativeSessionId, at: new Date().toISOString() } } }] });
+          await this.changed();
+        }
+        return;
+      }
       // `/new` or `/clear` with nothing said yet changes nothing for a person, so the item stays and only follows the id.
       if (switched.kind === 'new' && agentProvider(provider).followConversation && !await this.isSaved(provider, left)) { await this.follow(nodeId, processSessionId, provider, switched.nativeSessionId); return; }
       const target = state.nodes.find(node => state.resources.some(resource => resource.id === node.resourceId && resource.data.provider === provider && resource.data.nativeSessionId === switched.nativeSessionId));
@@ -342,11 +416,22 @@ export class AgentCoordinator {
     await applyAtHead(this.control, { commandId: randomUUID(), actor: { kind: 'system', id: 'agent-switch' }, commands: [{ type: 'item.update', id: nodeId, data: { ...resource.data, nativeSessionId, cwd: native.cwd } }] });
     await this.resume(nodeId, randomUUID());
   }
-  private async follow(nodeId: string, processSessionId: string, provider: string, nativeSessionId: string) {
-    agentProvider(provider).followConversation?.(this.directory, processSessionId, nativeSessionId);
+  private async follow(nodeId: string, processSessionId: string, provider: string, nativeSessionId: string, runsOn?: string) {
+    // Hooks on a box read the followed conversation from the box supervisor's folder, so it is written there.
+    if (runsOn) await this.sessions.runtime.call('conversations.follow', { sessionId: processSessionId, nativeSessionId });
+    else agentProvider(provider).followConversation?.(this.directory, processSessionId, nativeSessionId);
     const state = await this.control.read(), node = findById(state.nodes, nodeId), resource = findById(state.resources, node?.resourceId);
     if (!resource) return;
     await applyAtHead(this.control, { commandId: randomUUID(), actor: { kind: 'system', id: 'agent-switch' }, commands: [{ type: 'item.update', id: nodeId, data: { ...resource.data, nativeSessionId, nativeStartedAt: new Date().toISOString() } }] });
+    await this.changed();
+  }
+  /** A fork on a box is said in its item's view until the fork or the item's session ends. */
+  private async forkEnded(event: { nodeId: string; processSessionId: string; nativeSessionId: string }) {
+    const state = await this.control.read(), node = findById(state.nodes, event.nodeId), resource = findById(state.resources, node?.resourceId);
+    const fork = resource?.data.boxFork as { nativeSessionId?: string } | undefined;
+    if (!resource || !fork || (resource.data.sessionId !== event.processSessionId && fork.nativeSessionId !== event.nativeSessionId)) return;
+    const data = Object.fromEntries(Object.entries(resource.data).filter(([key]) => key !== 'boxFork'));
+    await applyAtHead(this.control, { commandId: randomUUID(), actor: { kind: 'system', id: 'agent-switch' }, commands: [{ type: 'item.update', id: event.nodeId, data }] });
     await this.changed();
   }
   private isSaved(provider: string, nativeSessionId: string) { return agentProvider(provider).resolve(nativeSessionId).then(() => true, () => false); }
@@ -457,6 +542,7 @@ export class AgentCoordinator {
     // The process lives on, so this is not the item's conversation closing.
     if (event.event === 'SessionEnd' && ['clear', 'resume'].includes(event.endReason ?? '')) { this.moved.add(event.processSessionId); return {}; }
     if (event.switched) { void this.followSwitch(event.nodeId, event.processSessionId, event.switched); return {}; }
+    if (event.event === 'SessionEnd') await this.forkEnded(event);
     await this.runsOn(event);
     const noted = (NOTED as readonly string[]).includes(event.event), result = noted ? {} : await this.observed(event);
     const happened = event.event === 'PostToolUseFailure' && !event.interrupt ? 'stumble' : event.event === 'PermissionDenied' ? 'bump' : undefined;
@@ -493,6 +579,9 @@ export class AgentCoordinator {
       }
       const waiting = this.background(event), waitingSummary = event.event === 'Stop' ? backgroundSummary(waiting) : undefined;
       if (waiting.length && event.event === 'Notification' && event.notificationType === 'idle_prompt') return {};
+      // A goal met at or after the agent's last turn end is why it idles: its end, not the idle notice, speaks for the item.
+      const goal = resource.data.goal as { state?: string; endedAt?: string } | undefined;
+      if (event.event === 'Notification' && event.notificationType === 'idle_prompt' && goalMetSince(goal, node.turnEndedAt)) return {};
       const inputNeeded = event.event === 'PermissionRequest' || (event.event === 'PreToolUse' && event.toolName === 'AskUserQuestion') || (event.event === 'Notification' && ['permission_prompt', 'idle_prompt'].includes(event.notificationType ?? ''));
       const working = ['UserPromptSubmit', 'PreToolUse', 'PostToolUse'].includes(event.event) && !inputNeeded;
       const commands: WorkspaceCommand[] = [];
@@ -516,7 +605,8 @@ export class AgentCoordinator {
       // overwrite a short summary the agent just wrote through MCP.
       if ((event.event !== 'Notification' || inputNeeded) && (node.activity !== next.activity || node.attention !== next.attention || (attentionNote && !waitingSummary && node.attentionNote !== attentionNote) || event.event === 'SessionEnd' || (waitingSummary && node.summary !== waitingSummary) || 'lastLine' in next || 'recap' in next || 'turnEndedAt' in next))
         commands.push({ type: 'node.update', id: node.id, ...next, ...sceneChanges(node, agentScene({ activity: next.activity, attention: next.attention, attentionNote: 'attentionNote' in next ? next.attentionNote : undefined }, this.observations.agentBackground(event.processSessionId), event.observedAt, { ended: event.event === 'SessionEnd' }), event.observedAt) });
-      if (event.event === 'Stop' && !waitingSummary) commands.push(...completionAttention(node, `claude:${event.processSessionId}:${event.observedAt}`, 'Agent finished'));
+      // A turn end read after its goal was met (a box's journal read on return) is already told by "Goal met".
+      if (event.event === 'Stop' && !waitingSummary && !goalMetSince(goal, event.observedAt)) commands.push(...completionAttention(node, `claude:${event.processSessionId}:${event.observedAt}`, 'Agent finished'));
       try {
         if (commands.length) { await this.control.dispatch({ commandId: randomUUID(), expectedRevision: state.revision, actor: { kind: 'provider', id: event.processSessionId }, commands }); await this.changed(); }
         return ['SessionStart', 'UserPromptSubmit'].includes(event.event) ? { context: await this.context.prepare(node.id), ...(sessionTitle ? { sessionTitle } : {}) } : {};

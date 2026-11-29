@@ -30,7 +30,8 @@ export const githubRollout = defineResourcePlugin({
   webLink: { label: 'Open on GitHub', template: ['https://github.com/{owner}/{repo}/actions/runs/{runId}', 'https://github.com/{owner}/{repo}/actions/workflows/{workflow}?query=branch%3A{branch}', 'https://github.com/{owner}/{repo}/actions/workflows/{workflow}'] },
   contextMenu: [{ id: 'validate', label: 'Trigger validation', children: [], choices: { load: 'options', apply: 'trigger', runtime: 'rollout.validation', loadingLabel: 'Finding connected agents…' } },
     { id: 'autoDeploy', label: 'Auto deploy from here…', children: [], choices: { load: 'options', apply: 'set', runtime: AUTO_DEPLOY_OPERATION, loadingLabel: 'Checking auto deploy…' } },
-    { id: 'approve', label: 'Approve', children: [], choices: { load: 'rollout.approval.options', apply: 'rollout.approve', loadingLabel: 'Checking approvals…', irreversible: true } }], connectionProvider: 'github', context: { fields: ['owner', 'repo', 'runId', 'workflow', 'branch'] },
+    { id: 'approve', label: 'Approve', children: [], choices: { load: 'rollout.approval.options', apply: 'rollout.approve', loadingLabel: 'Checking approvals…', irreversible: true } },
+    { id: 'cancel', label: 'Cancel rollout', children: [], choices: { load: 'rollout.cancel.options', apply: 'rollout.cancel', loadingLabel: 'Checking the rollout…', irreversible: true, pickConfirms: true, dismissLabel: 'Keep running' } }], connectionProvider: 'github', context: { fields: ['owner', 'repo', 'runId', 'workflow', 'branch'] },
   providerIdentity: data => `${String(data.owner).toLowerCase()}/${String(data.repo).toLowerCase()}/${data.runId ? `run/${data.runId}` : `workflow/${data.workflow}/branch/${data.branch ?? ''}`}`,
   matchInput(input) { const data = rolloutInput(input); return data ? { title: `${data.owner}/${data.repo} rollout`, data } : undefined; },
   fields: {

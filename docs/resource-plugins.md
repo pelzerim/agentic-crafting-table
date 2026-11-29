@@ -87,7 +87,19 @@ card mount the type's `mountNode` view under the title, in the height the card h
 The view is drawn only at that size and only while the card shows detail (not as a far-zoom
 mark, not while the item is open). It is not interactive: a click on it opens the item like
 a click anywhere on the card. It gets `runAction` for the type's read-only actions, and
-`update` when the item's saved state changes.
+`update` when the item's saved state changes. The face is mounted again whenever the item's
+data changes.
+
+`appearance.sprite: true` goes further: the card is the type's `mountNode` view alone, with
+no face, edge, title or summary, an object standing on the map (the Advent tree, snowman and
+sled). It keeps the card's box, focus ring, connect handle, selection and attention mark, and
+at icon zoom it is the usual icon tile. A control inside the face that should not open the
+item stops the click itself.
+
+`advent: { gift }` names the Advent gift that brings a type (ADVENT-G4): the window offers the
+type and draws its items only while that gift is in effect and keeps the items otherwise. Item
+views that change with a gift read the gifts in effect from `data-advent-gifts` on the
+document's root element (`items/advent/gifts.ts`).
 
 Agent and terminal bubbles show a short activity line under the session name.
 The provider/model (or terminal readiness) appears above it; status and attention

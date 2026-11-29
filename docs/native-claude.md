@@ -99,7 +99,9 @@ Documented signals (Claude Code [hooks reference](https://code.claude.com/docs/e
   in-flight tasks (`id`, `type` such as `shell`, `subagent`, `monitor`,
   `workflow`, `teammate`, `cloud session`, `MCP task`, and `status`). It is
   absent on versions without a reachable task registry. Only `id`, `type` and
-  `status` are forwarded; commands and descriptions stay out of the table.
+  `status` are forwarded, and for the agent's own running work (shell, subagent,
+  workflow) a label from its description or command, one line, redacted, at most
+  80 characters, which only a goal's wait uses; the workspace service drops it.
 - `PostToolUse` on `Agent` returns `tool_response.status: "async_launched"` and
   `agentId` for a background subagent (`"completed"` for foreground).
 - `SubagentStop` fires when a subagent finishes, with `agent_id`; it also fires

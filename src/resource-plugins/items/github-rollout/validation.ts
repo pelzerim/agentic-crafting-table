@@ -43,7 +43,10 @@ export interface ValidationCheck { id: string; title: string; status: CheckStatu
 export interface ValidationReport { at?: number; summary: string; verdict?: Verdict; window?: { from: string; to: string }; checks: ValidationCheck[]; recommendations: { text: string; blocking: boolean }[]; followup?: { at: number; previous?: Verdict; count: number } }
 /** `stage` names the stage of a staged run the service requested this validation for. */
 /** `stage` and `label` (as the card names it) mark a validation of one stage of a staged run. */
-export interface ValidationScope { runId: number; attempt: number; headSha: string; focus?: string; jobs?: number[]; environments?: string[]; stage?: string; label?: string }
+/** `jobs` is what the view shows as checked and a report may narrow; `askedJobs` is what the request asked for and no report changes. */
+export interface ValidationScope { runId: number; attempt: number; headSha: string; focus?: string; jobs?: number[]; askedJobs?: number[]; environments?: string[]; stage?: string; label?: string }
+/** The jobs a validation was asked to judge. Requests saved before `askedJobs` existed have only what their reports left in `jobs`. */
+export const askedJobs = (scope: ValidationScope) => scope.askedJobs ?? scope.jobs ?? [];
 export type ValidationState = 'requested' | 'running' | 'final' | 'no-report';
 /** The choice that starts a session for the validation instead of asking a connected agent. */
 export const NEW_VALIDATION_AGENT = 'new-agent';

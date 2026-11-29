@@ -13,6 +13,8 @@ test('credentials, account ids, personal paths, internal hosts, real emails and 
   assert.deepEqual(rules(`arn:aws:iam::${'1'.repeat(12)}:role/x`), ['aws-account']);
   assert.deepEqual(rules(`cwd ${word('/Us', 'ers/')}alice/work`), ['home-path']);
   assert.deepEqual(rules('cwd /Users/example/work and /Users/me'), []);
+  assert.deepEqual(rules('a machine image user /home/ubuntu/work, a stand-in /home/person or /home/box, and a folder /home/.claude'), []);
+  assert.deepEqual(rules(`cwd ${word('/ho', 'me/')}ubuntu2/work`), ['home-path']);
   assert.deepEqual(rules(`build.${word('co', 'rp')} and api.${word('inter', 'nal')}`), ['internal-host']);
   assert.deepEqual(rules(`mail alice${word('@', 'acme-mail.io')}`), ['email']);
   assert.deepEqual(rules('fixture@example.com, a@example.invalid, x@users.noreply.github.com, git@github.com, noreply@anthropic.com'), []);

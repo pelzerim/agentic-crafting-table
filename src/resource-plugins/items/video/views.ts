@@ -1,7 +1,17 @@
 import type { ResourcePluginViews } from '../../types.ts';
 import { emptyState, mountViewHeader } from '../../view-header.ts';
+import type { ViewHeaderData } from '../../view-header.ts';
 import { parseVideoSource } from './source.ts';
 import { mountVideoNotes } from './notes.ts';
+
+/** The frame bar's status and meta: the source, and for a video a gift of the Advent calendar made (`adventDay`), its day
+ * chip and where it came from. */
+export function videoHeaderData(source: ReturnType<typeof parseVideoSource>, data: Record<string, unknown>): ViewHeaderData {
+  const day = typeof data.adventDay === 'number' && Number.isInteger(data.adventDay) && data.adventDay >= 1 && data.adventDay <= 24 ? data.adventDay : undefined;
+  const gift = day ? { status: { label: `Day ${String(day).padStart(2, '0')}` } } : {}, from = day ? ['From the Advent calendar'] : [];
+  if (source?.kind === 'youtube') return { ...gift, meta: ['YouTube', ...from], link: { url: source.url, provider: 'YouTube' } };
+  return { ...gift, meta: [source?.kind === 'file' ? source.path : 'No video file', ...from] };
+}
 
 /** The one video that plays on while its view is closed; another one taking its place stops it, so at most one hidden player holds memory. */
 let behind: { stop(): void } | undefined;
@@ -19,7 +29,7 @@ export const videoViews: ResourcePluginViews = {
     const header = mountViewHeader(document, services, root);
     body.append(stage); root.append(body);
     const youtube = source?.kind === 'youtube' ? source : undefined;
-    header.update(youtube ? { meta: ['YouTube'], link: { url: youtube.url, provider: 'YouTube' } } : { meta: [source?.kind === 'file' ? source.path : 'No video file'] });
+    header.update(videoHeaderData(source, resource.data));
 
     let player: HTMLVideoElement | undefined;
     if (source?.kind === 'file') {

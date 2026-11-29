@@ -156,6 +156,10 @@ export function TerminalSurface({ channel, active, readOnly = false, nativeShift
     if (terminal.options.theme !== TERMINAL_THEMES[scheme]) terminal.options.theme = TERMINAL_THEMES[scheme];
     if (terminal.options.minimumContrastRatio !== TERMINAL_CONTRAST[scheme]) terminal.options.minimumContrastRatio = TERMINAL_CONTRAST[scheme];
     container.current!.dataset.terminalTheme = scheme;
+    // xterm sizes its rows to whole cells and leaves the rest of the host to its viewport, whose stock ground is black: under
+    // the last row that remainder (less than one row) wears the terminal's own background.
+    const viewport = container.current!.querySelector<HTMLElement>('.xterm-viewport');
+    if (viewport) viewport.style.backgroundColor = TERMINAL_THEMES[scheme].background ?? '';
     container.current!.dataset.terminalContrast = String(terminal.options.minimumContrastRatio);
   }, [scheme, channel]);
   useLayoutEffect(() => {

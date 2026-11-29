@@ -3,7 +3,8 @@ import * as z from 'zod/v4';
 import { randomUUID } from 'node:crypto';
 import type { WorkspaceControl, WorkspaceState, WorkspaceCommand } from '../core/control.ts';
 import type { AgentObservation, SqliteStore } from './sqlite-store.ts';
-import { discoveredLinkId, stableUuid } from './resources.ts';
+import { createHash } from 'node:crypto';
+import { discoveredLinkId, providerAttentionCommand, stableUuid } from './resources.ts';
 import type { ResourceCoordinator } from './resources.ts';
 import type { SessionCoordinator } from './sessions.ts';
 import type { HostedAgents } from './agents.ts';
@@ -11,12 +12,13 @@ import type { ResourceCreate } from '../core/resource-creation.ts';
 import { outstanding } from './agent-background.ts';
 import type { BackgroundState } from './agent-background.ts';
 import type { SessionSnapshot } from '../session-runtime/protocol.ts';
+import { rolloutStatus } from '../provider-runtime/github-rollout.ts';
 import type { RolloutObservation, RolloutRun, RolloutShipped } from '../provider-runtime/github-rollout.ts';
 import { rolloutDiscoveryKey } from '../provider-runtime/github-status.ts';
 import { autoValidates } from '../../src/resource-plugins/items/github-pull-request/header.ts';
 import { isOffMap } from '../../src/graph/archive.ts';
 import { clip } from '../../src/pull-requests/review-findings.ts';
-import { acceptReport, annotateValidations, ATTACH_VALIDATION, NEW_VALIDATION_AGENT, observedEvents, REUSE_MS, reportShape, VALIDATION_AGENT, VALIDATION_AGENT_LABEL, validationAttention, verdictLabels } from '../../src/resource-plugins/items/github-rollout/validation.ts';
+import { acceptReport, annotateValidations, askedJobs, ATTACH_VALIDATION, NEW_VALIDATION_AGENT, observedEvents, REUSE_MS, reportShape, VALIDATION_AGENT, VALIDATION_AGENT_LABEL, validationAttention, verdictLabels } from '../../src/resource-plugins/items/github-rollout/validation.ts';
 import type { AppApproval, CheckStatus, SnapshotJob, Validation, ValidationReport, ValidationScope, Verdict } from '../../src/resource-plugins/items/github-rollout/validation.ts';
 import { currentPhase } from '../../src/resource-plugins/items/github-rollout/phases.ts';
 import { componentOf, dueStage, environmentStates, reachedStage, stageRule } from '../../src/resource-plugins/items/github-rollout/stages.ts';
@@ -227,10 +229,15 @@ export async function agentReadiness(sessions: SessionCoordinator | undefined, s
 
 type Resources = Pick<ResourceCoordinator, 'context' | 'cached' | 'content' | 'refreshPresentation'>;
 type Stage = { due: DueStage; plans: readonly StagePlan[] };
+/** Plugin storage collection: per workflow (`owner/repo/workflow id`), the newest run that told whether it waits at a deployment gate. */
+const GATED_WORKFLOWS = 'gated-workflows';
+const ROLLOUT_ATTENTION = 'provider:github.rollout';
+/** How long an approval waits for a validation that is due but has not started (no agent could take it). */
+const APPROVAL_HOLD_MS = 10 * 60_000;
 type Trigger = Extract<z.infer<typeof rolloutValidationInput>, { operation: 'trigger' }>;
 /** The scope an approval phase asks for: its focus and the jobs it covers; without one, a stage's focus or the whole run. */
 const stageScope = (stage?: Stage) => stage ? { focus: stage.due.focus, environments: [stage.due.environment], stage: stage.due.key, label: stage.due.label } : {};
-const phaseScope = (args: Trigger, fallback = 'whole run') => ({ focus: args.phase?.focus ?? fallback, ...(args.phase?.jobs.length ? { jobs: args.phase.jobs } : {}) });
+const phaseScope = (args: Trigger, fallback = 'whole run') => ({ focus: args.phase?.focus ?? fallback, ...(args.phase?.jobs.length ? { jobs: args.phase.jobs, askedJobs: args.phase.jobs } : {}) });
 const phasePrompt = (args: Trigger, jobs: readonly { id: number; name: string }[]) => args.phase ? { phase: { focus: args.phase.focus, jobs: args.phase.jobs.map(id => jobs.find(job => job.id === id)?.name ?? `job ${id}`) } } : {};
 
 /** Validations of rollouts: agents are asked through a journaled prompt, report back
@@ -240,12 +247,47 @@ export class RolloutValidations {
   private store: SqliteStore; private control: WorkspaceControl; private resources: Resources; private sessions: SessionCoordinator | undefined; private changed: () => Promise<void>;
   private now: () => number; private allowed: () => boolean; private noReportAfter: number; private noReportDeadline: number;
   private reconciling?: Promise<void>; private again = false; private timer?: ReturnType<typeof setInterval>; private closed = false;
+  /** Per rollout resource: the approval event the person may be asked about, and since when an approval is held back with no validation open. */
+  private releasedApprovals = new Map<string, string>(); private heldSince = new Map<string, number>(); private unfilter: () => void;
   /** Since when each hidden agent with settled validations has been seen idle at its prompt, by this service's passes. */
   private idleHidden = new Map<string, number>();
   private starter?: HostedAgents; private starting = new Map<string, Promise<unknown>>(); private unready?: { at: number; reason: string }; private stageRules: () => readonly StageRule[]; private deploying: (pullResourceId: string) => boolean;
   constructor(store: SqliteStore, control: WorkspaceControl, resources: Resources, sessions: SessionCoordinator | undefined, changed: () => Promise<void>, options: { now?: () => number; allowed?: () => boolean; noReportAfterMs?: number; noReportDeadlineMs?: number; starter?: HostedAgents; /** The configured stage rules, read on every pass; none by default. */ stageRules?: () => readonly StageRule[]; /** Whether Auto deploy is armed on a pull request; it then asks for that rollout's validations itself. */ deploying?: (pullResourceId: string) => boolean } = {}) {
     this.store = store; this.control = control; this.resources = resources; this.sessions = sessions; this.changed = changed; this.starter = options.starter; this.stageRules = options.stageRules ?? (() => []); this.deploying = options.deploying ?? (() => false);
+    this.unfilter = control.filter((state, commands) => this.holdApprovals(state, commands));
     this.now = options.now ?? Date.now; this.allowed = options.allowed ?? (() => true); this.noReportAfter = options.noReportAfterMs ?? NO_REPORT_AFTER_MS; this.noReportDeadline = options.noReportDeadlineMs ?? NO_REPORT_DEADLINE_MS;
+  }
+
+  /** A rollout whose validations the app asks for by itself: a pull request with Auto validate discovered it and no Auto deploy drives it. */
+  private validatesItself(state: WorkspaceState, nodeId: string) {
+    const deployed = (id: string) => { const resourceId = findById(state.nodes, id)?.resourceId; return Boolean(resourceId && this.deploying(resourceId)); };
+    return Boolean(this.sessions) && autoValidatingPulls(state, nodeId).some(id => !deployed(id));
+  }
+  /** Validate first, then ask: the provider's "waiting for approval" alert of a rollout that validates itself is kept back until
+   * `releaseApproval` lets that gate's event through. The card still says it waits; only Needs me waits with it. */
+  private holdApprovals(state: WorkspaceState, commands: readonly WorkspaceCommand[]): readonly WorkspaceCommand[] {
+    const held = (command: WorkspaceCommand) => {
+      if (command.type !== 'attention.set' || command.source !== ROLLOUT_ATTENTION || command.reason !== 'input') return false;
+      const node = findById(state.nodes, command.id);
+      return Boolean(node?.resourceId) && this.validatesItself(state, node!.id) && this.releasedApprovals.get(node!.resourceId!) !== command.eventId;
+    };
+    return commands.some(held) ? commands.filter(command => !held(command)) : commands;
+  }
+  /** Called each pass after the automatic validation was asked for. At an approval gate the person is asked once no validation of
+   * the attempt is open and nothing that ran is left to validate, or when one has been due for APPROVAL_HOLD_MS without starting. */
+  private releaseApproval(state: WorkspaceState, node: WorkspaceState['nodes'][number], resourceId: string, observation: RolloutObservation | undefined, now: number): WorkspaceCommand | undefined {
+    const status = observation && rolloutStatus(observation), run = observation?.run;
+    if (!observation || !run || status?.state !== 'approval' || !this.validatesItself(state, node.id)) { this.releasedApprovals.delete(resourceId); this.heldSince.delete(resourceId); return undefined; }
+    const eventId = createHash('sha256').update(status.eventId).digest('hex');
+    if (this.releasedApprovals.get(resourceId) !== eventId) {
+      const attempt = this.attemptValidations(resourceId, run);
+      if (annotateValidations(attempt, run).some(view => !view.resolvedBy && (view.state === 'requested' || view.state === 'running'))) { this.heldSince.delete(resourceId); return undefined; }
+      const due = !stageRule(observation, this.stageRules()) && currentPhase(run, observation.jobs, observation.gates, attempt.flatMap(entry => askedJobs(entry.scope)));
+      const since = this.heldSince.get(resourceId) ?? now;
+      if (due && now - since < APPROVAL_HOLD_MS) { this.heldSince.set(resourceId, since); return undefined; }
+      this.releasedApprovals.set(resourceId, eventId); this.heldSince.delete(resourceId);
+    }
+    return providerAttentionCommand(node, node.id, ROLLOUT_ATTENTION, { attentionReason: 'input', ...(status.note ? { attentionNote: status.note } : {}), attentionEventId: eventId });
   }
 
   async run(nodeId: string, input: unknown): Promise<unknown> {
@@ -274,8 +316,8 @@ export class RolloutValidations {
     if (replay) args = { ...args, ...(replay.input.arguments as Trigger) };
     else if (args.phased && !args.phase) {
       const observation = await this.observation(node.id), run = observation?.run, attempt = run ? this.attemptValidations(resource.id, run) : [];
-      const phase = run && currentPhase(run, observation!.jobs, observation!.gates, attempt.flatMap(entry => entry.scope.jobs ?? []));
-      const latest = attempt.filter(entry => entry.scope.jobs?.length).at(-1);
+      const phase = run && currentPhase(run, observation!.jobs, observation!.gates, attempt.flatMap(entry => askedJobs(entry.scope)));
+      const latest = attempt.filter(entry => askedJobs(entry.scope).length).at(-1);
       if (!phase && latest) return { sent: false, attached: true, validationId: `V${latest.ordinal}`, pending: `V${latest.ordinal} covers everything that ran so far; the next phase is validated once it ran.` };
       if (phase) args = { ...args, phase: { focus: phase.focus, jobs: phase.jobs } };
     }
@@ -407,7 +449,13 @@ export class RolloutValidations {
     const rule = stageRule(observation, this.stageRules()), due = rule && dueStage(rule, observation.jobs, this.now());
     const attempt = this.attemptValidations(resourceId, run);
     if (!rule && this.gated(resourceId, observation)) return this.validatePhase(state, node, resourceId, observation, attempt, pulls);
-    if (rule ? !due : run.status === 'completed' && !firstSeen) return false;
+    // A workflow whose last run waited at a gate is validated before its first gate, not at first sight; a run of it that
+    // ended without a gate is validated once, whole, and the workflow counts as ungated again.
+    const workflow = !rule ? this.gatedWorkflowKey(state, resourceId, run) : undefined, last = workflow ? this.lastGateRun(workflow) : undefined;
+    const expectsGate = Boolean(last?.gated && last.runId < run.id);
+    if (expectsGate && run.status !== 'completed') return false;
+    if (rule ? !due : run.status === 'completed' && !firstSeen && !expectsGate) return false;
+    if (expectsGate && attempt.length) { this.rememberGateRun(workflow!, run.id, false); return false; }
     const requestId = due ? stageRequestId(resourceId, scope, due.key) : automaticRequestId(resourceId, scope);
     if (due ? attempt.some(entry => entry.requestId === requestId || !entry.scope.stage && entry.requestedAt >= due.dueAt || entry.scope.stage === due.key && entry.requestId === chatRequestId(resourceId, entry.ordinal))
       || annotateValidations(attempt, run).some(view => !view.resolvedBy && (view.state === 'requested' || view.state === 'running')) : attempt.length) return false;
@@ -432,15 +480,27 @@ export class RolloutValidations {
   private attemptValidations(resourceId: string, run: RolloutRun) {
     return this.store.rolloutValidations({ rolloutResourceId: resourceId }).filter(entry => entry.scope.runId === run.id && entry.scope.attempt === run.run_attempt && entry.scope.headSha === run.head_sha);
   }
-  /** A run attempt that waits, or waited, at a deployment gate is validated per phase instead of once. */
+  /** A run attempt that waits, or waited, at a deployment gate is validated per phase instead of once. Its workflow is remembered as gated. */
   private gated(resourceId: string, observation: RolloutObservation & { run: RolloutRun }) {
     return observation.gates.length > 0 || this.store.rolloutEvents(resourceId).some(event => event.kind === 'gate-waiting' && event.runId === observation.run.id && event.attempt === observation.run.run_attempt);
+  }
+  /** The newest run of a workflow that told whether the workflow gates: one that waited at a gate, or one that ended without. */
+  private lastGateRun(workflow: string) { return this.store.pluginStorage('github.rollout').get(GATED_WORKFLOWS, workflow)?.value as { runId: number; gated: boolean } | undefined; }
+  private rememberGateRun(workflow: string, runId: number, gated: boolean) {
+    const last = this.lastGateRun(workflow);
+    if (!last || runId > last.runId) this.store.pluginStorage('github.rollout').put(GATED_WORKFLOWS, workflow, { runId, gated });
+  }
+  private gatedWorkflowKey(state: WorkspaceState, resourceId: string, run: RolloutRun) {
+    const data = findById(state.resources, resourceId)?.data;
+    return data ? `${String(data.owner).toLowerCase()}/${String(data.repo).toLowerCase()}/${run.workflow_id}` : undefined;
   }
   /** Auto validate of a gated run: each phase once its gate waits, and what ran after the last gate once the run ended, each
    * from the jobs no validation of the attempt covers; nothing while a validation of the attempt is open or a phase still runs. */
   private async validatePhase(state: WorkspaceState, node: WorkspaceState['nodes'][number], resourceId: string, observation: RolloutObservation & { run: RolloutRun }, attempt: Validation[], pulls: readonly string[]) {
     const run = observation.run, scope = { runId: run.id, attempt: run.run_attempt, headSha: run.head_sha };
-    const phase = currentPhase(run, observation.jobs, observation.gates, attempt.flatMap(entry => entry.scope.jobs ?? []));
+    const workflow = this.gatedWorkflowKey(state, resourceId, run);
+    if (workflow) this.rememberGateRun(workflow, run.id, true);
+    const phase = currentPhase(run, observation.jobs, observation.gates, attempt.flatMap(entry => askedJobs(entry.scope)));
     if (!phase || phase.boundary === 'running') return false;
     if (annotateValidations(attempt, run).some(view => !view.resolvedBy && (view.state === 'requested' || view.state === 'running'))) return false;
     const requestId = phaseRequestId(resourceId, scope, phase.jobs);
@@ -473,7 +533,7 @@ export class RolloutValidations {
 
   observe() { if (!this.closed && this.allowed()) void this.reconcile().catch(() => {}); }
   start() { this.closed = false; clearInterval(this.timer); this.timer = setInterval(() => this.observe(), 15_000); this.timer.unref?.(); this.observe(); }
-  async close() { this.closed = true; clearInterval(this.timer); await this.reconciling?.catch(() => {}); }
+  async close() { this.closed = true; this.unfilter(); clearInterval(this.timer); await this.reconciling?.catch(() => {}); }
   /** Records rollout transitions, marks validations without a report, and keeps each
    * validating agent's Needs me source and the map card in line with the verdicts. */
   reconcile(): Promise<void> {
@@ -493,6 +553,8 @@ export class RolloutValidations {
       // An attempt is validated automatically when it first shows, a staged one at each stage; until then each pass looks for a ready agent again.
       const run = observation?.run;
       if (run && await this.validateAutomatically(state, node, resource.id, { ...observation, run }, !known.some(event => event.runId === run.id && event.attempt === run.run_attempt))) { stored = true; this.again = true; }
+      const approval = this.releaseApproval(state, node, resource.id, observation ?? undefined, now);
+      if (approval) commands.push(approval);
       const validations = this.store.rolloutValidations({ rolloutResourceId: resource.id });
       if (!validations.length) continue;
       const resolved = new Set(annotateValidations(validations, observation?.run).filter(view => view.resolvedBy).map(view => view.id));
@@ -582,9 +644,9 @@ export class RolloutValidations {
     if (!amending && accepted.phase === 'followup') notes.push(`${id} was not final yet; the follow-up was taken as its final report`);
     const now = this.now(), final = accepted.phase !== 'progress';
     const report = { at: now, ...accepted.report, ...(amending ? { followup: { at: now, ...(validation.verdict ? { previous: validation.verdict } : {}), count: (validation.report?.followup?.count ?? 0) + 1 } } : {}) };
-    const { runId, attempt, headSha, focus, jobs, environments, stage, label } = validation.scope;
+    const { runId, attempt, headSha, focus, jobs, environments, stage, label } = validation.scope, asked = validation.scope.askedJobs;
     const saved = this.store.updateRolloutValidation(validation.id, validation.sequence, { state: final ? 'final' : 'running', ...(final ? { verdict: accepted.report.verdict, finishedAt: now } : {}),
-      sequence: accepted.sequence, reports: validation.reports + 1, report, scope: { runId, attempt, headSha, ...(focus ? { focus } : {}), ...(stage ? { stage } : {}), ...(label ? { label } : {}),
+      sequence: accepted.sequence, reports: validation.reports + 1, report, scope: { runId, attempt, headSha, ...(focus ? { focus } : {}), ...(stage ? { stage } : {}), ...(label ? { label } : {}), ...(asked ? { askedJobs: asked } : {}),
         ...(args.scope ? accepted.scope : { ...(jobs ? { jobs } : {}), ...(environments ? { environments } : {}) }) },
       startedAt: validation.startedAt ?? now, idleSince: null }, now);
     if (!saved) throw new Error('Another report for this validation arrived at the same time. Send the report again with a higher sequence.');
@@ -675,7 +737,7 @@ export class RolloutValidations {
     const agents = new Map(state.nodes.map(node => [node.id, node]));
     const visibility = (agentNodeId: string) => { const agent = agents.get(agentNodeId); return agent?.hiddenAt ? { agentHidden: true as const } : agent?.hideLabel && !isOffMap(agent, state.nodes) ? { agentHideable: true as const } : {}; };
     const automatic = (view: Validation) => view.requestId === automaticRequestId(resourceId, view.scope) || Boolean(view.scope.stage) && view.requestId === stageRequestId(resourceId, view.scope, view.scope.stage!)
-      || Boolean(view.scope.jobs?.length) && view.requestId === phaseRequestId(resourceId, view.scope, view.scope.jobs!);
+      || askedJobs(view.scope).length > 0 && view.requestId === phaseRequestId(resourceId, view.scope, askedJobs(view.scope));
     return { validations: views.map(view => { const copy: Partial<typeof view & { idleSince: number; rolloutResourceId: string }> = { ...view, ...(automatic(view) ? { automatic: true } : {}),
       ...(view.requestId === unrequestedRequestId(resourceId, view.ordinal) ? { unrequested: true } : {}), ...(view.requestId === chatRequestId(resourceId, view.ordinal) ? { chat: true } : {}), ...visibility(view.agentNodeId) }; delete copy.idleSince; delete copy.rolloutResourceId; return copy; }),
       events: this.store.rolloutEvents(resourceId) };

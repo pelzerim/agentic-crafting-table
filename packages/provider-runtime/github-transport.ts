@@ -103,7 +103,7 @@ function observeLimits(budget: RequestBudget, resource: string, response: Respon
   budget.observe(response.headers.get('x-ratelimit-resource') ?? resource, { status: response.status, limit: header('x-ratelimit-limit'), remaining, resetAt: reset === undefined ? undefined : reset * 1000,
     ...(limited ? { retryAt: retry !== undefined && retry >= 0 ? Date.now() + retry * 1000 : reset ? reset * 1000 : Date.now() + 60_000 } : {}) });
 }
-function transport(login: string, credentials: GitHubCredentials = githubCredentials(), fetcher: typeof fetch = fetch, workflows = false, rollouts = false, comments = false, approvals = false, merges = false, titles = false, issues = false) {
+function transport(login: string, credentials: GitHubCredentials = githubCredentials(), fetcher: typeof fetch = fetch, workflows = false, rollouts = false, comments = false, approvals = false, merges = false, titles = false, issues = false, cancels = false) {
   if (!LOGIN.test(login)) throw new GitHubError('GITHUB_AUTH', 'Select a valid GitHub account.');
   return { async request(path: string, signal: AbortSignal, method: 'GET' | 'POST' | 'PATCH' = 'GET', payload: object = { body: '/review' }, html = false) {
     // Only relative REST paths, with no encoded traversal, fragments or authority.
@@ -119,6 +119,7 @@ function transport(login: string, credentials: GitHubCredentials = githubCredent
     const commentPath = comments && method === 'POST' && /^\/repos\/[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9_.-]+\/(?:issues\/[1-9]\d*\/comments|pulls\/[1-9]\d*\/comments\/[1-9]\d*\/replies)$/.test(path);
     const approvalPath = approvals && method === 'POST' && /^\/repos\/[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.-]*\/actions\/runs\/[1-9]\d*\/pending_deployments$/.test(path)
       && (payload as { state?: unknown }).state === 'approved' && Object.keys(payload).sort().join() === 'comment,environment_ids,state';
+    const cancelPath = cancels && method === 'POST' && /^\/repos\/[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.-]*\/actions\/runs\/[1-9]\d*\/cancel$/.test(path) && !Object.keys(payload).length;
     const editPath = titles && method === 'PATCH' && (titleUpdate(path, payload) || stateUpdate(path, payload));
     const issuePath = issues && method === 'PATCH' && issueStateUpdate(path, payload);
     // GraphQL is limited to the fixed merge-queue/head-checks read and, for merge-capable transports, the fixed merge documents.
@@ -128,7 +129,7 @@ function transport(login: string, credentials: GitHubCredentials = githubCredent
     /** Rendered HTML only of the description, one comment or one review; its signed image links expire, so it is never cached. */
     const htmlPath = /^\/repos\/[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9_.-]+\/(?:pulls\/[1-9]\d*(?:\/reviews\/[1-9]\d*)?|(?:issues|pulls)\/comments\/[1-9]\d*)$/.test(path);
     if (html && (method !== 'GET' || !htmlPath || path.split('/').some(part => part === '.' || part === '..'))) throw new GitHubError('GITHUB_INVALID_PATH', 'Unsupported GitHub API path.');
-    if (!html && (method === 'PATCH' ? !editPath && !issuePath : method === 'POST' ? !writePath && !commentPath && !queryPath && !approvalPath && merge !== 'write' : !resourcePath && !commitRunsPath && !inboxPath && !assignedPath && !workflowPath && !rolloutPath) || path.split(/[/?]/).some(part => part === '.' || part === '..')) throw new GitHubError('GITHUB_INVALID_PATH', 'Unsupported GitHub API path.');
+    if (!html && (method === 'PATCH' ? !editPath && !issuePath : method === 'POST' ? !writePath && !commentPath && !queryPath && !approvalPath && !cancelPath && merge !== 'write' : !resourcePath && !commitRunsPath && !inboxPath && !assignedPath && !workflowPath && !rolloutPath) || path.split(/[/?]/).some(part => part === '.' || part === '..')) throw new GitHubError('GITHUB_INVALID_PATH', 'Unsupported GitHub API path.');
     // Every caller of this account shares one budget; writes are counted, never throttled.
     const budget = requestBudget('github', login), limited = path === '/graphql' ? 'graphql' : inboxPath ? 'search' : 'core';
     const release = await budget.acquire(limited, signal, !read);
@@ -218,11 +219,14 @@ export function githubRolloutTransport(login: string, credentials: GitHubCredent
   return { get: (path, signal) => api.request(path, signal) };
 }
 
-/** Rollout reader that can approve only this run's pending deployment gates:
- * no reject, rerun, cancel, dispatch or other mutation endpoint. */
+/** Rollout reader with two writes: approving a run's pending deployment gates and
+ * cancelling a run. No reject, rerun, forced cancel, dispatch or other mutation endpoint. */
 export function githubRolloutApprovalTransport(login: string, credentials: GitHubCredentials = githubCredentials(), fetcher: typeof fetch = fetch): GitHubTransport {
-  const api = transport(login, credentials, fetcher, false, true, false, true);
-  return { get: (path, signal) => api.request(path, signal), approveDeployments: (run, environmentIds, signal) => {
+  const api = transport(login, credentials, fetcher, false, true, false, true, false, false, false, true);
+  return { get: (path, signal) => api.request(path, signal), cancelRun: (run, signal) => {
+    pullKey({ owner: run.owner, repo: run.repo, number: run.runId });
+    return api.request(`/repos/${run.owner}/${run.repo}/actions/runs/${run.runId}/cancel`, signal, 'POST', {});
+  }, approveDeployments: (run, environmentIds, signal) => {
     pullKey({ owner: run.owner, repo: run.repo, number: run.runId });
     if (!environmentIds.length || environmentIds.length > 100 || environmentIds.some(id => !Number.isSafeInteger(id) || id < 1)) throw new GitHubError('GITHUB_INVALID_PATH', 'Select valid deployment environments.');
     return api.request(`/repos/${run.owner}/${run.repo}/actions/runs/${run.runId}/pending_deployments`, signal, 'POST', { environment_ids: environmentIds, state: 'approved', comment: 'Approved in Agentic Crafting Table' });

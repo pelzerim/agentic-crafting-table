@@ -22,6 +22,8 @@ import { textFile } from './items/text-file/definition.ts';
 import { textFileConnector } from './items/text-file/connector.ts';
 import { video } from './items/video/definition.ts';
 import { videoConnector } from './items/video/connector.ts';
+import { christmasTree, santaSled, snowman } from './items/advent/definition.ts';
+import { adventConnector } from './items/advent/connector.ts';
 
 const textFileDirectory = mkdtempSync(join(tmpdir(), 'act-contract-text-file-'));
 after(() => rmSync(textFileDirectory, { recursive: true, force: true }));
@@ -41,11 +43,16 @@ const data: Record<string, JsonObject> = {
   'web.link': { url: 'https://example.com' }, 'workspace.todo': { notes: 'Fixture notes' }, 'workspace.note': { text: 'First line\nSecond line' },
   'workspace.text': { path: join(textFileDirectory, 'notes.md') },
   'workspace.video': { source: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' },
+  'advent.christmas-tree': { decorations: [{ kind: 'bauble-red', x: 17, y: 44 }, { kind: 'sparkler', x: 3, y: 3, glow: 'from a newer build' }], christmasEve: false },
+  'advent.sled': { facing: 'left', reins: 'from a newer build' },
+  'advent.snowman': { scarf: 'from a newer build' },
 };
 test('every shipped item definition supplies an explicit shared-contract fixture', () => {
   assert.deepEqual(Object.keys(data).sort(), itemDefinitions.map(plugin => plugin.id).sort());
 });
-for (const plugin of itemDefinitions) resourcePluginContract(plugin, { valid: data[plugin.id], invalid: [Object.fromEntries(Object.keys(data[plugin.id]).map(key => [key, null]))] });
+/** Types that keep no data of their own accept whatever a newer build adds, so nothing they hold is invalid. */
+const acceptsAnyData = new Set(['advent.snowman']);
+for (const plugin of itemDefinitions) resourcePluginContract(plugin, { valid: data[plugin.id], invalid: acceptsAnyData.has(plugin.id) ? [] : [Object.fromEntries(Object.keys(data[plugin.id]).map(key => [key, null]))] });
 
 // Factory injection is explicit: this shared suite cannot fall through to a live API.
 import { resourceConnectorContract } from './testing.ts';
@@ -73,7 +80,7 @@ const connectors = [
   { plugin: githubRollout, connector: () => {
     const fixture = rolloutFixture(); fixture.run.status = 'waiting'; fixture.gates = [{ environment: { id: 1, name: 'production' }, wait_timer: 0, current_user_can_approve: true, reviewers: [{ type: 'Team' }] }];
     return githubRolloutConnector(() => fixture.client);
-  }, actions: { 'rollout.approval.options': {}, 'rollout.approve': { value: 'approve', runId: '101', attempt: '1', environmentIds: '1', sourceResourceId: 'contract-resource', requestId: '99999999-9999-4999-8999-999999999999' }, 'rollout.shipped': { runId: 101, workflowId: 9, runNumber: 28, head: 'a'.repeat(40), branch: 'main' } } },
+  }, actions: { 'rollout.cancel.options': {}, 'rollout.cancel': { value: 'cancel', runId: '101', attempt: '1', sourceResourceId: 'contract-resource', requestId: '99999999-9999-4999-8999-999999999998' }, 'rollout.approval.options': {}, 'rollout.approve': { value: 'approve', runId: '101', attempt: '1', environmentIds: '1', sourceResourceId: 'contract-resource', requestId: '99999999-9999-4999-8999-999999999999' }, 'rollout.shipped': { runId: 101, workflowId: 9, runNumber: 28, head: 'a'.repeat(40), branch: 'main' } } },
   { plugin: noteItem, connector: () => noteConnector, actions: {} },
   { plugin: slackMessage, connector: () => slackMessageConnector(async () => slackFixture().client), actions: {} },
   { plugin: linearTicket, connector: () => linearTicketConnector(async () => linearFixture().client), actions: { 'linear.status.options': {}, 'linear.status.complete': { done: 'true', restore: '', sourceResourceId: 'contract-resource', requestId: '99999999-9999-4999-8999-999999999998' }, 'linear.status.set': { value: '88888888-8888-4888-8888-888888888888', expectedStateId: '44444444-4444-4444-8444-444444444444', expectedUpdatedAt: '2026-09-26T12:00:00.000Z', sourceResourceId: 'contract-resource', requestId: '99999999-9999-4999-8999-999999999999' } } },
@@ -82,6 +89,9 @@ const connectors = [
   { plugin: bookmark, connector: () => bookmarkConnector, actions: { reference: {} } },
   { plugin: todoItem, connector: () => todoConnector, actions: {} },
   { plugin: video, connector: () => videoConnector, actions: {} },
+  { plugin: christmasTree, connector: () => adventConnector('Christmas tree'), actions: {} },
+  { plugin: santaSled, connector: () => adventConnector('Santa’s sled'), actions: {} },
+  { plugin: snowman, connector: () => adventConnector('Snowman'), actions: {} },
   { plugin: textFile, connector: () => textFileConnector, actions: { read: {}, excerpt: {}, stat: {}, write: { text: 'Fixture text', path: join(textFileDirectory, 'notes.md') } } },
   { plugin: webLink, connector: () => createWebLinkConnector(async () => 'Fixture page'), actions: { reference: {} } },
   { plugin: claudeArtifact, connector: () => claudeArtifactConnector, actions: { reference: {} } },

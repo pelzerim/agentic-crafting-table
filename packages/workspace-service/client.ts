@@ -11,16 +11,20 @@ export class WorkspaceClient extends LocalRpcClient {
   private plots?: number;
   private projectSummaries?: number;
   private reminders?: number;
+  /** The queued-message counts last told, as text: they live outside the map and change without its cursor. */
+  private agentMessages?: string;
   private layer?: MapLayer;
   constructor(socket: Socket, secret: string) {
     super(socket, secret);
     this.on('notification', (response, parse?: FrameParse) => { if (response.event === 'snapshot') this.acceptSnapshot(response.snapshot, parse); });
   }
-  /** A plot, project summary or reminder change keeps the cursor; its own revision still makes it news. */
+  /** A plot, project summary or reminder change keeps the cursor; its own revision still makes it news, as do other counts
+   * of queued messages. */
   private acceptSnapshot(snapshot: WorkspaceSnapshot, parse?: FrameParse, answer = false) {
     if (snapshot.layer && snapshot.layer !== this.layer) return;
-    if (!answer && (snapshot.cursor < this.cursor || (snapshot.cursor === this.cursor && snapshot.plots?.revision === this.plots && snapshot.projectSummaries?.revision === this.projectSummaries && snapshot.reminders?.revision === this.reminders))) return;
-    this.cursor = snapshot.cursor; this.plots = snapshot.plots?.revision; this.projectSummaries = snapshot.projectSummaries?.revision; this.reminders = snapshot.reminders?.revision; this.emit('snapshot', snapshot, parse);
+    const agentMessages = JSON.stringify(snapshot.agentMessages ?? {});
+    if (!answer && (snapshot.cursor < this.cursor || (snapshot.cursor === this.cursor && snapshot.plots?.revision === this.plots && snapshot.projectSummaries?.revision === this.projectSummaries && snapshot.reminders?.revision === this.reminders && agentMessages === this.agentMessages))) return;
+    this.cursor = snapshot.cursor; this.agentMessages = agentMessages; this.plots = snapshot.plots?.revision; this.projectSummaries = snapshot.projectSummaries?.revision; this.reminders = snapshot.reminders?.revision; this.emit('snapshot', snapshot, parse);
   }
   /** With a `layer`, snapshots arrive presented for it; subscribing again with another layer answers with that layer at once,
    * and a snapshot of the layer left that was still on its way is ignored. */

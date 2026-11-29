@@ -87,3 +87,36 @@ test('no chosen agent starts nothing, and the review engine missing starts nothi
     assert.deepEqual(f.started, []);
   } finally { f.close(); }
 });
+
+test('S4: a pull request only a box agent linked is not reviewed until the person links it themselves', async () => {
+  const f = fixture(), BOX = '5d0c6f1e-8a2b-4c3d-9e4f-a1b2c3d4e5f6';
+  try {
+    const reviews = f.create();
+    await f.apply({ type: 'item.add', id: 'agent', resourceId: 'agent-r', pluginId: 'agent.session', title: 'Claude', data: { sessionId: 's', provider: 'claude', runsOn: BOX }, position: { x: 0, y: 400 } });
+    f.settings(true); await reviews.reconcile();
+    const { position: _position, ...boxed } = f.pr('boxed', 9) as WorkspaceCommand & { position: unknown };
+    await f.control.dispatch({ commandId: crypto.randomUUID(), expectedRevision: (await f.control.read()).revision, actor: { kind: 'agent', id: 'agent' },
+      commands: [{ ...boxed, links: [{ otherId: 'agent', kind: 'reference', newItemIs: 'source' }], fromBox: BOX } as WorkspaceCommand] });
+    await reviews.reconcile(); await reviews.reconcile();
+    assert.deepEqual(f.started, [], 'no model call and no checkout for what a box added');
+    await f.apply({ type: 'link.save', link: { id: 'person', sourceId: 'boxed', targetId: 'agent', kind: 'context', label: '' } });
+    await reviews.reconcile();
+    assert.deepEqual(providers(f.started), ['boxed:claude'], 'once the person links it, it is reviewed as any new pull request');
+  } finally { f.close(); }
+});
+
+test('R4: a box agent linking the person\'s own pull request does not hold back its automatic review', async () => {
+  const f = fixture(), BOX = '5d0c6f1e-8a2b-4c3d-9e4f-a1b2c3d4e5f6';
+  try {
+    const reviews = f.create();
+    await f.apply({ type: 'item.add', id: 'agent', resourceId: 'agent-r', pluginId: 'agent.session', title: 'Claude', data: { sessionId: 's', provider: 'claude', runsOn: BOX }, position: { x: 0, y: 400 } });
+    f.settings(true); await reviews.reconcile();
+    await f.apply(f.pr('mine', 11)); f.pulls.delete('mine');
+    const { position: _position, ...same } = f.pr('same', 11) as WorkspaceCommand & { position: unknown }; f.pulls.delete('same');
+    await f.control.dispatch({ commandId: crypto.randomUUID(), expectedRevision: (await f.control.read()).revision, actor: { kind: 'agent', id: 'agent' },
+      commands: [{ ...same, links: [{ otherId: 'agent', kind: 'reference', newItemIs: 'source' }], fromBox: BOX } as WorkspaceCommand] });
+    assert.ok((await f.control.read()).links.some(link => link.addedFromBox), 'the box linked the person\'s pull request');
+    f.pulls.set('mine', { state: 'open' }); await reviews.reconcile();
+    assert.deepEqual(providers(f.started), ['mine:claude'], 'the person\'s own pull request is reviewed as before');
+  } finally { f.close(); }
+});

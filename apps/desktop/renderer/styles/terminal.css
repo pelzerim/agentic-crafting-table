@@ -37,6 +37,14 @@
   font-size: var(--act-fs-meta);
 }
 
+.terminal-status .terminal-cost {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--act-ink-dim);
+}
+
 .terminal-status .terminal-directory {
   flex: 1;
   min-width: 20px;
@@ -131,7 +139,7 @@
   position: relative;
 }
 
-/* Stop is the one irreversible control here; in the toolbar and in the Session menu it wears the same amber. */
+/* Stop and Terminate box are the irreversible controls here; in the toolbar and in the Session menu they wear the irreversible warm sand, never Needs me amber. */
 .live-workspace .terminal-status .session-stop:not(:disabled),
 .native-session-menu .session-stop:not(:disabled) {
   color: var(--act-irreversible-ink);
@@ -203,6 +211,53 @@
   color: var(--act-focus);
   font-size: var(--act-fs-meta);
   padding: 3px 8px;
+}
+
+.terminal-goal-status {
+  flex: none;
+  color: var(--act-ink-dim);
+  font-size: var(--act-fs-meta);
+  padding: 3px 8px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.terminal-goal-form {
+  flex: none;
+  display: grid;
+  gap: 6px;
+  margin: 0 8px;
+  padding: 8px;
+  border: 1px solid var(--act-line);
+  background: var(--act-panel);
+  color: var(--act-ink);
+  font-size: var(--act-fs-ui);
+}
+
+.terminal-goal-form label {
+  display: grid;
+  gap: 3px;
+}
+
+.terminal-goal-form p {
+  margin: 0;
+}
+
+.terminal-goal-form small {
+  color: var(--act-ink-dim);
+  font-size: var(--act-fs-meta);
+}
+
+.terminal-goal-limits,
+.terminal-goal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.terminal-goal-actions {
+  justify-content: flex-end;
 }
 
 .terminal-link-menu {
@@ -340,7 +395,40 @@
   cursor: default;
 }
 
-/* xterm's viewport keeps its stock black under the last row; on the light ground it matches the terminal (--act-card is its background). */
-.terminal-surface[data-terminal-theme="light"] .xterm-viewport {
-  background-color: var(--act-card);
+.box-progress {
+  display: grid;
+  gap: 4px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--act-line);
+  color: var(--act-ink-soft);
+}
+.box-progress pre {
+  margin: 0;
+  white-space: pre-wrap;
+  font: inherit;
+  font-family: var(--act-font-mono, monospace);
+  color: var(--act-ink-dim);
+}
+.box-waiting {
+  display: grid;
+  gap: 8px;
+  align-content: start;
+  padding: 12px;
+  color: var(--act-ink-soft);
+}
+.box-waiting pre {
+  margin: 0;
+  white-space: pre-wrap;
+  font-family: var(--act-font-mono, monospace);
+  color: var(--act-ink-dim);
+}
+/* The box's blocks and the forms above the terminal never take the terminal's room: they scroll within their share. */
+.native-terminal > .box-progress,
+.native-terminal > .terminal-goal-form {
+  flex: 0 1 auto;
+  max-height: 40%;
+  overflow: auto;
+}
+.native-terminal > .terminal-content {
+  min-height: 48px;
 }

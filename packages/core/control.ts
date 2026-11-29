@@ -42,7 +42,8 @@ const todoContextInput = todoContextText.describe('Plain text kept with the to-d
 const contextWriter = z.object({ kind: z.enum(['user', 'agent', 'provider', 'system']), id, title: title.optional() });
 /** Line breaks and tabs stay; other control characters go. */
 const cleanContext = (text: string) => text.replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '').trim();
-const resource = z.object({ id, pluginId: id, schemaVersion: z.number().int().positive(), title, connectionId: id.optional(), data });
+/** `addedFromBox`: the box whose agent created the resource (BOX-MCP-04); it starts nothing by itself until the person links it. */
+const resource = z.object({ id, pluginId: id, schemaVersion: z.number().int().positive(), title, connectionId: id.optional(), data, addedFromBox: id.optional() });
 const POSES = ['gate', 'asking', 'fallen', 'shearing', 'command', 'ended'] as const;
 const taskProgress = z.object({ done: z.number().int().min(0).max(999), total: z.number().int().min(0).max(999) }).refine(tasks => tasks.done <= tasks.total, 'More tasks done than there are');
 const moment = z.object({ kind: z.enum(['stumble', 'bump', 'enter', 'leave']), at: z.number().int().positive() });
@@ -94,7 +95,9 @@ const node = z.object({
 });
 /** `reveal: 'hover'` keeps a link off the map until one of its ends, or the link itself, is hovered, focused, selected or open. */
 export const linkReveal = z.literal('hover');
-const link = z.object({ id, sourceId: id, targetId: id, kind: z.enum(['reference', 'context', 'blocks']), label: z.string().max(500).default(''), reveal: linkReveal.optional() });
+/** `addedFromBox`: the box whose agent saved the link with an item it added; such a link carries no provider content to
+ * an agent on a box (BOX-MCP-04). */
+const link = z.object({ id, sourceId: id, targetId: id, kind: z.enum(['reference', 'context', 'blocks']), label: z.string().max(500).default(''), reveal: linkReveal.optional(), addedFromBox: id.optional() });
 /** A link saved with a new item, in the same command. `newItemIs` names the new item's end: `source` (default) points
  * from it to `otherId`, `target` points from `otherId` to it. Without `id` the link is ensured: its id is derived
  * (`itemLinkId`) and a relationship the two already have is kept. With `id` it follows `link.save` exactly. */
@@ -152,9 +155,11 @@ const createdPosition = position.optional().describe('Omit it: the item lands ne
 const near = z.array(id).max(ITEM_LINK_LIMIT + 1).optional().describe('Set by the host. Omit it.');
 /** Set by the host for an item it keeps off the map while it works (`hiddenAt`); `label` names it in Show and Hide. */
 const hidden = z.object({ label: z.string().trim().min(1).max(60) }).optional().describe('Set by the host. Omit it.');
+/** Set by the host for an item a box agent adds (BOX-MCP-04): the box, kept on the links saved with the item. */
+const fromBox = id.optional().describe('Set by the host. Omit it.');
 const itemCommands = <L extends z.ZodType>(link: L) => [
   z.object({ type: z.literal('item.create'), id, resource, projectId: id.optional(), position: createdPosition, near, hidden, links: z.array(link).max(ITEM_LINK_LIMIT).optional() }),
-  z.object({ type: z.literal('item.add'), id, resourceId: id, pluginId: id, title: title.optional(), data, connectionId: id.optional(), projectId: id.optional(), position: createdPosition, near, hidden, links: z.array(link).max(ITEM_LINK_LIMIT).optional() }),
+  z.object({ type: z.literal('item.add'), id, resourceId: id, pluginId: id, title: title.optional(), data, connectionId: id.optional(), projectId: id.optional(), position: createdPosition, near, hidden, links: z.array(link).max(ITEM_LINK_LIMIT).optional(), fromBox }),
 ] as const;
 const otherCommands = [
   z.object({ type: z.literal('project.create'), id, title, summary: z.string().max(4000).default(''), workingDirectory: z.string().max(4096).optional(), color: projectColorSchema.optional(),
@@ -186,6 +191,8 @@ const otherCommands = [
   z.object({ type: z.literal('project.mute'), id, muted: z.boolean() }),
   z.object({ type: z.literal('project.merge'), id, into: id }),
   z.object({ type: z.literal('node.surface'), id }),
+  /** Moves an item to the nearest clear spot from where it stands; the items around it stay. */
+  z.object({ type: z.literal('node.place'), id }),
   z.object({ type: z.literal('node.hide'), id }),
   z.object({ type: z.literal('node.show'), id, near: z.array(id).max(ITEM_LINK_LIMIT).optional() }),
   z.object({ type: z.literal('node.restore'), id }),
@@ -370,16 +377,21 @@ export class MemoryStore implements WorkspaceStore {
 
 /** Rewrites a batch of commands before it is reduced, from the state it lands on. */
 export type CommandFilter = (state: WorkspaceState, commands: readonly WorkspaceCommand[]) => readonly WorkspaceCommand[];
+/** Why a batch may not land, from the state before and after it; undefined lets it land. */
+export type CommandGuard = (before: WorkspaceState, after: WorkspaceState, actor: CommandEnvelope['actor']) => string | undefined;
 export class WorkspaceControl {
   readonly store: WorkspaceStore;
   readonly registry: ResourcePluginRegistry;
   private filters = new Set<CommandFilter>();
+  private guards = new Set<CommandGuard>();
   constructor(store: WorkspaceStore = new MemoryStore(), registry = createResourcePluginRegistry()) {
     this.store = store;
     this.registry = registry;
   }
   /** Rewrites each dispatched batch against the state it lands on, before it is reduced; returns its removal. */
   filter(filter: CommandFilter) { this.filters.add(filter); return () => { this.filters.delete(filter); }; }
+  /** Refuses a dispatched batch, given the state before and after it and its actor; returns its removal. */
+  guard(guard: CommandGuard) { this.guards.add(guard); return () => { this.guards.delete(guard); }; }
   private filtered(state: WorkspaceState, commands: readonly WorkspaceCommand[]) {
     let result = commands;
     for (const filter of this.filters) result = filter(state, result);
@@ -398,7 +410,12 @@ export class WorkspaceControl {
     const envelope = envelopeSchema.parse(input);
     if (!this.store.commit) throw new Error('This legacy store does not support durable command envelopes');
     let landed: WorkspaceState | undefined;
-    const result = await this.store.commit(envelope, state => { landed = state; return this.reduce(state, envelope); });
+    const result = await this.store.commit(envelope, state => {
+      landed = state;
+      const after = this.reduce(state, envelope);
+      for (const guard of this.guards) { const refusal = guard(state, after, envelope.actor); if (refusal) throw new Error(refusal); }
+      return after;
+    });
     const alreadyOnMap = itemsAlreadyOnMap(result.state, envelope, this.registry);
     const step = landed && !result.replayed && envelope.actor.kind === 'user' && envelope.actor.id === PERSON_ACTOR
       ? buildUndoStep('', landed, result.state, { registry: this.registry, sizes: this.store.readMapLayout?.().sizes }, undefined, commandSubjects(envelope.commands)) : undefined;
@@ -408,15 +425,29 @@ export class WorkspaceControl {
 }
 
 /** Commands that only place items: they settle overlaps against the state they land on, and the user's placement is their latest intent. */
-const PLACEMENT = new Set<WorkspaceCommand['type']>(['node.move', 'nodes.move', 'node.attach', 'node.resize']);
+const PLACEMENT = new Set<WorkspaceCommand['type']>(['node.move', 'nodes.move', 'node.attach', 'node.resize', 'node.place']);
 
 /** Reduce a whole command batch against an isolated draft; failures never mutate input. The user's own batch of placements lands on the current revision instead of failing on a stale one.
  * A batch that only moves session scenes keeps the revision (SCENE_FIELDS). */
+/** Marks the items of types the map does not draw now as hidden for one reduction, so every layout rule passes them by;
+ * {@link showUndrawnItems} takes the mark off again before the state is kept. */
+const UNDRAWN_AT = '1970-01-01T00:00:00.000Z';
+export function hideUndrawnItems(state: WorkspaceState, types: ReadonlySet<string> | undefined): Set<string> {
+  const ids = new Set<string>();
+  if (!types?.size) return ids;
+  const resources = new Set(state.resources.filter(resource => types.has(resource.pluginId)).map(resource => resource.id));
+  for (const node of state.nodes) if (node.resourceId && resources.has(node.resourceId) && !node.hiddenAt) { node.hiddenAt = UNDRAWN_AT; ids.add(node.id); }
+  return ids;
+}
+export function showUndrawnItems(state: WorkspaceState, ids: ReadonlySet<string>): void {
+  for (const node of state.nodes) if (ids.has(node.id) && node.hiddenAt === UNDRAWN_AT) delete node.hiddenAt;
+}
 export function reduceCommands(before: WorkspaceState, commands: readonly WorkspaceCommand[], expectedRevision: number, registry: ResourcePluginRegistry, layout: MapLayout = { sizes: {} }, actor?: CommandEnvelope['actor']): WorkspaceState {
   const placement = actor?.kind === 'user' && commands.every(command => PLACEMENT.has(command.type));
   if (before.revision !== expectedRevision && !placement) throw new RevisionConflict(expectedRevision, before.revision);
-  const state = structuredClone(before), standIns = new Map<string, string>();
+  const state = structuredClone(before), standIns = new Map<string, string>(), undrawn = hideUndrawnItems(state, layout.undrawnTypes);
   for (const command of commands) applyToDraft(state, redirected(command, standIns), registry, layout, actor, standIns);
+  showUndrawnItems(state, undrawn);
   // A count of busy helpers describes working: whatever ends that drops it in the same revision.
   for (const node of state.nodes) {
     if (node.helpers !== undefined && node.activity !== 'working') delete node.helpers;
@@ -591,10 +622,10 @@ function applyToDraft(state: WorkspaceState, command: WorkspaceCommand, registry
           if (sameId && (!key || registry.identity(sameId) !== key)) throw new Error('Resource already exists');
           const existing = key ? state.resources.find(r => registry.identity(r) === key) : undefined;
           if (existing) record = existing;
-          else state.resources.push(record);
+          else state.resources.push(command.type === 'item.add' && command.fromBox ? record = { ...record, addedFromBox: command.fromBox } : record);
           const shown = actor?.kind === 'agent' && existing ? shownAlready(state, registry, key, context.projectId) : undefined;
           if (shown) standIns.set(command.id, shown.id);
-          const observed = !shown && existing && (state.nodes.find(n => n.resourceId === existing.id && !n.archivedAt) ?? state.nodes.find(n => n.resourceId === existing.id));
+          const observed = !shown && existing && !(command.type === 'item.add' && command.fromBox) && (state.nodes.find(n => n.resourceId === existing.id && !n.archivedAt) ?? state.nodes.find(n => n.resourceId === existing.id));
           const created = node.parse({ id: command.id, title: record.title, resourceId: record.id, projectId: context.projectId, position: command.position ?? { x: 0, y: 0 }, acceptsContext: resolved.plugin.acceptsContext === true,
             ...(command.hidden && !shown ? { hiddenAt: new Date().toISOString(), hideLabel: command.hidden.label } : {}),
             ...(observed ? { activity: observed.activity, attention: observed.attention, attentionNote: observed.attentionNote, attentionSources: observed.attentionSources, attentionNotes: observed.attentionNotes, attentionVersion: observed.attentionVersion,
@@ -602,10 +633,11 @@ function applyToDraft(state: WorkspaceState, command: WorkspaceCommand, registry
           if (!shown) place(created, anchors ? itemPlacement(state.nodes, footprint, context, footprint(created), command.position) : command.position, command.position);
           for (const entry of command.links ?? []) {
             const wanted = itemLinkRecord(shown?.id ?? command.id, entry), taken = state.links.find(saved => saved.id === wanted.id);
-            if (taken && canonical(taken) === canonical(wanted)) continue;
+            if (taken && canonical({ ...taken, addedFromBox: undefined }) === canonical(wanted)) continue;
             if (taken) throw new Error(`Link already exists: ${wanted.id}`);
             if (!entry.id && existingRelationship(state.nodes, state.links, wanted)) continue;
-            state.links = saveLink(state.nodes, state.links, wanted, resourceCardinality(state.resources, registry));
+            const fromBox = command.type === 'item.add' ? command.fromBox : undefined;
+            state.links = saveLink(state.nodes, state.links, fromBox ? { ...wanted, addedFromBox: fromBox } : wanted, resourceCardinality(state.resources, registry));
           }
           break;
         }
@@ -835,12 +867,12 @@ function applyToDraft(state: WorkspaceState, command: WorkspaceCommand, registry
         case 'node.hide': {
           const target = find(command.id);
           if (!target.resourceId) throw new Error('Only items can be hidden');
-          target.hiddenAt ??= new Date().toISOString();
+          if (!target.hiddenAt || target.hiddenAt === UNDRAWN_AT) target.hiddenAt = new Date().toISOString();
           break;
         }
         case 'node.show': {
           // A hidden item that was archived meanwhile comes back from the archive too.
-          if (!find(command.id).hiddenAt) break;
+          if (!find(command.id).hiddenAt || find(command.id).hiddenAt === UNDRAWN_AT) break;
           if (find(command.id).archivedAt) state.nodes = restoreNode(state.nodes, command.id);
           const target = find(command.id);
           delete target.hiddenAt;
@@ -849,6 +881,14 @@ function applyToDraft(state: WorkspaceState, command: WorkspaceCommand, registry
           const others = state.nodes.filter(node => node !== target), context = creationContext(others, command.near ?? [], target.projectId);
           const position = context.anchor || context.projectId ? itemPlacement(others, footprint, context, footprint(target)) : undefined;
           target.position = freePosition({ ...footprint(target), ...snapPosition(position ?? target.position, snap) }, layoutFootprints(others, state.resources, registry, sizes), ITEM_GAP, snap);
+          break;
+        }
+        case 'node.place': {
+          const target = find(command.id);
+          if (!target.resourceId) throw new Error('Only items can be placed');
+          if (!isDrawn(target, state.nodes)) break;
+          const obstacles = layoutFootprints(state.nodes.filter(node => node.id !== target.id), state.resources, registry, sizes);
+          target.position = freePosition(footprint(target), obstacles, ITEM_GAP, snap);
           break;
         }
         case 'node.surface': {

@@ -205,16 +205,35 @@
   overflow: auto;
 }
 
+.box-leaving-question {
+  position: absolute;
+  left: 50%;
+  bottom: 20px;
+  transform: translateX(-50%);
+  z-index: 150;
+  max-width: min(560px, calc(100% - 32px));
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  background: var(--act-card);
+  border: 1px solid var(--act-line-accent);
+  color: var(--act-ink);
+}
+.box-leaving-question p {
+  margin: 0;
+}
+
 .workspace-notices {
   position: absolute;
-  left: 20px;
+  /* An open agent view's queued-messages control and popover move the notices aside (QUEUE-02, -03). */
+  left: var(--act-notices-left, 20px);
   bottom: 20px;
   z-index: 140;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 8px;
-  max-width: min(520px,calc(100% - 180px));
+  max-width: min(520px,calc(100% - var(--act-notices-left, 20px) - 160px));
   max-height: 60%;
   overflow: auto;
   pointer-events: none;

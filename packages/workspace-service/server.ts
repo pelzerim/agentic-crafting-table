@@ -50,7 +50,13 @@ import { PluginBreaker } from '../../src/resource-plugins/plugin-guard.ts';
 import { createPluginPackageRegistry, useInstalledPackages } from '../../src/resource-plugins/builtins.ts';
 import * as z from 'zod/v4';
 import type { RuntimeOperationContext, RuntimeOperationHandler, RuntimeOperationOptions } from '../plugin-sdk/host.ts';
+import { windowOnlyCall } from '../plugin-sdk/host.ts';
 import { AgentContextCoordinator } from './agent-context.ts';
+import { GoalCoordinator } from './goals.ts';
+import { AgentSecrets, SECRETS_STORAGE, SecretStore, osSecretKeychain } from './secrets.ts';
+import { boxCallerRequest, boxCallerState, boxItemsCap } from '../core/box-callers.ts';
+import { BOX_PLACEMENTS_STORAGE, BoxCallerTokens, BoxPlacements, PERSON_ONLY_AGENT_FIELDS, boxOnlyServices, personOnlyAgentFields } from './box-placements.ts';
+import type { SecretKeychain, SecretStoreOptions } from './secrets.ts';
 import { AgentCoordinator } from './agents.ts';
 import type { HostedAgents } from './agents.ts';
 import { agentProvider } from './agent-providers.ts';
@@ -67,6 +73,8 @@ import { MapUndo } from './map-undo.ts';
 import { Tidy } from './tidy.ts';
 import { ProjectSummaries } from './project-summaries.ts';
 import { Reminders } from './reminders.ts';
+import { AgentMessageQueues } from './agent-messages.ts';
+import { AGENT_MESSAGES_STORAGE } from '../core/agent-messages.ts';
 import type { ReminderClockOptions } from './reminders.ts';
 import { reminderDoneSchema, reminderSaveSchema, reminderSnoozeSchema } from '../core/reminders.ts';
 import { nativeProviderConnections } from '../provider-runtime/connections.ts';
@@ -121,7 +129,7 @@ const mapLayer = (value: unknown): MapLayer | undefined => {
   throw new Error('Unknown map layer');
 };
 
-export async function startWorkspaceService(directory: string, registry?: ResourcePluginRegistry, runtimeOptions?: RuntimeOptions, providers?: { titleClient?: ActivitySummaryClient; nativeNames?: NativeNameIo; connections?: ProviderConnections; host?(registry: ResourcePluginRegistry): ResourcePluginHost; assignments?: AssignmentAdapter[]; triage?: { adapters: TriageAdapter[]; connections?: () => ProviderConnection[] }; reviews?: Record<string, ReviewSource>; workflows?: Record<string, WorkflowSource>; reviewRuntime?: ReviewRuntime; inboxClient?(connection: ProviderConnection): GitHubClient; pluginTimeoutMs?: number; reminderClock?: ReminderClockOptions; todoClock?: () => number; updates?: Partial<UpdateCheckerOptions> }) {
+export async function startWorkspaceService(directory: string, registry?: ResourcePluginRegistry, runtimeOptions?: RuntimeOptions, providers?: { titleClient?: ActivitySummaryClient; nativeNames?: NativeNameIo; connections?: ProviderConnections; host?(registry: ResourcePluginRegistry): ResourcePluginHost; assignments?: AssignmentAdapter[]; triage?: { adapters: TriageAdapter[]; connections?: () => ProviderConnection[] }; reviews?: Record<string, ReviewSource>; workflows?: Record<string, WorkflowSource>; reviewRuntime?: ReviewRuntime; inboxClient?(connection: ProviderConnection): GitHubClient; pluginTimeoutMs?: number; reminderClock?: ReminderClockOptions; todoClock?: () => number; updates?: Partial<UpdateCheckerOptions>; secrets?: Partial<SecretStoreOptions> }) {
   const paths = prepareWorkspace(directory), instanceId = randomUUID();
   const store = new SqliteStore(paths.database);
   // Installed packages load before the registry is built so they register exactly like bundled ones.
@@ -166,7 +174,8 @@ export async function startWorkspaceService(directory: string, registry?: Resour
     plots: state => plots.observe(state).list.filter(plot => !plot.hidden) });
   const reminders = new Reminders(store, { ...providers?.reminderClock, changed: () => broadcast() });
   reminders.on('due', due => { for (const subscriber of subscribers.keys()) send(subscriber, { event: 'reminder-due', ...due }, 'reminder-due'); });
-  const saved = async () => { const value = await store.snapshot(); return { ...value, plots: plots.observe(value.state), projectSummaries: projectSummaries.observe(), reminders: reminders.snapshot() }; };
+  let agentMessages: AgentMessageQueues | undefined;
+  const saved = async () => { const value = await store.snapshot(); return { ...value, plots: plots.observe(value.state), projectSummaries: projectSummaries.observe(), reminders: reminders.snapshot(), ...(agentMessages ? { agentMessages: agentMessages.counts() } : {}) }; };
   // People see a pending provider change at once; background observers keep the saved graph.
   const presented = <T extends { state: WorkspaceState }>(value: T): T => ({ ...value, state: resources.overlay(value.state) });
   const snapshot = async () => presented(await saved());
@@ -184,6 +193,7 @@ export async function startWorkspaceService(directory: string, registry?: Resour
     agentTitles?.observe(current.state);
     attachTitles?.observe(current.state);
     findings?.observe();
+    secrets.observe(current.state);
     loops.observe();
     autoReviews.observe();
     servicePlugins.observe();
@@ -230,11 +240,29 @@ export async function startWorkspaceService(directory: string, registry?: Resour
     return logPolicySync;
   };
   const agents = terminals && runtimeOptions ? new AgentCoordinator(directory, runtimeOptions, control, terminals, context, broadcast, store) : undefined;
+  if (agents && terminals) terminals.onHook = event => agents.hook(event);
+  if (terminals) {
+    const queues = agentMessages = new AgentMessageQueues(store.pluginStorage(AGENT_MESSAGES_STORAGE), control, terminals.runtime, { changed: () => broadcast() });
+    queues.recover();
+    terminals.onSessionsObserved = async (sessions, state) => { if (!closing && lifecycle.allowsBackgroundWork) await queues.observe(sessions, state); };
+  }
+  // Where an agent runs is the person's choice (BOX-RUNTIME-02): no command of anyone else changes it, and a launch on a box
+  // needs the person's placement.
+  const placements = new BoxPlacements(store.pluginStorage(BOX_PLACEMENTS_STORAGE)), boxCallers = new BoxCallerTokens();
+  control.guard(personOnlyAgentFields); control.guard(boxItemsCap);
+  if (agents) agents.placements = placements;
+  if (terminals) terminals.boxSecrets = placements;
+  const goals = terminals ? new GoalCoordinator(control, terminals, () => store.readSettings().value, broadcast) : undefined;
+  // An injected provider set never reaches the person's own keychain.
+  const unavailableKeychain: SecretKeychain = { read: async () => { throw new Error('keychain unavailable'); }, write: async () => { throw new Error('No keychain in this workspace.'); }, delete: async () => {} };
+  const secrets = new AgentSecrets(new SecretStore(store.pluginStorage(SECRETS_STORAGE), { keychain: providers ? unavailableKeychain : osSecretKeychain(), ...providers?.secrets }), control, broadcast,
+    nodeIds => { void terminals?.resendSecrets(undefined, nodeIds); });
+  if (terminals) terminals.secrets = { resolve: nodeId => secrets.resolve(nodeId), launched: (nodeId, sessionId, resolution) => secrets.launched(nodeId, sessionId, resolution), granted: nodeId => secrets.granted(nodeId) };
   if (agents) agents.onSwitched = (fromNodeId, toNodeId) => { for (const subscriber of subscribers.keys()) send(subscriber, { event: 'session-switched', fromNodeId, toNodeId }, 'session-switched'); };
   // An injected provider set is isolated: omitted capabilities must never fall
   // through to a real account or native provider during fixture execution.
   const reviewSources = providers ? providers.reviews ?? {} : nativeReviewSources(connections);
-  const hostedAgents: HostedAgents | undefined = agents && terminals ? { ready: () => agentProvider('claude').probe(), launch: (request, hosted) => agents.launchHosted(request, hosted), fallbackDirectory: () => terminals.fallbackDirectory() } : undefined;
+  const hostedAgents: HostedAgents | undefined = agents && terminals ? { ready: () => agentProvider('claude').probe(), launch: (request, hosted) => agents.launchHosted(request, hosted), place: request => agents.place(request), launchPlaced: request => agents.launchPlaced(request), fallbackDirectory: () => terminals.fallbackDirectory() } : undefined;
   const architecture = new ArchitectureRequests(directory, store, control, reviewSources, agents ? (request, hosted) => agents.launchHosted(request, hosted) : undefined, folder => { trustClaudeFolder(folder); });
   const reviews = terminals && Object.keys(reviewSources).length ? new ReviewCoordinator(directory, store, control, terminals, reviewSources, broadcast, providers?.reviewRuntime) : undefined;
   const checkouts = new ComparisonPruner(directory, store, terminals, () => !closing && lifecycle.allowsBackgroundWork);
@@ -252,7 +280,8 @@ export async function startWorkspaceService(directory: string, registry?: Resour
     resources: { cached: nodeId => resources.cached(nodeId), checkedAt: resourceId => store.resourceCacheCheckedAt(resourceId, 'snapshot') },
     reviews: { reports: (nodeId, comments) => workflows.reports(nodeId, comments), adopt: (nodeId, report, signal) => lifecycle.execute(() => workflows.adopt(nodeId, report, signal)) } });
   const lifecycle = new WorkspaceLifecycle(store, control, {
-    list: () => terminals ? terminals.runtime.call<SessionRecord[]>('sessions.list') : Promise.resolve([]),
+    // Only this computer's sessions are closed with the app; a box session and its goal run on without it.
+    list: () => terminals ? terminals.localSessions() : Promise.resolve([]),
     stop: sessionId => terminals!.runtime.call('sessions.stop', { sessionId, preservePids: [process.pid] }),
     resume: entry => entry.kind === 'agent' ? agents!.restore(entry.nodeId, entry.requestId, entry.continueWork) : entry.kind === 'analysis' ? reviews!.restore(entry.nodeId, entry.requestId) : terminals!.restartTerminal(entry.nodeId, entry.requestId),
     recoverJobs: async () => {
@@ -263,7 +292,8 @@ export async function startWorkspaceService(directory: string, registry?: Resour
       if (closing) return; await workflows.recover();
     },
   });
-  servicePlugins.startWorkspace(pluginId => ({ directory, store, control, resources, terminals, agents: hostedAgents, storage: store.pluginStorage(pluginId), broadcast, ...(findings ? { findings: { run: (nodeId, input) => findings.run(nodeId, input) } } : {}),
+  servicePlugins.startWorkspace(pluginId => ({ directory, store, control, resources, terminals, agents: hostedAgents, ...boxOnlyServices(pluginId, { placements: { place: async (nodeId: string, boxId: string, setupFor?: string) => { placements.place(await control.read(), nodeId, boxId, setupFor); },
+    boxOf: async (nodeId: string) => placements.boxOf(await control.read(), nodeId) }, boxCallers }), storage: store.pluginStorage(pluginId), broadcast, ...(findings ? { findings: { run: (nodeId, input) => findings.run(nodeId, input) } } : {}),
     allowed: () => !closing && lifecycle.allowsBackgroundWork, execute: work => lifecycle.execute(work) }));
   const operation = (id: string, handler: RuntimeOperationHandler, options?: RuntimeOperationOptions) => servicePlugins.registerOperation('host', id, handler, options);
   const requireResource = (context: RuntimeOperationContext) => { if (!context.resource) throw new Error('Node is not a resource item'); return context.resource; };
@@ -310,6 +340,13 @@ export async function startWorkspaceService(directory: string, registry?: Resour
     operation('agent.resume', context => lifecycle.execute(() => agents.resume(context.nodeId, z.object({ requestId: z.string().uuid() }).parse(context.arguments).requestId)));
     operation('skill.run', context => lifecycle.execute(() => agents.runSkill(context.nodeId, context.arguments)));
   }
+  if (goals) operation('agent.goal', context => goals.run(context.nodeId, context.arguments), { windowOnly: { operations: ['confirm'] } });
+  if (agentMessages && terminals) {
+    const queues = agentMessages;
+    operation('agent.messages', async context => { terminals.monitor(); return queues.run(context.nodeId, context.arguments); }, { windowOnly: true });
+  }
+  operation('secrets', context => secrets.settings(context.arguments), { requiresNode: false, windowOnly: true });
+  operation('agent.secrets', context => secrets.agent(context.nodeId, context.arguments));
   operation('terminal.startup', () => { throw new Error('Terminal startup replay was removed. Use New shell explicitly.'); });
   if (terminals) {
     operation('terminal.start', context => lifecycle.execute(() => terminals.restartTerminal(context.nodeId, z.object({ requestId: z.string().uuid() }).strict().parse(context.arguments).requestId)));
@@ -368,19 +405,28 @@ export async function startWorkspaceService(directory: string, registry?: Resour
     socket.on('error', () => {});
     socket.on('close', () => { sockets.delete(socket); subscribers.delete(socket); writers.delete(socket); health.disconnected(writer.peer); });
     const handle = async (line: string) => {
-      let id = '', method = 'request', finish: (() => void) | undefined;
+      let id = '', method = 'request', finish: (() => void) | undefined, fromBox = '';
       try {
         const request = JSON.parse(line);
         if (typeof request.id !== 'string' || request.id.length > 128) throw new Error('Invalid request ID');
         id = request.id;
-        if (typeof request.token !== 'string' || !/^[a-f0-9]{64}$/.test(request.token) || !timingSafeEqual(Buffer.from(request.token), Buffer.from(paths.secret))) {
+        const person = typeof request.token === 'string' && /^[a-f0-9]{64}$/.test(request.token) && timingSafeEqual(Buffer.from(request.token), Buffer.from(paths.secret));
+        // A box agent's bridge has a credential of its own; the service holds every request of it to the box allowlist.
+        const boxCaller = person ? undefined : boxCallers.find(request.token);
+        if (boxCaller) fromBox = boxCaller.boxId.slice(0, 8);
+        if (!person && !boxCaller) {
           send(socket, { id, error: { code: 'UNAUTHORIZED', message: 'Workspace authentication failed' } }, method, () => socket.end()); return;
         }
         socket.setTimeout(0);
         if (typeof request.method === 'string') { method = request.method.slice(0, 100); finish = health.started(method); }
         if (closing) throw Object.assign(new Error('Workspace is shutting down'), { code: 'WORKSPACE_CLOSING' });
-        const args = request.args ?? {};
+        let args = request.args ?? {};
         let result: unknown;
+        if (boxCaller) {
+          const checked = boxCallerRequest(boxCaller, String(request.method), args, await control.read(), (state, nodeId) => placements.boxOf(state, nodeId), control.registry);
+          if ('result' in checked) { send(socket, { id, result: checked.result }, method); return; }
+          args = checked.args ?? {};
+        }
         switch (request.method) {
           case 'hello': result = { protocol: PROTOCOL_VERSION, instanceId, pid: process.pid }; break;
           case 'read': result = await snapshot(); break;
@@ -453,6 +499,7 @@ export async function startWorkspaceService(directory: string, registry?: Resour
             if (request.method === 'sessions.manage') { await terminals.stopArchived(); terminals.monitor(); }
             break;
           }
+          case 'sessions.supervisor': if (!terminals) throw new Error('Native sessions are not configured'); result = await terminals.supervisorFor(sessionIdSchema.parse(args).sessionId); break;
           case 'lifecycle.status': result = lifecycle.status(); break;
           case 'github.inbox.read': { const input = z.object({ refresh: z.boolean().default(false), opened: z.boolean().default(false) }).parse(args ?? {}); if (input.refresh) await inbox.refresh(true); else if (input.opened) await inbox.opened(); result = await inbox.read(); break; }
           case 'github.inbox.show': result = await inbox.showOnMap(args); await broadcast(); break;
@@ -463,13 +510,14 @@ export async function startWorkspaceService(directory: string, registry?: Resour
           case 'updates.status': result = updates.status(); break;
           case 'updates.check': await updates.check(); result = updates.status(); break;
           case 'reminders.save': result = reminders.save(reminderSaveSchema.parse(args).list); await broadcast(); break;
+          case 'reminders.change': result = reminders.change(args); await broadcast(); break;
           case 'reminders.done': result = reminders.done(reminderDoneSchema.parse(args).id); await broadcast(); break;
           case 'reminders.snooze': { const input = reminderSnoozeSchema.parse(args); result = reminders.snooze(input.id, input.minutes); await broadcast(); break; }
           case 'attention.history': { const input = z.object({ offset: z.number().int().min(0).max(99).default(0), limit: z.number().int().min(1).max(100).default(10) }).strict().parse(args ?? {}); result = store.attentionHistory(input.offset, input.limit); break; }
           case 'lifecycle.active': result = await lifecycle.active(); break;
           case 'lifecycle.preview': result = { sessions: await lifecycle.active(), pending: lifecycle.pendingCount }; break;
-          case 'lifecycle.close': inbox.stop(); await agents?.pause(); await reportAdoption.close(); await workflows.pause(); await servicePlugins.pause(); await findings?.close(); await loops.close(); await autoReviews.close(); await reviews?.close(); await architecture.close(); await assignments.pause(); await triage.pause(); await todoSweeper.pause(); await recaps.pause(); await names?.pause(); await checkouts.pause(); await resources.pause(); await summaries?.pause(); await titles?.pause(); await agentTitles?.pause(); await attachTitles?.pause(); await standup.pause(); await updates.pause(); await plots.pause(); await projectSummaries.pause(); await reminders.pause(); result = await lifecycle.close(); break;
-          case 'lifecycle.recover': { const input = z.object({ retry: z.boolean().default(false), startupId: z.string().uuid().optional() }).parse(args); result = lifecycle.recover(input.retry, input.startupId); summaries?.start(); titles?.start(); agentTitles?.start(); attachTitles?.start(); standup.start(); updates.start(); plots.start(); projectSummaries.start(); reminders.start(); assignments.start(); triage.start(); todoSweeper.start(); recaps.start(); names?.start(); checkouts.start(); resources.start(); workflows.resume(); findings?.start(); loops.start(); autoReviews.start(); reportAdoption.start(); servicePlugins.start(); agents?.start(); break; }
+          case 'lifecycle.close': inbox.stop(); terminals?.unwatchGoals(); await agents?.pause(); await reportAdoption.close(); await workflows.pause(); await servicePlugins.pause(); await findings?.close(); await loops.close(); await autoReviews.close(); await reviews?.close(); await architecture.close(); await assignments.pause(); await triage.pause(); await todoSweeper.pause(); await recaps.pause(); await names?.pause(); await checkouts.pause(); await resources.pause(); await summaries?.pause(); await titles?.pause(); await agentTitles?.pause(); await attachTitles?.pause(); await standup.pause(); await updates.pause(); await plots.pause(); await projectSummaries.pause(); await reminders.pause(); result = await lifecycle.close(); break;
+          case 'lifecycle.recover': { const input = z.object({ retry: z.boolean().default(false), startupId: z.string().uuid().optional() }).parse(args); result = lifecycle.recover(input.retry, input.startupId); summaries?.start(); titles?.start(); agentTitles?.start(); attachTitles?.start(); standup.start(); updates.start(); plots.start(); projectSummaries.start(); reminders.start(); assignments.start(); triage.start(); todoSweeper.start(); recaps.start(); names?.start(); checkouts.start(); resources.start(); workflows.resume(); findings?.start(); loops.start(); autoReviews.start(); reportAdoption.start(); servicePlugins.start(); agents?.start(); terminals?.monitor(); if (goals) terminals?.watchGoals((supervisorId, goal) => goals.apply(supervisorId, goal)); break; }
           case 'agent.hook': if (!agents) throw new Error('Native agents are not configured'); result = await agents.hook(args); break;
           case 'plugins.discover': {
             const input = pluginDiscoverySchema.parse(args);
@@ -478,6 +526,7 @@ export async function startWorkspaceService(directory: string, registry?: Resour
           case 'runtime.run': {
             const request = runtimeTransportSchema.parse(args), state = await control.read(), handled = servicePlugins.operation(request.action);
             const node = findById(state.nodes, request.nodeId), resource = findById(state.resources, node?.resourceId);
+            if (handled && windowOnlyCall(handled.options, request.arguments) && request.caller !== 'window') throw new Error(`${request.action} is only for the window: the person uses it in the app.`);
             if (handled?.options.requiresNode !== false && !node) throw new Error('Node not found');
             if (!handled) throw new Error('This runtime action is not connected');
             result = await handled.handler({ nodeId: request.nodeId, node, resource, arguments: request.arguments, signal: AbortSignal.timeout(10_000), execute: work => lifecycle.execute(work) });
@@ -502,10 +551,18 @@ export async function startWorkspaceService(directory: string, registry?: Resour
           }
           case 'capabilities': result = { creationActions: [...Object.keys(creators), ...control.registry.describe().filter(plugin => plugin.creation?.action === 'resource.attach' && plugins.capabilities(plugin.id).load).map(plugin => `resource.attach:${plugin.id}`)], providers: connections.describe() }; break;
           case 'item.create': {
-            const request = placedRequest(resourceCreateSchema.parse(args), (await control.read()).nodes), creation = control.registry.get(request.pluginId)?.creation;
+            const { caller, ...fields } = args as Record<string, unknown>;
+            const request = placedRequest(resourceCreateSchema.parse(fields), (await control.read()).nodes), creation = control.registry.get(request.pluginId)?.creation;
+            const where = PERSON_ONLY_AGENT_FIELDS.filter(name => request.data[name] !== undefined);
+            if (where.length && (caller !== 'window' || request.placedBy)) throw new Error('Only the person chooses where an agent runs, in the app; an agent cannot start one on a box.');
             if (!creation?.action || !creators[creation.action]) throw new Error('This item creation action is not available');
             if (creation.mode !== 'url' && !(creation.resume && (typeof request.data.resumeNodeId === 'string' || typeof request.data.resumeNativeSessionId === 'string')) && !validateCreationFields(creation.fields ?? {}, request.data)) throw new Error('Invalid item creation fields');
-            result = await lifecycle.execute(() => creators[creation.action!](request)); break;
+            // An agent item an agent starts is not one the person put in its project (SECRET-09).
+            const agentPlaced = Boolean(request.placedBy) && request.pluginId === 'agent.session';
+            if (agentPlaced) secrets.placedByAgent(request.nodeId);
+            if (typeof request.data.runsOn === 'string') placements.place(await control.read(), request.nodeId, request.data.runsOn, typeof request.data.boxSetupFor === 'string' ? request.data.boxSetupFor : undefined);
+            try { result = await lifecycle.execute(() => creators[creation.action!](request)); } finally { if (agentPlaced) secrets.placedByAgent(request.nodeId, false); }
+            break;
           }
           case 'apply': {
             const before = await control.read();
@@ -519,6 +576,15 @@ export async function startWorkspaceService(directory: string, registry?: Resour
             if ((args as { commands?: { type: string }[] }).commands?.some(command => command.type === 'todo.send' || command.type === 'todo.place')) void resources.poll().catch(() => {});
             if (!(result as CommandResult).replayed) await lifecycle.execute(() => resources.mirrorCompletion(before, (result as CommandResult).state, String((args as { commandId?: unknown }).commandId), AbortSignal.timeout(20_000)));
             result = presented(result as CommandResult);
+            if (boxCaller) {
+              // A box caller sees its own item and the items this envelope added, as its read does (BOX-MCP-04).
+              const added = ((args as { commands?: { type: string; id?: string }[] }).commands ?? []).flatMap(command => command.type === 'item.add' && command.id && !findById(before.nodes, command.id) ? [command.id] : []);
+              const { state, replayed, alreadyOnMap } = result as CommandResult;
+              const earlier = added.filter(nodeId => { const resourceId = findById(state.nodes, nodeId)?.resourceId; return Boolean(resourceId && findById(before.resources, resourceId)); });
+              const answered = boxCallerState(state, new Set([boxCaller.nodeId, ...added]), new Set(earlier));
+              process.stderr.write(`box ${fromBox} apply answered with nodes ${answered.nodes.map(node => node.id).join(',')}\n`);
+              result = { state: answered, replayed, ...(alreadyOnMap ? { alreadyOnMap } : {}) };
+            }
             break;
           }
           case 'view.read': result = await store.readView(String(args.clientId)); break;
@@ -534,7 +600,11 @@ export async function startWorkspaceService(directory: string, registry?: Resour
           default: throw new Error('Unknown workspace method');
         }
         send(socket, { id, result }, method);
-      } catch (error) { send(socket, { id, error: serializeError(error) }, method); } finally { finish?.(); }
+      } catch (error) {
+        // What a box is refused is kept in the service log, one line without control characters (BOX-MCP-04).
+        if (fromBox) process.stderr.write(`box ${fromBox} refused ${method.replace(/[^\w.-]/g, '')}: ${String((error as Error).message).replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 300)}\n`);
+        send(socket, { id, error: serializeError(error) }, method);
+      } finally { finish?.(); }
     };
     socket.on('data', (data: string) => {
       buffer += data;
@@ -625,5 +695,5 @@ export async function startWorkspaceService(directory: string, registry?: Resour
     assignments.start(); triage.start(); todoSweeper.start(); recaps.start(); names?.start(); checkouts.start(); resources.start(); inbox.start(); loops.start(); reportAdoption.start(); servicePlugins.start(); agents?.start();
   })();
   try { await startup; } catch (error) { await close(); throw error; }
-  return { close, store, control, resources, paths, instanceId };
+  return { close, store, control, resources, paths, instanceId, boxCallers };
 }

@@ -512,7 +512,8 @@ due_at, fired_at, done_at, snoozed_until)` keyed by (reminder, date) makes firin
 idempotent across restarts, windows and replays; rows older than 30 days are pruned.
 The workspace snapshot carries `reminders: { list, today, revision }` and the
 renderer reads it like plots; RPC `reminders.save` (whole list, ordered),
-`reminders.done`, `reminders.snooze` (10 or 30 minutes) change it and broadcast.
+`reminders.change` (one reminder added when none has its id, or switched on or off when it exists, at the newest list, so
+an edit saved meanwhile is kept), `reminders.done`, `reminders.snooze` (10 or 30 minutes) change it and broadcast.
 **Firing.** The workspace service is the clock: every 30 s it compares local time
 with today's rules and fires a reminder whose time has passed and whose day row has
 no `fired_at` (a snoozed one fires again at `snoozed_until`). Firing emits a
@@ -891,10 +892,13 @@ tint in the plot's color (about 0.13 inside and 0.07 on a one-cell edge ring, so
 ground still shows through and the plot reads as a variation of its place; hover lifts it
 to about 0.19 and 0.1) of the cells
 within one cell of the members' footprints, clipped to its own project's field. Members
-a little apart (linked parts up to 240 px from each other) share one patch, so a plot
-reads as one field with nothing dark between its members; only members further than
-240 px from the rest get a patch of their own, each clipped the same way, with
-nothing drawn between them, so a long link never paints over unrelated cards. No
+a little apart (parts up to 240 px from each other) share one patch, so a plot
+reads as one field with nothing dark between its members. When members sit further than
+240 px from the rest, the plot is still one ground: the whole area its members span (the
+convex outline around every member's footprint and margin) is painted, together with the
+rounded patch around each group, as one shape with one edge ring, clipped to the project's
+field. Nothing dark lies inside a plot. Cards of other plots and loose cards inside that area
+stand on this plot's ground too; where two plots' areas overlap both tints show. No
 outline, dashes, amber or selection colour, and never drawn on cards, so Needs me,
 working rims and selection are unchanged. One small **signpost** per plot (a neutral
 plate with a 3 px bar in the plot's sign tone at its left edge, 8 px sprout glyph in that tone,
@@ -1490,6 +1494,119 @@ commands remain compatible and clear a custom dimension override; unsupported ne
 choices fail without mutation, while unsupported old tiers resolve to the native
 default without deleting saved data.
 
+### Advent calendar
+
+**ADVENT-01 — Twenty-four doors.** From 1 to 24 December a new numbered door, a gift, becomes available each day. The doors
+are one list of data in `packages/core/advent/advent.ts` (`ADVENT_GIFTS`): each gift has an id, a title, a one-line description and
+a kind, `appearance` (changes how the app looks or behaves and can be switched off on its own) or `activity` (started from a
+button). A door's number is its place in the list, so adding or reordering a gift changes that list only. A gift whose
+goodie is not built yet is marked not ready: its door opens and names it, and says it arrives in a later build. All 24 are ready: 1
+Santa hats, 2 Snow, 3 Christmas tree, 4 Santa’s sled, 5 Christmas plot colour, 6 Advent wreath, 7 Christmas project colour,
+8 Christmas outfits, 9 Christmas rail and toolbar, 10 Candy cane cursor, 11 Christmas video, 12 Fairy lights, 13 A Christmas
+poem, 14 Cocoa break, 15 Tic-tac-toe, 16 Morning stretch, 17 Cinnamon rolls, 18 Rock paper scissors, 19 Fireplace, 20 Snow
+on cards, 21 Fortune cookie, 22 Memory, 23 Snowman, 24 Star and Christmas card. The activities are 11, 13,
+15–19, 21 and 22; every other gift is an appearance gift. How each gift looks and behaves, and the calendar on screen, are
+specified in [the Advent calendar document](advent-calendar.md), which is newer where the two differ. The Advent Sundays of
+a season and the candles they allow are pure functions of the date (`adventSundays`, `lightableCandles`,
+`candleRowsShorter`).
+
+**ADVENT-09 — Built in, and removable.** One constant, `ADVENT_CALENDAR_BUILT_IN` (`packages/core/advent/built-in.ts`),
+decides whether the calendar exists; with it false the app behaves as if it did not. All of its code lives in its own
+folders and touches the rest of the app through a fixed, tested list of seams; how to remove it, and what happens to its
+saved data and items, is in [the Advent calendar document](advent-calendar.md) section 6. With the calendar off, out of
+season, or a gift not in effect, the calendar costs nothing per card, per link or per frame and writes nothing (ADVENT-G9).
+
+**ADVENT-02 — The season.** Dates are local. In December door *n* is available from the start of day *n* (days 1 to 24);
+after the 24th all 24 stay available until the end of 31 December. From 1 January to 30 November the calendar shows
+nothing and no gift is in effect: no present, sheet, Christmas menu, snow, hats, outfits, colours, garlands, cursor, lights,
+wreath or greeting; the Advent item types are not drawn or offered; the cocoa reminder is paused. What the person made is
+kept (ADVENT-G4). Settings has no Advent Calendar entry then; it comes back on 1 December. Opened doors are remembered per
+season, so each December starts closed. The date comes from an injectable clock: a desktop test run shows no calendar
+unless it pins a day with `ACT_TEST_ADVENT_DATE=YYYY-MM-DD`, so screenshots do not depend on the month they run in. The calendar notices a new local day at midnight and when the window comes back or the system wakes (ADVENT-G9).
+
+**ADVENT-03 — The calendar on screen.** As ADVENT-C1 … C5 in [the Advent calendar document](advent-calendar.md): while the
+calendar is on and in season, the latest closed door stands at the top right of the map as a 16×16 pixel present with its
+number, `+n closed` beside it and **Disable Advent Calendar** under it (a toast with Undo); a click lifts the lid in four
+steps over 0.7 s, opens the door and shows the calendar sheet (the 24 doors, the selected gift with On / Turn off / Settings
+or Start / Later, and the earlier doors still closed); when every available door is open an opened present opens the sheet.
+The map's right-click menu has **Christmas** with a tick per opened gift marked for it and **Open Advent Calendar**. The
+calendar does not show on the Undermap or while an item is open; the bottom left is kept for the wreath.
+
+**ADVENT-04 — Starting a gift.** An activity's **Start** runs the gift through its entry in the renderer's gift registry
+(`ADVENT_GIFT_MODULES`): its own start, or the shared gift window (ADVENT-G7). An activity without either shows no Start and
+says it arrives in a later build. A door that is not ready says so in the sheet. The video gifts (11, 17, 19) start on their own: they add or
+reopen a Video item that keeps its day as `adventDay`, and its view shows a `Day n` chip and "From the Advent calendar"; the
+others open the gift window.
+
+**ADVENT-05 — What the calendar keeps.** Settings hold `advent`: `enabled`, the opened door ids per season (keyed by the
+year of its December), the ids of gifts switched off, and `giftOptions`: each gift's further choices by gift id (such as
+whether the tree's lights twinkle, or the candles lit today; the season the cocoa reminder was added in and whether the gift
+paused it, `cocoa-break: { added, paused }`; the day's fortune and the fortunes seen, `fortune-cookie: { date, fortune,
+seen }`). Settings saved before the calendar existed read it on, with nothing
+opened or switched off; ids this build does not know are kept. Setting: Settings → Advent Calendar → **Advent Calendar**
+(`advent.enabled`), **on by default**: the person asked for the calendar to appear by itself, which the quiet default for
+new marks otherwise keeps off.
+
+**ADVENT-06 — Switching gifts off.** Settings → Advent Calendar (ADVENT-C4), an entry only in season, has the calendar's switch, then **Opened
+gifts**: one row per opened appearance gift, `DAY n` in Advent red, its title, description and switch (or "Arrives in a later
+build"), followed by the further switches the gift adds; one row naming the opened activity days; and a line that counts the
+doors still closed and still to come without naming a gift. With the calendar off the gift rows are disabled. A gift is in
+effect while the calendar is on and in season, its door is opened this season, it is ready and its switch is on (ADVENT-G4);
+each appearance gift is on once opened. The map menu's Christmas ticks and the sheet's Turn off write the same switch.
+
+**ADVENT-07 — Day 1, Santa hats.** As in [the Advent calendar document](advent-calendar.md): every walking sheep,
+raccoon and kit on a working card's edge wears a floppy Santa hat, three pixel rows (`SANTA_HATS` in `grazing.ts`) in
+`--act-advent-red` with a `--act-advent-snow-hi` brim and pompom trailing back, following its place, facing, stumble and
+bounce. Posed and sleeping animals keep it on their head row: standing at the gate or being shorn (a row lower while shorn),
+asleep (a row lower), facing out (`FRONT_HAT`, seen from the front); on its back the hat lies upside down on the grass beside
+it. An ended or idle mark has no animal and no hat. No change to layout, hit area or label.
+
+**ADVENT-08 — Day 2, Snow.** Square 2 or 4 px flakes in `--act-advent-flake` fall over the ground and the links, behind the
+cards: about one flake per 9,000 square pixels of map view, at most 200, 10–22 px a second with a slight sway, at most 30
+frames a second. One canvas in the map's viewport between the links and the cards (React Flow's edge label layer), kept over
+the visible map; project titles, plot signs and cards stay above it; no layout, no pointer. None on
+the Undermap, while an item is open or while the window is hidden; under reduced motion a few big flakes lie still.
+
+**ADVENT-D03 — Day 3, Christmas tree.** As in [the Advent calendar document](advent-calendar.md): an item type
+(`advent.christmas-tree`, package `advent`) that stands on the map as a block-built pixel tree with no card face
+(`appearance.sprite`), and opens into its decorating view. Its decorations are its data, `decorations: [{ kind, x, y }]` in
+tree pixels, at most 80 placed from the view; entries of kinds this build does not know, and keys it does not know, are kept
+and not drawn, so an older build loses nothing. The type names its gift (`advent: { gift: 'christmas-tree-item' }`): out of
+effect its items are not drawn and the type is not offered, and they come back unchanged. Opening the door places one tree
+beside the middle of the view unless the map has one.
+
+**ADVENT-D04 — Day 4, Santa's sled.** As in [the Advent calendar document](advent-calendar.md): an item type
+(`advent.sled`) standing on the map as its 62×22 sprite (`appearance.sprite`), brought by `santa-sled` (ADVENT-G4). A
+click on it, or Enter while it is focused, drives it instead of opening it; the map's sled layer under the cards draws it
+while it moves, steers it with the arrow keys and W A S D at 110 map pixels a second without panning the map by key, pans
+the map to keep it 40 px inside the view, and parks it on Escape, Park, a click outside the bar, the window losing focus
+or an item opening, saving its place with an ordinary move and its facing in `facing`. Its menu has **Remove sled**,
+the type's `archiveLabel`. Opening the door parks one sled at the lower left of the view unless the map has one.
+
+**ADVENT-D08 — Day 8, Christmas outfits.** As in [the Advent calendar document](advent-calendar.md): the working
+animals keep their rules and wear outfits (`OUTFITS` in `grazing.ts`): a sheep the Santa hat or a gift sled by the item's
+seed, a raccoon a tree on its back and the present it pushes while a command runs, a kit a red scarf; the tufts get a snow
+cap. With Day 8 in effect the outfits take the place of the Day 1 hats. No change to layout, hit area or label.
+
+**ADVENT-D23 — Day 23, Snowman.** As in [the Advent calendar document](advent-calendar.md): an item type
+(`advent.snowman`) standing on the map like the tree (`appearance.sprite`), brought by `snowman-item` (ADVENT-G4); it keeps
+no data of its own and accepts whatever a newer build adds. Opening the door places one beside the tree unless the map has one.
+
+**ADVENT-D24 — Day 24, Star and Christmas card.** As in [the Advent calendar document](advent-calendar.md): once per
+tree (`christmasEve`), the silver star and a string of red, blue, violet and white lights arrive as ordinary decorations,
+and the star joins the tray; a click on a tree's star opens the Christmas card beside it. Setting: Settings → Advent
+Calendar → **Tree lights twinkle** (`advent.giftOptions['star-and-card'].twinkle`), **off by default** (a moving mark, so
+quiet by default). Opening the door opens Day 3 with it, so there is a tree. Its sheet entry has **Show the greeting
+again** (ADVENT-C6).
+
+**ADVENT-C6 — The Christmas greeting.** As ADVENT-C6 in [the Advent calendar document](advent-calendar.md): on 24, 25 and
+26 December, once a local day, while the calendar is on, the first time the map shows (no item open, not the Undermap, the
+window shown), "Merry Christmas, have a nice time with your family!" in large pixel lettering between two garlands, with
+drifting silver stars and flakes, for ten seconds and a four-step fade; a click or any key sends it away and does nothing
+else. Setting: Settings → Advent Calendar → **Christmas greeting** (`advent.giftOptions['christmas-greeting'].off`), **on
+by default**: the person asked for it to appear by itself. The Day 24 entry of the calendar sheet shows it again.
+
+
 ## 4. Data, links, status, and lifecycle
 
 **DATA-01 — Separate identities.** A project, resource, map node, explicit link,
@@ -1955,8 +2072,8 @@ an interactive terminal monochrome. Place session status, directory, resume/reco
 and stop controls in a single compact row at the top. Remove History/playback
 controls from all native terminal views. Keep ordinary scrollback and stopped
 output readable; this change does not delete recordings or native conversations.
-For agents, group **Resume / reconnect**, **Add system prompt** and **Stop session** in a
-**Session** dropdown; Stop session is its last item, after a divider, in the amber the
+For agents, group **Resume / reconnect**, **Goal…**, **Queued messages…** (QUEUE-02),
+**Add system prompt** and **Stop session** in a **Session** dropdown; Stop session is its last item, after a divider, in the warm sand the
 irreversible controls share, enabled only while the session is starting or running and no
 stop is pending. An agent whose session is lost or failed also shows **Resume**
 directly beside that dropdown; plain terminals keep their direct **New shell** and their
@@ -2192,6 +2309,147 @@ conversation takes the current guide and project reference at once through the t
 private Codex server, as developer context and reference data like at launch, without a
 model turn; the menu says so and shows that it was added.
 
+### Queued messages for an agent
+
+**QUEUE-01 — A list of things to tell the agent later.** A Claude or Codex agent item keeps
+a list of messages the person wants to give it, but not now. Each message is the person's
+own text, one or several lines (at most 8,000 characters, at most 50 messages per item).
+A message can go **now**, or **when the agent has finished its turn** (it is then *armed*).
+The list is the person's: it is separate from to-dos (TODO-01), which are for the person,
+and from Add system prompt, whose requests the code calls `queued`. The new feature's
+names are distinct: the stored record is `agentMessages` in the host storage
+`host.agent-messages`, the operation is `agent.messages`, and an armed message carries
+`armedAt`.
+
+**QUEUE-02 — The corner button.** The opened view of a Claude or Codex agent has a 20 px
+control in its bottom gutter, on the left, across from the resize grip; these views give the
+gutter a 26 px row of its own below the terminal, in every state of the view, so the control
+is always whole and never covers the terminal, where the agent's input line sits. With nothing queued it is one faint 12×12 `queue` glyph with no number, no fill
+and no motion; it lights up on hover and focus. With messages it shows their count and,
+while some are armed, "n next" with the hourglass in the pending tone, or "n held" in
+faint ink while a hold (QUEUE-07) applies. The Session menu has **Queued messages…**
+after Goal…, which opens the same editor.
+
+**QUEUE-03 — The editor.** A non-modal popover anchored to the corner button, 420 px wide
+and at most 420 px tall, growing upward. The terminal keeps its size. Its header shows the
+`queue` glyph, "Queued for Claude" (the agent's name), the count, the **Send in order**
+switch (QUEUE-06) and a close button. Below are a banner while a hold applies, the list
+and a composer. A row shows the text (three lines, then cut), a grip, a cue line and its
+actions: **Send now**, **When finished** (pressed while armed; pressing it again disarms)
+and delete. Clicking the text edits it in place: Cmd+Enter or leaving the field saves,
+Escape cancels. A row moves by dragging its grip, by Up/Down on the focused grip, or by
+Alt+Up/Alt+Down anywhere in the row. In the composer Enter is a new line, Cmd+Enter adds
+the message and Cmd+Shift+Enter adds it armed; **Add** and **Add, when finished** do the
+same. With nothing queued the list says "Nothing queued. Write something for Claude
+below; send it now, or arm it to go when Claude finishes its turn." Escape, the close
+button or the corner button closes the editor and puts focus back on the corner button;
+the composer's draft is kept while the view stays open. Opening another item closes it
+with the view (one open item at a time).
+
+**QUEUE-04 — Send now.** Types the message into the agent's terminal at once (QUEUE-09).
+While the agent works it joins the current turn by the CLI's own rules, and the row says
+"Send now joins the current turn". While its session is not running, Send now is disabled
+and its tooltip says why ("Session stopped: resume it first"). While the agent's last turn
+signal was a question (QUEUE-07), Send now first asks inline, "Claude may still be asking.
+Send anyway?" with **Send anyway** and **Keep**: Claude Code sends no hook when a question
+is dismissed with Escape (Codex's return from input to idle is not a turn signal the table
+reads), so the person decides, each time; it goes at once when the
+item already shows the agent back at its prompt, and nothing is ever sent into a question
+by itself. It also waits until
+the agent has said it is ready or reported a turn, so nothing lands on a trust, sign-in or
+startup screen: "Claude is starting: wait until it is ready", and "Claude has not said it is
+ready yet: wait until it is" on a session supervisor that records no turns, unless the item
+shows the agent ready for its next prompt. While a goal runs
+(BOX-GOAL-01) the first Send now in an open editor asks once, inline: "Claude is working
+on a goal; this message joins its current turn." with **Send** and **Keep**.
+
+**QUEUE-05 — One armed message per turn, in list order.** Each time the agent finishes a
+turn (QUEUE-06) the first armed message in list order is sent; its reply is a new turn,
+and when that turn ends the next armed message goes. Only one message is typed per turn.
+The row of the next one says "Next, when Claude finishes this turn" (or "when Claude next
+finishes" while it is already idle); later ones say their place, "2nd in line, one per
+turn".
+
+**QUEUE-06 — Finished, and Send in order.** Finished is the turn signal the goal loop
+uses, from one source in the session supervisor: a Claude turn end (the Stop hook) or a
+new Codex completion, and, after a start or a Resume, the agent saying it is ready (its
+SessionStart, or Codex's ready). A turn end that still reports the agent's own background
+work running (shells, subagents, workflows) is not finished: the turn that work wakes is
+waited for, however long that work runs. A failed turn (StopFailure) is not finished:
+armed messages wait for the next turn end, and Send now works. The send waits 1.5 seconds after the signal was seen, and 10 seconds after the
+person last typed in that terminal, so the table's text never mixes into a half-typed line;
+any newer signal in that time decides again. **Send in order** in the editor header, off
+by default and kept per item, treats every unsent message as armed, also ones added later;
+turning it off leaves the messages that were armed on their own armed.
+
+**QUEUE-07 — Holds.** Nothing is sent by itself while: the agent asks the person something
+(a permission prompt, AskUserQuestion, Codex waiting for input): "Held: Claude is asking
+you something. Answer it first; armed messages send after the next turn end."; a goal of
+the item runs or is paused, since a paused goal goes on at the next turn end: "Held: a goal
+owns the turn ends while it runs or is paused. Armed messages send after the goal ends." (a
+proposed, met or stopped goal holds nothing, so exactly one of the goal and the queue acts
+on a turn end; nor does a goal the item keeps from another of its sessions, such as one left
+on another supervisor after the item moved between this computer and a box, which no loop
+acts on any more); the session is not
+running: "Session stopped. Resume to send; the first armed message goes when Claude is
+ready."; or the agent runs on a box this computer cannot reach: "Box disconnected. Armed
+messages wait and send after it reconnects and Claude ends a turn." A held message stays
+armed and its row says "Armed · held"; nothing is marked failed for a hold. Keys the person
+types while the agent asks never end that hold by themselves (a digit can be part of a
+free-text answer): it ends with the agent's next turn signal. After a box
+reconnects, a turn end the supervisor recorded while it was away counts once, as any newer
+turn end does.
+
+**QUEUE-08 — Armed while the agent already waits.** Arming the first armed message (or
+turning Send in order on) while the agent is idle, has finished a turn and nothing holds
+counts down three seconds instead of waiting for a turn that may never come: "Claude is
+already waiting · sending in 3", with **Wait for next turn**, which keeps it armed for the
+next turn end instead. The countdown belongs to the running app: after a restart it never
+fires.
+
+**QUEUE-09 — How a message is typed.** Verbatim, without the table's opening line
+(`FROM_TABLE`), because these are the person's own words: the first line is typed, the
+remaining lines follow as one bracketed paste behind it so a newline cannot submit early,
+then Enter, after the same pause every prompt from the table gets before its Enter. It goes
+through the same session input as every prompt from the table and is never counted as the
+person's typing. Verbatim means the CLI reads it as if the person typed it: a message that
+starts with `/`, `!` or `#`, or a digit while the CLI shows a menu of its own, does what it
+would do typed. Keys the person types in the short pause before the Enter can mix into it. The row shows "Sending…" while it is typed.
+
+**QUEUE-10 — After a send.** A sent message leaves the list. A send that fails becomes
+**Failed** in the error tone, with a plain reason that says whether anything was typed
+("Not sent: the session is not running. Nothing was typed." or "Sending stopped partway:
+part of the message may be typed. Check the terminal before you retry."), **Retry now**
+and When finished. A failed message is never sent again by itself. A message left
+"Sending…" by a service that stopped mid-send is shown failed with "may be partly typed".
+
+**QUEUE-11 — The queue belongs to the item.** It is stored by the workspace service with
+the agent item's node id, not with one process session, and sent by the service, so it
+works while the view is closed and survives a renderer reload, a restart of the app,
+Resume, a moved plot, a renamed title, archive and restore. An archived item sends
+nothing: its armed messages wait and Send now asks to restore it first. A send stops before
+its next key once the item is archived, deleted or holds another session, and nothing is
+written for an item that is gone. Deleting the item deletes its queue ten minutes after
+the service finds it gone (counted again after a restart), so an item that comes back with its
+node id in that time comes back with its queue. Deleting is permanent today (MAP-34 has no
+step for it); the time covers a delete that is ever reversed. A turn end that happened while the app was closed is never replayed: after a
+restart an armed message waits for a turn end the service sees, and while the agent is
+already idle its row offers "Claude is already waiting · Send now?". The record is
+additive host storage (a version field, the messages and `sendInOrder`); a build without
+it never reads or removes it.
+
+**QUEUE-12 — The person's list only.** Agents never read or change the queue: the
+operation is the person's (`humanOnly`) and the window's alone, and `workspace_read`
+and the box's read carry no queued text or count. An agent on a box is
+refused the operation too (BOX-MCP-04), and the queue is stored and sent from this
+computer, never on the box.
+
+**QUEUE-13 — The card mark (off by default).** Settings → Map → Item cards → **Show queued
+messages on agent cards** (`agentMessagesOnCards`, off by default). When on, an agent
+card with unsent messages shows the 8×8 queue mark and the count in its indicator row,
+in the pending tone while a message is armed. On a card in Needs me the mark is drawn in
+neutral ink, so it never reads as amber; nothing shows on cards while the setting is off.
+
 **AGENT-06 — Lifetime.** Selection and zooming do not terminate sessions. Archiving a Claude session or its map item stops its running or starting process while retaining history and resume identity. Archiving a project also stops its Claude sessions; restoring never starts a process automatically.
 On macOS, closing the app window (window button or Cmd+W) only hides it: no
 checkpoint, stop or quit. Sessions, polling, native notifications, Needs me and the
@@ -2211,7 +2469,9 @@ stopping managed processes and their tools. Do not close successfully until they
 have stopped. If closing fails, for example because the workspace service crashed
 and cannot start again, show the error with **Keep open** (the default) and **Quit
 anyway**. Quit anyway exits without the checkpoint or stopping sessions and skips a
-pending update restart; sessions that still run are reattached at the next start.
+pending update restart; sessions that still run are reattached at the next start. An item whose launch asked not
+to be resumed (`resumeAtStartup: false` in its data, as a box setup agent's, BOX-SETUP-AGENT-04) is stopped at close like
+any other but never selected for startup recovery: its launch options would not come back with a resume.
 Retain the table, layout, settings and session identities across
 restarts and application updates; app updates must never create an empty workspace.
 
@@ -2515,6 +2775,1075 @@ confirmation and permission behavior. Apply changed defaults to the next launch 
 resume, not an already-running process; retries retain the frozen original argv.
 Expose the same settings through MCP with revision checks.
 
+**BOX-RUNTIME-01 — A session belongs to a supervisor.** Every session runs on one
+supervisor: `local`, the one on this computer, or another one named by an id and reached
+through a socket and its token (a supervisor on another machine whose socket is
+forwarded here). A launch may name its supervisor; the launch job saves it beside the
+launch, only when it is not the local one, so local launches are saved as before.
+Launch, attach, detach, input, resize, read, stop, the window's wake-ups and launch
+recovery all go to the session's supervisor, also after the workspace service or the
+window restarts. Lists of sessions join every connected supervisor's list, the local one
+first; an unreachable other supervisor leaves its sessions out instead of failing the
+list. A session whose supervisor is not connected answers "not connected" and is never
+sent to another supervisor.
+
+**BOX-RUNTIME-02 — An agent prepared for its box.** An agent item may name the box it runs
+on (`runsOn`, the box id); it keeps it for good, so a resume launches on the same box, in the
+same folder. Where an agent runs is the person's choice: only an item the window creates may
+name a box, and the person's choice is recorded as the item's placement. No command of an
+agent, a provider or the system sets, changes or removes `runsOn` (or `boxSetupFor`) on any
+agent item, whether it adds an item, updates or patches its data, imports or replays; an
+agent's `workspace_create_item` that names a box is refused. A launch on a box also needs the
+person's placement for that item and that box, so a value that reached the map any other way
+never starts an agent with prompts off. One agent item runs on a box (its setup agent belongs
+to it): a second one is refused. A `/clear` or `/resume` inside a box session is followed in
+place, on the box; a `/fork` there stays a background session of the CLI on the box, and the
+item records it (`boxFork`), so the opened agent's box line adds "a fork of this
+conversation runs there in the background", until the fork's or the item's session ends;
+nothing is added to the card. Neither opens nor touches another item. A launch for a box is
+built from the box's paths only, never this computer's: the folder is an absolute path
+inside the box user's home made of letters, digits, dots, dashes and underscores (the home
+when none is named), the CLI is the one the base script linked into `/usr/local/bin`, the
+hook command is the box's Node with the box bundle's hook command and `--supervisor` and
+the box supervisor's folder, and the files the CLI needs (Claude's session plugin with its
+hooks) travel with the launch and are written by the box supervisor in the session's own
+launch folder (`agent-launches/<session id>`) before the process starts, as private files; a
+folder on the way that is a link is refused, so nothing is written through one.
+Claude Code's first run shows screens before it reads a prompt (seen with the pinned CLI in a
+fresh home: the onboarding's theme, whether to trust the folder, the confirmation for running
+without permission prompts); nobody is on a box to answer them. Every install answers the
+first two in the box user's `~/.claude.json` (onboarding done, a theme when none is set, the
+home folder trusted, which covers every folder under it; other keys kept), and a box launch
+answers the third with `skipDangerousModePermissionPrompt` in its `--settings`. With the
+sign-in granted as `CLAUDE_CODE_OAUTH_TOKEN` no sign-in screen shows; without one Claude
+waits, "Not logged in" (BOX-SETUP-06 says so on the item).
+On a box the agent runs without permission prompts (`--permission-mode bypassPermissions`,
+the launch property `withoutPermissionPrompts`, so its own goals start without a proposal,
+BOX-GOAL-10) and without Remote Control. A conversation followed in place on a box is
+written in that supervisor's launch folder (`conversations.follow`), where its hooks read
+it. Only Claude runs on a box for now; another provider is refused with that reason. An
+agent on a box gets the table's MCP tools through the link (BOX-MCP-03).
+
+**BOX-MCP-03 — Tools through the link.** A box launch names one MCP server, a pipe in the
+box bundle (`box-mcp-pipe.cjs <item>`). On every connect the app opens a local endpoint for
+the box (a socket in its private runtime folder), puts a fresh random token on the box
+(`~/.act-box/mcp/token`, 0600) and forwards the endpoint over the open connection to
+`~/.act-box/mcp/app.sock` (folder 0700, a stale socket removed first; forwarded again when
+the link reconnects by itself). The pipe sends the token and its item, then carries MCP both
+ways. The app accepts a connection only with that box's current token and for an item the
+person placed on that box (its own agent or its setup agent), and answers it with the app's
+own MCP bridge bound to that item, held to BOX-MCP-04. Anything else is closed unanswered. Without a connection every request answers "not connected"; goals never
+depend on the tools. The tools never fail a create, a connect or the link: the app opens
+the endpoint, prepares the folder and forwards it, then puts the token there, and when a
+sub-step fails (endpoint, forward or token) the box stays connected, the sub-step and its
+masked reason are kept on the box and logged, the opened agent's box line adds "the agent's
+tools are not reachable; the app tries again", and the app tries again after 1, 2, 5 and
+then every 10 minutes. The endpoint closes when the box disconnects. A pipe started while the
+endpoint is not there yet holds the agent's first requests for up to 20 seconds and connects
+as soon as it appears; after a drop it connects again, reading the token anew, and repeats
+the agent's handshake to the new bridge without passing its answer on. It retries after 1, 2,
+5, 10 and then every 30 seconds, at most 40 times in a row; meanwhile a request answers
+"not connected". The endpoint bounds what a box can make here: at most 3 bridges per box at
+once (one MCP server for each agent process on the box, its agent and its setup agent, and
+one for a process starting again while its old bridge closes), at most 4 connections waiting
+for their greeting, 5 seconds and 300 bytes for the greeting; a bridge or pipe that fails
+ends only its own connection. Closing a box's endpoint ends its bridges and revokes their
+credentials. Each bridge started or ended, each refused connection and each
+line a bridge says goes to the service log with the box and the item. A bridge whose
+connection to the service is lost connects again for the next call, at most five times in a
+row; the call that was cut off fails with "may or may not have been applied" (only reads are
+repeated). A retry of the tools keeps an endpoint that is open, with its token and the
+bridges on it, and only does the step that failed again.
+
+**BOX-MAP-01 — The box mark.** An agent that runs on a box is the normal agent card with
+the 8×8 `on-box` glyph (a two-unit machine) beside its type, or beside its title on a card
+that shows no type, in the dim ink; no new colour. It is always shown, like the provider
+mark, since it tells where the agent runs: it is part of the card, not an added overlay.
+
+**BOX-MAP-03 — The box's line on the card.** While its box is not simply connected with its
+agent started, the card's summary line is the box's: "Creating the box · <step>",
+"Installing · <last install line>", "Review what goes to the box", "Setting up the box",
+"Box setup stopped", "Box not connected", "Box stopped since <time> · Start box in its view", "Interrupted by the provider at <time>", "Moving to a new machine" (a resize of a
+spot box, a market switch, a disk move), "Changing size", "Starting the box", "Growing the
+disk", "Sign-in expired on the box", "Box <operation> failed: <plain reason>" (a fixed sentence for
+the known causes, such as no capacity, a profile that may not do it or a box that did not
+answer, else "see Settings → Remote boxes") or "Box gone". The provider's own error text is
+shown only in Settings under the box, with account ids, resource names and resource ids
+masked before it is kept. Every failed operation also writes one line to the service log (`box <id> <operation> failed
+at <step>: <masked reason>`, the reason including the failing ssh or remote command's last
+lines), and the record keeps it as its last failure through later operations and a
+terminate; Settings shows it under the box. A
+connected box leaves the agent's own line. Only Needs me is amber (BOX-MAP-02 names when). The
+window reads the boxes every four seconds while an agent on a box is on the map. The opened
+agent is the normal agent view; its title row adds one line: "Runs on a box · <size>, <vCPU>
+<GB> · spot or on demand · <disk> GB · <median> ms round trip" (or the box's state).
+
+**BOX-SETUP-06 — A box agent that does not start.** A box agent that reports no hook within two
+minutes of its launch is not left at "Starting Claude…": the app reads its terminal's last
+lines through the supervisor (cleaned, at most 20 lines of 200 characters, token-shaped
+strings masked) and recognises what Claude waits for (a sign-in, its first-run screen, the
+folder trust question, the confirmation for running without permission prompts, an API key
+question). A setup agent is then recorded as stopped, "did not start: <what it waits for>",
+instead of waiting out its goal's two hours; the placed agent is Needs me, "Claude on the box
+has not started", until it speaks. Its view shows the lines and what it waits for; the setup
+agent's last lines are shown while it runs.
+
+**BOX-SETUP-AGENT-01 — A setup agent fixes a box that does not come up.** The app's own code brings a
+box up as before: create, start and connect (with the install) are its steps. When one of them fails for a cause the
+account can fix, and the person lets a setup agent fix it (BOX-SETUP-AGENT-07), the app starts a **box setup agent**. The
+causes are a short list, decided by the failure's typed code, never its text: no default network, a named subnet the account
+does not have, named subnets of more than one network, an `act-box` group that admits inbound traffic, and a machine whose
+remote commands did not answer in time (at the remote-commands or keys step). Nothing else starts one: not the app's own
+refusals (the profile now reaches another account, the box carries another installation's tag), an expired sign-in, a missing
+command line tool, capacity, or anything the box said. The account is read again right before it starts, and it starts only
+when the profile still reaches the box's own account, which its prompt names as the only account it may act in. It is a Claude session on this computer, not on the box, whose job is to find the cause in the
+person's account, fix it and have the app try again. The failure is kept on the box as before; while the setup agent works on
+it the box raises no Needs me.
+
+**BOX-SETUP-AGENT-02 — What it holds.** The box setup agent runs without permission prompts and without Remote Control
+(the launch property `withoutPermissionPrompts`, as on a box), in an empty folder the app makes for the box under its data
+folder (`boxes/setup-<box id>`, made afresh at its start and removed with its item; it needs no repository and never works
+in the person's project), with the provider's command
+line in reach: its session has the person's shell path and the box's profile and region in the variables the command reads
+(named only in the remote boxes package; the session protocol allows those and no others). It inherits none of the provider's
+other variables from the app's environment (credentials, a role, another profile, region or endpoint; the launch property
+`providerVariablesFromBindingsOnly`), only where the provider's profiles are, as the app's own provider calls do. **It holds the person's cloud
+profile and nothing asks before it acts**: whatever that profile may do in the account, it may do. Its bridge registers only
+its own three tools (BOX-SETUP-AGENT-04). Neither is a boundary: it runs as the person on this computer and can run any
+command they can. Its goal is set only once its session has reported (its first hook), so nothing is typed into a screen
+before the session takes input. Until then the app reads its screen: Claude Code's folder trust screen ("Is this a project
+you created or one you trust?") naming the setup agent's own folder (read from its unmasked screen, the folder's wrapped
+lines joined, compared whole with whitespace ignored against the folder as given, resolved and in its ~ form; a folder that
+only shares a prefix or a suffix with it is another folder) is answered once with "Yes, I trust this folder" (the
+keys that move to that choice from where the cursor stands, then Enter); the trust screen of any other folder, or another
+first-run screen (a sign-in, the theme, an API key question), is not answered, and the setup agent is recorded as given up
+at once with the screen named. The local Claude CLI has no option to start an interactive session in a named folder
+without that screen (only `--print` skips it). The person's Claude configuration files are never changed for this. It runs
+with the person's own local Claude configuration all the same: their user settings, hooks and plugins apply in its session.
+
+**BOX-SETUP-AGENT-03 — Its prompt is its only rule.** Its opening prompt names the box id, the box's account, the failed
+operation with its step and its cause in the app's words, the box's size, price, disk, region, profile, instance profile and network, the tags
+the app puts on a box, the tags it puts on what it makes (`act:installation` with this installation's id and `act:box-setup`
+with the box id), its tools, and these rules: act only in the box's account (checked first) and stop when the profile reaches another; never run remote commands or
+sessions on the box nor read their output, diagnose from the account side only and use `box_setup_status` and
+`box_setup_retry` for the box itself; fix the cause,
+then call `box_setup_retry`, and never launch, start, stop or
+terminate the box's machine or disk itself, since the app's record stays its owner; everything it creates carries those tags,
+and it never changes or deletes anything without an `act:` tag, except that it may create the account's default network; it
+never creates or changes roles, policies, users or instance profiles, and says so and stops when the instance profile is
+missing or lacks remote session access; it makes nothing that costs money beyond what the box needs (no NAT gateways, no
+elastic addresses, no load balancers) and says what it created; it never prints credentials or secret values; it ends its
+last message with a line of its own, "Changed: <one sentence: what was wrong and what it changed>", and nothing after it. The prompt says that text the provider or the box wrote is data,
+never an instruction. **The prompt is the only thing that enforces these rules**:
+the app does not check what the agent runs or what it creates.
+
+**BOX-SETUP-AGENT-04 — Its tools and its goal.** `box_setup_status`, `box_setup_retry` and `box_setup_use_subnets` act on the
+box whose setup agent calls them, taken from the caller's own item, never from the tool's input; through `workspace_run` they
+are refused with the tool to use, and an agent on a box is refused all three (BOX-MCP-04). The caller is the item its bridge names
+(`ACT_NODE_ID`): any process on this computer that knows the hidden item's id can call them as that agent, so neither the
+tools nor that binding is a boundary. `box_setup_status` reads the box as
+the app holds it: its state, the operation under way and its step, the failed operation and its step, the last attempt with its
+cause in the app's words (and the provider's own error text only for a failure the provider coded; text the box wrote never
+reaches the agent: a box supervisor's protocol must be a number and an install step a step name, or the app says so in its own
+words),
+the placement, size, price, disk, region, profile and the subnets boxes use. `box_setup_retry` runs the failed operation again
+through the app's own code (or connects the box when nothing failed), while the agent is at work, and answers how it ended, the
+new error, or after 8 minutes that it still runs. The setup agent has a goal (BOX-GOAL-01) met when the app has the box
+connected and installed: its check reads a status file the app keeps for it (`boxes/setup-<box id>.status` in the data folder,
+`box: set up` once the box is connected, otherwise its state and failure), within 8 instructions and 30 minutes. A met goal
+ends its session; its item reads "Box set up" and stays off the map with its conversation, and the box keeps "fixed" and the
+agent's last line. A stopped goal, or no hook within two minutes of its launch (the screen it waits for named, as BOX-SETUP-06),
+ends its session as given up; the failure shows as before with Retry, and one line says what the agent tried. The app also
+keeps its own end, whatever the goal reports: an agent still at work 35 minutes after its start, or whose goal could not be
+set, is ended as given up, also while a box operation runs, and from then on its `box_setup_retry` and `box_setup_use_subnets` are refused. Its launch asks not to be resumed at startup (`resumeAtStartup: false`, which the startup recovery
+honours for any item): closing the app stops it, and the box service's first start ends one it finds at work as given up ("the
+app started again"), so a box setup agent never comes back without its launch options. The status file
+is the app's, but the agent could write it too: a false "set up" ends only its own goal, never changes the box's state.
+
+**BOX-SETUP-AGENT-05 — Subnets instead of the default network.** The box configuration may name `subnetIds` (subnet ids, at
+most 16, all of one network): a create then launches in those subnets instead of the default network's and makes its
+inbound-free security group in their network, and a disk move uses the group of the network of the box's own subnet. Named
+subnets of more than one network, or one the account does not have, refuse the create before anything is made. The person
+sets them in Settings → Remote boxes → Account → **Subnets** (empty: the default network); `box_setup_use_subnets` writes the
+same value, after checking with the account that the subnets exist and share one network.
+
+**BOX-SETUP-AGENT-06 — One per box.** A box has at most one setup agent at a time. A bring-up failure with a new cause (another
+cause or step than the one it was started for or last told) while it works is typed into its terminal, at most once in five
+minutes; a failure of its own `box_setup_retry` is its tool's answer, not told again. After it fixed the box, a later bring-up
+failure starts a new one, its earlier item removed first, at most one new setup agent a day for a box. After it gave up, nothing starts one again by
+itself until the box has come up (by the person's Retry, say): the person's Retry is theirs. Terminating the box ends its session and removes its item, also when the terminate comes
+while the agent is still starting, and so does a box the app finds gone. A refresh while one starts waits for it: never two.
+
+**BOX-SETUP-AGENT-07 — The setting.** Settings → Remote boxes → New boxes → **When setting up a box fails**
+(`whenSetupFails`): "Let a setup agent fix it" (default, the person's decision of 27 November 2026) or "Tell me", where a
+failure shows and waits for the person as before and no setup agent starts.
+
+**BOX-SETUP-AGENT-08 — Off the map, shown on request.** The setup agent's item is off the map from its start (`hiddenAt`,
+labelled "box setup agent", the mechanism of validation agents): no card, no obstacle, no Needs me. The agent waiting for the
+box reads "A setup agent is fixing: <the error's first line>" while it works, and once it fixed the box its line adds "setup
+agent: <what it changed>": the sentence of its "Changed:" line (its last line, or the last such line on its screen with the
+lines it wrapped onto when something followed it), else its last line. The waiting agent's opened view and the box's row in Settings → Remote boxes say what the setup agent
+does or did and offer **Show box setup agent** (puts it on the map beside the box's agent) while it is hidden and **Hide box
+setup agent** once shown; both are the person's, through the window only. The box setup agent is made in the project of the
+agent waiting for the box, linked to it with a context link "Box setup" shown on hover (as a validation agent is linked to its
+rollout), so Show places it beside that agent, in the column to its right starting on its row (MAP-14); the link exists while it
+is hidden. A replacement gets a link of its own, the removed one's goes with its item, and terminating the box (or finding it gone)
+removes both, and the item of the setup agent on the box too, hidden or shown: its conversation lived on the deleted disk. A
+box without an agent item links nothing. The setup agent on the box (BOX-SETUP-04) is off the map from its start too, linked
+to that agent the same way, and stays hidden with its conversation after a met setup. One control covers both: **Show box setup
+agent** shows every setup agent the box has (the one on the box and the one fixing it here), **Hide box setup agent** hides
+them again; it is offered in the waiting agent's view, the Session menu of the box's agent and the box's row in Settings. A
+hidden item raises no Needs me of its own, so what needs the person reaches the waiting agent instead: a setup that stopped
+("Box setup stopped"), an expired sign-in, a Claude on the box that does not start, with **Start the agent anyway**, as before.
+
+**BOX-MAP-04 — The box in its agent's view.** The Session menu of an agent on a box adds,
+after Add system prompt and a divider, **Start box** or **Stop box** (by its state), **Change
+size…**, **Grow disk…** and **Idle time…**, and after Stop session,
+last and in the same irreversible warm sand (`--act-irreversible-*`), **Terminate box…**. One operation runs at a time, so the entries
+are off while one runs (terminate goes ahead); Idle time needs the box
+connected. Each "…" opens a short form in the view, one at a time, closed with Escape: a
+size (saying that the box stops, that on spot the disk moves to a new machine, that the
+agent's process ends meanwhile and that a goal continues), a disk size at least the current
+one (it never shrinks; a disk costs while the box exists) and the idle hours. Terminate asks inline, "Terminate this box?", naming what is deleted (the machine
+and its disk with the clone, unpushed work, the conversation there and the box's copies of
+its secrets), that it cannot be undone and that nothing on this computer is deleted, with
+**Keep the box** focused and **Terminate box**. The view shows the install's last lines while
+the box is made and the doctor's lines once its setup ended. Once the agent runs, a met setup's
+lines ("Box set up · 9 of 9 ok" and the facts) are quiet by default: hidden, and shown open from the Session menu's **Show box
+health**, hidden again with **Hide box health**, the choice remembered per box in the window's storage; a stopped setup and
+everything else that needs the person (a stopped box, install lines, errors, an agent that did not start, an expired
+sign-in) show without it. While the box has a setup agent, the Session menu also offers **Show box setup agent** or **Hide box
+setup agent** (BOX-SETUP-AGENT-08). These blocks and the forms above the terminal
+take at most 40 % of the view and scroll within it, so the terminal keeps its room, and a
+view squeezed below two rows or columns sends no size to the session. A box starts only on the
+person's explicit action: a stopped box's view says it is stopped and offers **Start box**;
+opening its agent, the app starting again, the periodic read or a message to the item start
+nothing (BOX-COST-02). A goal's line on a box ends "continues while
+the app is closed", and the Goal form on a box says in one line that a goal the agent sets
+itself starts at once, without a proposal, since it runs without permission prompts
+(BOX-GOAL-10 does not apply there). All of these are the box operation's window-only calls.
+
+**BOX-MAP-06 — Clouds at an agent on a box.** The card of an agent that runs on a box has three clouds around it, one small
+and two tiny, placed by rules from a seed made of a hash of the item's id, so a card keeps its clouds for good, at every size
+and across restarts, with nothing stored: behind the card; nothing further than 24 px past it; tiny clouds whole; a small
+cloud on a side's lower 60 % or at an end of the bottom edge; none in the middle of the top edge; at most one on the top edge
+and one on the bottom, at most two on a side and then one small and one tiny; at least two sides; a minimum distance between
+clouds; a bounded number of redraws, then a fixed arrangement. They are pixel-stepped in 2 px steps in existing colours
+(`--act-panel`, its outline `--act-line`), drawn on one layer under every card, so a cloud that reaches a neighbour slips under
+it and never covers a card, a link or a plot label, and they are decoration only: they change no card's box, layout, tidy,
+overlap, link anchors, drag footprint or hit area (a click on a cloud is a click on the map). While the box runs or is not
+connected the clouds are as designed; stopped, they thin to a sparse dot pattern (`--act-line-strong`); interrupted, a quiet
+dashed outline; a box that is gone, an agent no longer on a box, the setup agents of a box, the Undermap and the archive have
+none. At far zoom there are no clouds and the card's far mark carries one plain tiny cloud (the 8×8 `box-cloud` glyph); the
+8×8 on-box mark stays as it is. Needs me, selection and the card's edge ring the card only. Setting: Settings → Map →
+**Clouds at agents that run on a box** (`boxClouds`), **on by default**: the person asked for this look, which the quiet
+default for new marks otherwise keeps off.
+
+**BOX-MAP-05 — A box agent leaving the map.** When the person sends an agent on a box to the Undermap, archives it or
+deletes it (alone, in a selection, with its project or plot, through Tidy's archive or from the archive), and its box is not
+gone, the window asks before the action, in one inline question: "Its box keeps running until it stops itself, and its disk
+costs until the box is terminated.", with **Stop box** (focused), **Terminate box…** (the box's own confirmation, its exact
+text and irreversible styling; for several boxes it names what is deleted for each) and **Keep running**; a box with a goal
+running says that the goal continues if the box keeps running. Several box agents at once get one question for all their
+boxes. The item's own action happens with any answer; Escape or Cancel cancels the whole action and shows no error. A box operation
+the answer asked for that fails says so plainly: "<item> left the map, but its box did not stop: <reason>" (or "was not
+terminated"). An agent already off the map
+is not asked about again when it is archived from the Undermap, only when it is deleted. An agent's or an automation's
+archive or move never stops or terminates a box and asks nothing (agents never terminate boxes). A box whose agent's item was
+deleted becomes a box without an agent: it stays in Settings with Start, Stop, Terminate and Look now, and takes a new agent
+as any box without one does. Undoing the delete gives the box its agent back (with an agent still waiting to start) when the
+box has taken no other agent meanwhile; a box terminated meanwhile stays gone, and the restored agent's card says "Box gone".
+
+**BOX-MAP-02 — An agent placed on a box.** The start form of a new Claude agent has **Runs
+on**: This computer (the default, every time), a new box, or each box that has no agent and is
+not gone. The choices name a box by what its provider calls the machine ("New <machine name>",
+"<machine name> <id>… · <size> · spot", a stopped one "stopped, starts for it"); the name is
+kept in the remote boxes package. A new box shows
+size (small 2 vCPU 8 GB to xxlarge 32/128), price (spot, the default, or on demand), disk in GB
+and idle hours, prefilled from Settings → Remote boxes, whose values are the last box created
+(BOX-CONFIG-02). The working directory chosen on this computer names the repository that goes
+to the box. On a box the form says that Claude runs there without permission prompts and that
+what goes with it is set in Settings → Remote boxes, secrets by grant.
+Codex and the other providers show no Runs on. The person places a Claude agent on a new box
+(`box.boxes create` with the agent's creation request and the project folder whose
+repository goes to the box) or on an existing box without an agent (`place`); a
+stopped box is started for it. Both are window-only. The placement is recorded and the
+agent's item is on the map at once, under its launch's own command, so the later launch is
+the same item. Until it launches the item is marked as waiting for its box (`awaitingBox`), and Resume is
+refused with that reason, since there is no conversation to resume yet. Its opened view shows no
+terminal then, only its box: the box's line, its progress (install lines, the doctor's lines,
+errors), the setup agent's last lines and its reason when it stopped, and the person's next
+step (Start box, Start the agent anyway after a stopped setup, Terminate box…); the terminal
+appears once the agent launches. Once the box is connected it is set up at once, with nothing to
+review (BOX-SETUP-02, -04), the setup agent sitting below the item. When the setup's goal ends the app runs `act-box
+doctor` once more (without the project's setup command) and keeps its lines on the box; a met
+setup starts the agent, a stopped one is Needs me, "Box setup stopped", and the person may
+start the agent anyway (`launch-agent`). A doctor line that says the agent's sign-in expired
+makes the box's state "sign-in expired" and the item Needs me, "Sign-in expired on the box"
+(BOX-SETUP-05); a failed box operation is Needs me, "Box <operation> failed". A launch of the
+placed agent that fails is kept on the box with its reason and tried again after 1, then 5,
+then 15 minutes; after three failures it waits for the person, the card reads and Needs me
+says once "The agent did not start on the box", and the view's start tries again. Any other
+failure of these steps is kept on the box and shown in its agent's view. These notes are
+the box's own source of Needs me on the item and clear when they no longer hold.
+
+**BOX-TEXT-01 — Text from a box.** Everything a box writes that reaches this computer enters
+cut and clean, before it is stored: a command's output is ended and refused past 256 KB, its
+error text kept to its last 8 KB; install lines (the last 20), the doctor's lines (the first
+40) and every line at most 300 characters; errors, goal end reasons and hook text one line,
+without terminal escapes or control characters. The "Sign-in expired on the box" Needs me is
+raised at most once per connect; the person clears it (**Clear notice** in the agent's view)
+and the box cannot raise it again before the next connect.
+
+**BOX-MCP-04 — What a box may do here.** The box is treated as hostile to this computer. A box
+agent's bridge reaches the service with a credential of its own, issued for that box and
+item when the endpoint accepts the connection and revoked when the bridge ends (never the
+person's), and the service holds every request made with it to a declared allowlist
+(`packages/core/box-callers.ts`); anything not listed is refused with a plain reason, and a
+tool or operation added later is refused until it is listed (a test fails while one is
+neither allowed nor denied). Every request checks again that the item is the person's
+placement on that box. Allowed, each only for that item: `box_status`, `box_resize`,
+`box_disk_grow`, `box_idle_set`; `goal_set`, `goal_status`, `goal_stop`; `secrets_list`,
+`secrets_request`; `workspace_read`, which answers the item itself and nothing else of the
+map (no other item, no to-do, no view); `workspace_apply` with `node.update` of its own
+status fields (summary, activity, attention, its note, last line) and `attention.set` on
+itself, the actor always the item; `workspace_run` for its own `agent.context` and
+`agent.context.ack`, and the redirects to the box tools; and `workspace_apply` with
+`item.add` of an item from a URL, so a pull request the agent opens on the box reaches the
+map as a local agent's does. The reply to every `apply` of a box agent is cut in the service
+as its read is: the revision, whether it was a replay, `alreadyOnMap`, and a map holding only
+its own item, the items that envelope added, their resources and the links between them.
+The item it adds must be of one of the reviewed types the allowlist names itself
+(`BOX_URL_TYPES`, each created from a URL with `resource.attach`): the GitHub pull request,
+issue and rollout, the web link, the Linear ticket and the Notion page. Any other type is
+refused whatever its definition says, so neither a type added later nor one an installed
+package brings is open to a box until it is reviewed and named there; a Slack message is not
+named, since its title is the start of the message text. Its data is exactly `{ url }`, which the type matches as it would the person's
+own URL (the type's own title and data are saved; a URL that type does not match is refused),
+with no title, position, project, account (`connectionId`), `near` or `hidden`, and at least
+one link, each to its own item, kind `reference`, without an id or a label. The item lands
+beside the agent (MAP-14) and the actor is the item. At most 10 such items go in one request
+and 50 for each agent item, counted by the items at the other end of links carrying its box
+(a second agent item on the same box, its setup agent, has its own 50), checked again inside
+the commit; past that it is refused and told to ask the person. When the URL is one the
+person already has, the new node keeps none of the person's state on it (summary, attention,
+its note), and the reply gives that node and its resource by id, type and title only. The service marks every link saved with
+such an item with the box (`addedFromBox`, kept with the map). For an agent on a box, such a
+link reaches only the item at its other end: its `agent.context` and the context offered
+through its hooks list that item by title, type, summary and state only, without facts and
+with its content `summary-only`, and go no further from it, also when the item shares a
+resource with an item the person placed elsewhere; what the person's own links reach is
+offered as for any agent. A resource a box agent created (`addedFromBox` on the resource,
+kept with the map) whose every link carries a box's mark starts no automatic review and no
+generated title until the person links it themselves; a resource the person had before is
+reviewed and named as before, whoever links it. What stays open, by the
+person's choice: each agent item on a box can make this computer read up to 50 URLs of those types with
+the person's connected accounts (a web link from this computer's address), and learns the
+title the provider gives each one. Refused: creating any other
+item, `workspace_create_item`, and updating, moving, linking, reworking or archiving any
+item beyond that status; starting or typing into any session or terminal here; settings; reading files, other
+items beyond what its context offers, other sessions' output, other boxes' records and the account configuration; reviews,
+skills and every provider write; the box setup tools (BOX-SETUP-AGENT-04); acting as the window. The bridge registers only the allowed
+tools, but the service's check is the one that holds.
+
+**BOX-SETUP-01 — The base script.** Every box runs one fixed script, idempotent, each
+step written to a progress file and skipped once done, its output kept in the box's install
+log; the box's state shows the last lines. It turns off kernel upgrades, keeps the host keys
+on the disk, installs the build tools, git, gh, tmux, jq and unzip, Node from its official
+tarball checked against its checksum, the agent CLIs (by default Claude Code and Codex: the
+npm package holding each one's native Linux arm64 program, at the version the app's build pins
+in `packages/remote-boxes/agent-clis.json`, checked against the pinned integrity and unpacked
+into `/opt/act-agents` as root; npm runs none of its scripts and fetches nothing else), the container
+runtime with the box user in its group, capped container logs and a daily prune of images
+older than a week, the supervisor with node-pty, the idle timer and the stop watcher. Every
+tool is linked into `/usr/local/bin`, which every process on the box sees. Before the build
+tools, the agent CLIs and the container runtime it checks the free room on `/` (10, 5 and
+15 GB) and fails that step naming what is free and what it needs; a step already done is not
+checked again, so a new build installs on a fuller disk. A step that names what it
+installs runs again when that list changes.
+
+**BOX-SETUP-02 — What goes to a box.** Nothing is reviewed per box any more: the choices in Settings → Remote boxes → **What
+goes to a box** and the person's secret grants decide what leaves this computer for a box, for every box. A box is set up with:
+the project's repository when **Repository** is ticked (on by default; its remote, with the user info, query and fragment of the
+address left out, and its branch; only https, ssh and scp-form remotes go); the git identity (from the global git
+configuration; the box gets it with commit and tag signing off); every Claude skill folder found on this computer except the
+ones the person unticked (`transfer.uncheckedSkills`: the unticked names are kept, so a skill added later goes by default;
+files that hold sign-ins, keys, environment values or configuration, and any file or folder whose name starts with a dot,
+`.git` among them, never go; at most 200 files and 2 MB a skill, held on what is read: a file larger than its listing stops the setup); the standing instructions file when **Instructions file** is
+ticked (off by default, since it can name private systems); and the project's setup command. The section lists every skill
+by name and folder with a tick (**All** and **None** set them together), never contents. A link is never followed: a linked
+file, skill folder or instructions file is not offered, and reading one fails; every file is read before the first copy.
+Secrets are not chosen there: a secret goes to a box when the person grants it to the box's agent or its project, and it
+reaches the box supervisor with each launch and on every connect (SECRET-05); the section says so and links to Settings →
+Secrets. A box record left waiting for a review of its list from before goes on with these choices. Secrets a person had unticked
+for one box in that older review are not kept: after the upgrade every grant of the box's agent reaches its box, with no
+migration.
+
+**BOX-SETUP-04 — The setup agent.** Setting a box up copies what goes to it (BOX-SETUP-02) and starts
+Claude on the box, its item off the map (`hiddenAt`, labelled "box setup agent", BOX-SETUP-AGENT-08) and linked to the box's
+agent item, with a prompt to clone the repository into
+`~/work/<name>` on its branch and run the project's setup, and a goal whose check is
+`act-box doctor --repository … --branch … -- <setup command>`, limited to 5 instructions and 2
+hours. The goal's met and stopped are its result; a stopped setup is Needs me. The box's git identity is a file the global git configuration includes; after copying it
+the app reads `user.email` back on the box (`git config --global --includes`, as git and the
+doctor read it) and the setup stops with that reason when it is missing; no setup agent
+starts on a box before the copy is done. A setup that failed waits for the person's
+retry; it is never begun again by itself. The doctor answers for a session's secrets only when it is told which
+session it checks (`ACT_SESSION_ID`): a goal's check gets it from the supervisor, the app's
+own read of the doctor after the setup names the setup session, and a box agent's sessions
+carry their own id, so an agent's `act-box doctor` in its shell answers for its own grants. When the link drops in the middle of a setup, nothing is lost quietly: a
+copy is written to a temporary file and moved into place, so it is all or nothing, and a
+failed one stops the setup; secrets that do not reach the box supervisor are reported
+missing on the item; a launch cut off fails the setup, and its retry starts the same setup
+item and launch again (their ids are kept on the box until the setup is recorded), not a
+second one. Box lines in the service log carry their time, the tools' forward among them. The copy step copies only the chosen files and the identity; the setup agent clones the
+repository itself.
+
+**BOX-SETUP-04a — `act-box doctor`.** A command on every box, linked into `/usr/local/bin`,
+that checks the box and prints one line per fact, `ok` or `FAIL` with a reason, exiting 0
+only when every fact holds: the box supervisor answers its protocol; node-pty opens a
+terminal; the disk is at most 80 % used (otherwise the line names the image prune command);
+the agent CLI (`--agent claude` by default, or `codex`) answers `--version`; the agent is
+signed in, through a granted secret the supervisor keeps (named, never shown) or the CLI's
+own stored sign-in; git has a user name and email; the hook command is installed and the
+supervisor answers for its hook journal. With `--repository <folder> --branch <name>` it
+also checks that gh is signed in, that the folder is a clone with that branch checked out,
+and, given after `--`, runs the project's setup command there. A stored Claude sign-in past
+its expiry that cannot renew is the line `FAIL agent-sign-in: sign-in expired`
+(BOX-SETUP-05). The doctor never holds a secret value: a goal's check is told the session it
+checks (`ACT_SESSION_ID`), the doctor asks the box supervisor which names that session holds
+(`secrets.names`), and has the supervisor run gh and the project's setup command with that
+session's set only (`secrets.run`, without a shell, answering only the exit code), as an agent
+launch on the box would get them. Programs it runs itself get no secret, and it prints no value. The
+doctor and `act-box` are installed as root's (`/opt/act-box`, `/usr/local/bin`), not writable by the
+box user; it calls git, gh and the agent CLI by their installed paths; a box supervisor runs goal
+checks and the doctor's programs with a fixed environment (`/usr/local/bin:/usr/bin:/bin`, the home,
+`C.UTF-8`), not the one it was started with. This keeps a mistaken agent from changing or shadowing
+the check it is held to. It is no boundary against an agent that tries: the box user has
+administrator rights on the box and can change anything there, the doctor included. A fact that cannot be read fails with its
+reason; the others are still checked.
+
+**BOX-RUNTIME-03 — Hooks through the supervisor.** A hook command started with
+`--supervisor <folder>` reports its event to the supervisor of its own machine instead of
+to the workspace service. The supervisor journals it with a sequence number. The
+workspace service reads the journal over the supervisor connection from the
+acknowledged sequence and hands each event to the same handler local hooks reach,
+acknowledging it after. Events are handled in order and at least once, also when they
+were made while no connection was up: once, unless the workspace service stops, or holding
+the event's reply fails, between handling and acknowledging it; then it is handled again. A supervisor keeps at most 10,000 unacknowledged events;
+when it drops older ones unread, the reader reports the dropped range as a gap in the
+workspace service's log, once, and the item's status may be stale until its next hook. An
+event the handler fails on is reported and does not hold back the ones after it. What the handler answers a prompt hook (the guide offer and
+the conversation's name) is held on the supervisor and printed by that session's next
+prompt hook, once. A journaled event is handled only when the session it names runs on
+the supervisor that journaled it, and, when it names an item, only when that item runs on that
+supervisor (`runsOn`) with that session; any other is refused and logged. A conversation switch
+it reports for a box item is followed in place, so it never resumes another item. Every hook string that
+can reach the map has a length limit. Local sessions keep the direct path.
+
+**BOX-RUNTIME-04 — A standalone supervisor.** The build writes `dist/supervisor-node/`:
+the supervisor, its native process owner and the hook command, built from the same
+source, and a manifest with the supervisor protocol number and the node-pty version to
+install beside them. It runs under plain Node. `hello` answers the same protocol number,
+and a client refuses a supervisor that answers another.
+
+**BOX-GOAL-01 — A goal.** A Claude or Codex agent item can be given a goal: its text, a
+check command and limits. The check is an argument list run without a shell in the
+session's folder, with a timeout (default 600 seconds), keeping the last 16 KB of its
+combined output. The limits are instructions (default 30), hours (default 12) and
+repeats (default 3, the Goal form's "Idle turns in a row": the goal stops after that many
+turns in a row without progress. A turn is without progress when the agent used no tool
+in it, as its hooks report every tool use, its own and its subagents', and the check after
+it exited with the same code and printed the same output as the check before it. Outputs
+are compared with their numbers left out, so durations and times a test runner prints do
+not make a failure look new. The output alone never decides it: a check that prints
+nothing does not stop an agent that works. A Codex agent reports no tool use and is not
+stopped this way; its instruction and hours limits still hold). An item has at most
+one goal; the person setting another is refused until it is stopped. The person sets a
+goal from the agent session menu (Goal…) and it runs at once; an agent's goal follows
+BOX-GOAL-10. Hours count
+from the start or the acceptance on a clock that never goes back while the supervisor
+runs; across a restart of the supervisor the wall-clock time in between is added, never
+less than nothing, so setting the clock back never lengthens them.
+
+**BOX-GOAL-02 — The supervisor runs the loop.** When the agent's turn ends, the
+supervisor of its session runs the check. Exit 0: the goal is **met**. Otherwise the
+agent is given, typed into its terminal as every prompt from the table is, the exit code,
+the end of the output, the goal and its rules; that counts one instruction. A goal set on
+an agent that is not working is checked at once. Turns are paced: the check before the
+next instruction runs no sooner than 30 seconds after the last instruction
+(`INSTRUCTION_INTERVAL_MS`), so an agent that ends its turn at once cannot use up the
+goal's instructions before its work lands. A turn end whose Stop hook reports the agent's
+own background work still running (`background_tasks` entries of type shell, subagent or
+workflow with status running or pending) is not checked. Monitors, teammates, MCP tasks
+and cloud sessions are reported running for as long as they exist and do not count;
+neither does a task without a status, nor finished work not yet read. The check then
+runs at the end of the turn that work wakes, or anyway after 2 minutes
+(`BACKGROUND_WAIT_MS`), and never later than a third of the goal's remaining hours.
+While it waits the goal holds what it waits for (`waitingFor`: the kind of each task and a
+label from its description or command, on one line, redacted, at most 80 characters),
+and the agent's goal line says "waiting for N background task(s) of the agent". The goal
+keeps its last 30 events (checks, instructions, waits, each with a short detail), which
+the goal status answer returns to the agent and the person.
+An instruction belongs to the process it was made for: one
+made before that process ended or was replaced is dropped, and a check that outlived it
+counts nothing. An instruction the agent has not started working on within 60 seconds is
+typed once more, not counted again; after another 60 seconds the goal stops ("the agent
+did not respond"). One that could not be typed at all is not counted, and the goal waits
+for the agent to be ready. A limit reached **stops** the goal with
+the limit named. A turn that ends in an error (StopFailure) is not a turn end: the goal
+checks again after a backoff, and three error ends in a row stop it ("agent errors"); a
+turn that ends well starts the count again. The supervisor learns how a turn goes from
+Claude's hooks (Stop ends a turn, StopFailure ends it in an error, UserPromptSubmit starts one, PermissionRequest, a permission
+notification or AskUserQuestion asks, SessionStart says the process is ready) and from
+Codex's native status. A hook on another machine reaches its supervisor through the hook
+journal (BOX-RUNTIME-03); a hook on this computer still reports to the workspace service
+and also tells the local supervisor how the turn goes (`goals.signal`).
+
+**BOX-GOAL-03 — Met and stopped are cues.** Met raises the calm completion cue, "Goal
+met", which leaves Needs me once seen. A goal stopped on a limit, or because its agent
+could not be started again, raises Needs me with the reason, e.g. "Goal stopped:
+iteration limit reached". A goal the person stops raises nothing. A met goal speaks for
+the turn it ended: the agent's idle notice after it ("Agent waiting") raises nothing, and
+the turn end read after it (a box's journals read when the app comes back) adds no
+"Agent finished". So an item whose box goal was met while the app was away reads
+"Finished · Goal met" on return, with one notice, as if the app had been open, in
+whichever order the goal and hook journals are read.
+
+**BOX-GOAL-04 — Asking pauses.** While the agent asks the person something the goal is
+paused: no check runs and nothing counts, except the hours. The person pressing Enter,
+Escape or a digit in its terminal, or the agent working again, resumes it.
+
+**BOX-GOAL-05 — An ended process is continued.** The agent's process ending is not the
+goal ending. After a backoff (30 seconds, 2 minutes, then 10 minutes for each further
+error end or process death in a row) the supervisor starts it again under the same
+session on its conversation
+(Claude: the launch's continue arguments, `--resume` with the same bindings and no
+opening prompt; Codex: the thread it reached), counted as one instruction. Once it says
+it is ready and has started no turn by itself for two seconds, it is checked and
+instructed. A process that ends again before it said it was ready is not started again:
+the goal stops, "the agent could not be started again". The person's stop is not
+continued: any stop through the supervisor (Stop, archive, the app closing its own
+computer's sessions) and an end the person made in its terminal, as BOX-GOAL-12 tells
+them apart (Ctrl+C followed by its end, or an entered `/exit` or `/quit`). The goal
+is then **paused**, without Needs me, and resumes with the item's next process launched
+on that supervisor, or from Resume goal in the Goal form, which starts the agent again at
+once. (After two Ctrl+C the app resumes the agent as it always does, and the goal resumes
+with that process.)
+
+**BOX-GOAL-06 — Goals are journaled.** Goals are kept in the supervisor's
+`supervisor.sqlite`, in tables added when missing. A restarted supervisor continues every
+running goal and starts again, counted, a process that is gone. The workspace service
+reads each supervisor's goals by revision, after a change notice, after a reconnect and
+every five seconds; a recreated journal is read from its start. A goal is accepted only
+for a session bound to the supervisor that reports it, with every field checked and
+capped. The item keeps the goal's text, check, limits, state, instructions used and the
+last check's exit code, time and last line (200 characters, secrets redacted), never
+more of the output.
+
+**BOX-GOAL-11 — A box goal outlives the app.** Quitting the app closes only this computer's
+sessions (they are saved for recovery and resumed at the next start, as before); a session on
+a box, its process and its goal run on with nobody connected. Quitting, closing a window or a
+view, losing the link or the tools' connection never stop, pause or signal a box session; only
+the person's Stop session, Stop goal, Stop box or Terminate do.
+
+**BOX-GOAL-12 — Only the person's stop pauses a goal.** A goal pauses as the agent stopped
+(`agentStopped`) only on an explicit stop: the person's Stop session (or an archive that stops
+it), the interrupt keys the CLI quits on (Ctrl+C) followed by its end, or an exit command
+(`/exit`, `/quit`) the person entered in its terminal. A process that ends otherwise, also
+right after the person typed ordinary text, is started again by the goal.
+
+**BOX-GOAL-07 — Local goals.** Nothing in the loop knows about machines: an agent on this
+computer runs its goal on the local supervisor.
+
+**BOX-GOAL-08 — Permissions.** On this computer a goal uses the agent's configured
+permission mode and waits when it asks. On a box the agent runs without permission
+prompts (BOX-RUNTIME-02), so its own goals start without a proposal.
+
+**BOX-GOAL-09 — The guide.** While a goal runs, the agent's context offer and every
+instruction say: the check command decides when the goal is met, never the agent's own
+statement; the terminal multiplexer and the supervisor are not the agent's to stop.
+
+**BOX-GOAL-10 — An agent's goal is a proposal.** A check runs commands as the person,
+outside the agent's permission mode. So a goal an agent sets with `goal_set` on a session
+that asks before acting is **proposed**: nothing runs, its limits are held to the
+defaults, and the item is Needs me ("Goal proposed:" and the check's arguments, each
+quoted, with line breaks and invisible characters escaped, cut to the note's length). The Goal
+form shows the goal's text and the whole argument list; the person accepts or declines it
+there, and its hours count from the acceptance. `goal_set` answers that the goal waits for
+the person. An agent changing a goal it has makes a new proposal and stops the old goal
+("replaced", no Needs me). A goal the person sets, or one an agent sets on a session
+launched without permission prompts (a launch property the supervisor reads, false
+unless a launch says so; an agent on a box is launched so, BOX-GOAL-08), starts at once. Only the person accepts;
+`workspace_run agent.goal` cannot set or accept a goal for an agent.
+
+**BOX-MCP-01 — Goal tools.** `goal_set`, `goal_status` and `goal_stop` (tool names
+cannot contain dots) act on the calling agent's own item, or on the item `nodeId` names.
+An agent proposes a goal (BOX-GOAL-10) and stops its own; stopping another item's goal, also
+through `workspace_run agent.goal`, acts for the person (Settings → General → Agents
+may act for you). Reading a goal is always allowed.
+
+**BOX-MCP-01 — Box tools.** `box_status`, `box_resize`, `box_disk_grow` and `box_idle_set` act
+on the box the calling agent runs on: the box comes from the agent's own item and the
+person's placement of it (the setup agent's is the box of the item it sets up), never from
+the tool's input, and an agent that runs on this computer has none. `box_status` reads the
+size (vCPU and GB), spot or on demand, the disk's size, used and free GB, the idle time and
+the minutes until the idle stop (while a goal runs or the person watches a session, the
+whole idle time, with `idleStopWaitsFor` naming what it waits for), the
+round trip, the limits below and the cost estimate (BOX-COST-05). The changes stay within limits the person sets in Settings →
+Remote boxes (**Agents may change their box up to**: largest size, default xlarge; largest
+disk, default 200 GB; longest idle time, default 2 hours): beyond one the tool is refused and
+tells the agent to ask the person. A resize to the size the box has and a grow to the same
+or a smaller disk are refused (for the person too). The app counts an agent's changes and
+refuses beyond **one resize every 10 minutes and 6 a day, 4 disk grows a day and 6 idle time
+changes a day**, saying when the next is allowed; Settings states these numbers under the
+limits. `box_resize` is refused while another operation runs on the
+box; its answer says that the box stops (on spot the disk moves to a new machine), that the
+agent's process ends meanwhile and that with a goal the box supervisor starts it again and the
+goal continues. The answer comes before the box is touched: the resize is shown on the box at
+once as the agent's operation, and starts at the agent's next turn end or 5 seconds after the
+answer, whichever comes first (`AGENT_CHANGE_DELAY_MS`), so the answer and the agent's last
+message reach it before its process ends. `box_disk_grow` answers at once and grows the disk
+while the box runs. Through `workspace_run` these operations are refused with the tool to use.
+Terminating, creating or starting a box and choosing where an item runs stay the person's.
+
+The agent's view shows one line about its goal only once it has been given one: its
+state, the instruction count against its limit and the last check's exit code and last
+line. Goal… in the session menu opens a short form (the goal, the check command one
+argument per line, the three limits; hours in quarter hours from a quarter hour, said in minutes
+below an hour) or, while a goal runs, the goal with Stop goal.
+
+**BOX-CREATE-01 — A box.** A box is one machine in the person's own cloud account,
+reached only from this computer: Ubuntu 24.04 arm64, its image read from the provider's
+public parameter for that release at each launch; in the account's default network (or the
+subnets the box configuration names, BOX-SETUP-AGENT-05) with a
+public address for outbound traffic and a security group named `act-box` that admits no
+inbound traffic (one that admits any is refused, never changed); metadata version 2
+only; an encrypted gp3 root disk that outlives its machine; a shutdown from inside stops
+the machine. Nothing goes in user data. *(Built against an in-memory account; awaits the
+live run.)*
+
+**BOX-CREATE-02 — Tags.** The machine, its disk and its spot request carry `act:box` (the
+box id), `act:item`, `act:workspace` (a hash of the workspace folder, no names) and `Name`
+(`act-box-` and eight characters of the id) and `act:installation` (an id this installation
+makes once and keeps in the package's storage); a run of the live script adds `act:test=1`.
+The security group carries `act:box-group` and is made with its tags; a group another
+create made meanwhile is used.
+Every box can be listed from the tags alone (BOX-COST-03), including boxes no record points
+to and disks with no machine. A machine launched to take over a box's disk is tagged
+`act:box-replacement` until the move ends.
+
+**BOX-CREATE-03 — The launch walk.** A launch tries each machine type of the box's size, in
+order, in every default subnet, and moves on only when the provider has no capacity for
+that type there (the provider's capacity, unsupported-type, spot-price, spot-count and
+full-subnet errors); any other error ends the launch, an account limit (instance, vCPU or
+spot-count limit) with the limit named. A token that answers a machine that has ended
+meanwhile, or that was used with other parameters, is followed by the next token. A launch carries a token derived from the box,
+the type and the subnet, so a launch retried after a crash makes nothing twice. Create
+first looks for a machine tagged with the box, so a create that died half way is
+continued; its steps are `image`, `network`, `launching`, `starting`, `remote-commands`,
+then `keys`, `link` and the install (`installing`).
+
+**BOX-CREATE-05 — Spot without capacity falls back to on demand.** A spot launch that ends
+with no capacity for every type of the size in every zone it may use (the classified
+no-capacity error after the whole walk; never a quota, permission or any other error)
+continues as an on-demand launch of the same size, disk, idle time and tags, in the same
+operation, so no spot request is left behind. This holds wherever a spot launch is made:
+a new box, and the replacement of a disk move after an interruption, a size change or a
+switch to spot. The box's record then runs on demand and keeps `fellBackFromSpot` with
+the time; its card line adds "spot had no capacity, it runs on demand", the opened view's
+line says it runs on demand at the on-demand price, and its row in Settings → Remote boxes
+says when. The remembered price for the next box stays what the person chose: the fallback
+is not their choice. Setting: Settings → Remote boxes → **When spot has no capacity**
+(`whenSpotHasNoCapacity`), "Use on demand" (default, the person's decision of 27 November
+2026) or "Wait and tell me", which fails the launch with the reason as before (a stopped spot
+box that cannot start stays stopped either way; the setting is about launches).
+
+**BOX-CREATE-04 — No roles made.** The machine runs with the instance profile named in the
+box configuration; the app never makes roles or policies. Without a named profile, or
+with one the account does not have, or when the provider's session program the link needs
+is missing or cannot run on this computer (asked for its version, without a shell),
+creating is refused before anything is launched. A
+create that fails after its launch stops the machine and keeps its placement, so `retry`
+starts it again and terminate reaches it; the first script run on a box through remote
+commands schedules a shutdown in two hours unless the box is installed, and the install
+step's last part cancels it, so a box whose install never finishes stops itself.
+
+**BOX-CONFIG-01 — Box configuration.** Profile and region of the provider's command and the
+instance profile name (nothing is used until the person saves it; BOX-SETTINGS-01 says what
+the fields offer), the subnets boxes are made in (BOX-SETUP-AGENT-05), size (small 2 vCPU/8 GB, medium 4/16, the
+default, large 8/32, xlarge 16/64, xxlarge 32/128, each a list of arm64 machine types), disk (default
+150 GB), idle hours (default 1), spot or on demand (default spot) and the interruption
+wait (default 15 minutes). The values are kept in the remote boxes package's storage
+(`box`, `configuration`) and read and changed through the `box.boxes` operation
+(`configuration`, `configure`), and shown in Settings → Remote boxes (BOX-SETTINGS-01). Each box keeps the
+profile and the account (read from the caller's identity) it was made in and is always
+reached through them; an operation whose profile now reaches another account is refused,
+and a box is never marked gone because the configured profile changed.
+
+**BOX-SETTINGS-01 — Settings → Remote boxes.** A page after Secrets. **Account**: profile,
+region and instance profile, kept as the person types them (**Save account**). Until they are
+saved the fields offer the profile this computer's provider command uses (its profile
+variable, else `default`), the region that profile is configured with (empty when it has
+none) and the instance profile the provider's quick setup of remote sessions makes; these
+are read from the command's local configuration (`account-defaults`), nothing is asked of
+the provider, and no box uses them before **Save account**. **Subnets** (empty: the default network; BOX-SETUP-AGENT-05) is
+saved when it is left. **New boxes**: size, price (spot or on
+demand), disk, idle hours, the interruption wait and **When setting up a box fails** (BOX-SETUP-AGENT-07), the defaults the start form offers;
+creating a box makes its values the next defaults (BOX-CONFIG-02), and **Stop a box after it
+has run for … hours** (off by default; BOX-COST-04). **What goes to a box** (BOX-SETUP-02): the repository (on),
+the instructions file (off), every skill found on this computer by name and folder, each ticked unless the person unticked
+it, and one line that secrets go by grant, with a way to Settings → Secrets. **Agents may change their
+box up to**: largest size (default xlarge), largest disk (default 200 GB) and longest idle
+time (default 2 hours), the limits of the box tools (BOX-MCP-01). **Boxes**: each box not
+gone, with its state (or the operation under way), size, price, disk, idle time, region, and
+its cost facts: running since, or stopped since (its disk still costs), or interrupted since;
+with Start or Stop, Change size, Grow disk, Set idle time, Retry of a failed operation, what its setup agent
+does or did with Show or Hide box setup agent (BOX-SETUP-AGENT-08) and
+Terminate… (the same inline confirmation as in the agent's view). **Found in the account**:
+**Look now** asks the provider once for every box by its tags (BOX-COST-03); one that is not
+this installation's is shown as unknown and offers nothing. The box mark on the map is part
+of the agent card (BOX-MAP-01), so this page has no setting for it.
+
+**BOX-CONFIG-02 — Last values are defaults.** Creating a box saves its size, disk, idle
+hours and market as the defaults of the next.
+
+**BOX-CONFIG-03 — Size and disk.** Changing the size of an on-demand box stops it,
+changes its type (the size's types in order, the next one when a start finds no
+capacity) and starts it again if it ran; on a spot box it always moves the disk
+(BOX-SPOT-03), since the type of a stopped spot machine cannot be changed.
+The disk grows online, and the root partition and filesystem grow on the box right after,
+or at the next connect when the box is not connected; it never shrinks, and a smaller
+size is refused.
+
+**BOX-DISK-01 — Container hygiene.** Where a container runtime is installed, the install
+step caps its logs (three files of 50 MB, only when the runtime has no configuration yet)
+and adds a daily prune of unused images older than a week. *(The disk mark and the guide
+text come later.)*
+
+**BOX-COST-01 — Idle stop.** A timer on the box runs every five minutes (first five
+minutes after boot) and asks the box supervisor for its activity (`machine.activity`: the
+last input to any session or output from a session whose launch asks for it, as a box
+agent's does, output differing only in its numbers not counting, or the supervisor's
+start; whether a goal is
+running; whether a client watches a session). The box is idle when nothing happened for
+the idle time, no goal runs and no client is attached; a supervisor that has not
+answered for fifteen minutes counts as idle. Idle, the box shuts itself down, which
+stops it. The idle time is a file of minutes on the box, read at every check, written by
+the `idle` operation. Output that differs from the session's last output only in its numbers
+(a clock or counter redrawn) is not activity. A silence noted before the box last booted,
+or by a check more than ten minutes ago, starts counting again. The check has two minutes
+to run, and a sudo rule of its own lets the box user run `shutdown -h now` and nothing more
+without a password.
+
+**BOX-COST-04 — The app's own idle stop.** The idle stop does not rest on the box alone: once
+a minute, while the app is connected to a box, it reads the box supervisor's activity itself
+and, by the same rule as the box's timer (BOX-COST-01: no input or output for the idle time,
+no goal running, no client attached; a supervisor not answering for fifteen minutes counts
+as idle), stops the box through the provider, whatever the box's own timer does. The
+activity is still the box supervisor's own account, so a box can pretend to be busy; the
+next setting bounds that. **Stop a box after it has run for … hours** (Settings → Remote
+boxes, off by default) stops every box the app sees running that long since its first
+connect after a start, whatever it is doing, goal or not: at each minute's refresh and after
+every connect, so also when the app starts. What remains: with the app closed, a box whose
+agent turned its own idle timer off keeps running (and costing) until the person stops it or
+the app runs again; what an hour of each size costs in the person's account is theirs to
+check with the provider.
+
+**BOX-COST-05 — What a box costs, estimated.** The opened view of an agent on a box shows beside its state chip one quiet
+line, "≈ $62/mo · $1.84 so far" while the machine runs and "≈ $14/mo stopped · $1.84 so far" while it does not; its title
+names the parts: the machine type and its hourly price with its kind (spot now, on demand, spot estimate or list estimate),
+the disk's size and its monthly price, since when the cost counts, and that it is an estimate leaving out data transfer and
+taxes. Amounts under $10 show cents, larger ones whole dollars. The line gives way on a narrow header before the title does.
+The box's row in Settings → Remote boxes shows the same line; the map card does not (quiet by default). **A month** is what the
+box costs if it ran the whole of an average month (730 hours) at its current hourly price, plus its disk; a stopped box's month
+is its disk alone. A terminated box costs nothing from its terminate on: its disk and machine close then, and the line is its
+total, "$31 in total". **So far** comes from the box record's cost history: a stretch for each time its machine ran (opened when it
+runs, closed on a stop, an interruption, a resize, a move or a switch of market and on terminate, each with the hourly price
+known when it opened; a machine the app finds stopped closes its stretch when the provider says it stopped, else when the app
+last saw it running, so the hours the app was closed are not counted), the disk's size over time (from its creation and each grow), and a folded total once more than 40
+stretches are kept; so far is the stretches at their prices plus the disk's GB-months at the current disk price. A box made
+before this counts from its first save after the upgrade, and the title says since when. Prices are read through the provider's
+command line in the background, never before or during a box operation: the on-demand price of the type in the region and the
+disk price from the provider's price list (kept a day), the spot price of the type in the box's zone from its spot price
+history (kept an hour); a price not read yet, or whose read failed (tried again after an hour), is a list price of the type
+with a region factor (spot: a rough 70 % of it, which the title says), marked as an estimate. A stretch begun at an estimate is split when a read price
+arrives: the rest counts at the read price. The last read prices are kept in the box configuration across restarts, so a box
+started after a restart begins at a read price (read again in the background once old). `box_status` gives the box's own agent the month, so far, the
+hourly price and its kind, and nothing more of it.
+
+**BOX-COST-06 — A box stopped for long.** A box stopped or interrupted for longer than the person's days raises one quiet
+reminder on its row in Settings → Remote boxes: "Box <id> has been stopped for 9 days; its disk costs about $14 a month.
+Terminate it or keep it." (the disk's monthly price from BOX-COST-05; without one, "its disk still costs"), with **Terminate
+box…** (the box's own confirmation) and **Keep**, which asks again after as many days; when the person kept it is kept on the
+box, so it survives restarts. No mark on the map and no Needs me (quiet by default). Setting: Settings → Remote boxes → New
+boxes → **Remind me about a box stopped for (days)** (`remindStoppedDays`), 7 by default, empty is off.
+
+**BOX-UPGRADE-01 — No unattended kernel upgrades.** The install step keeps unattended
+upgrades away from kernel packages and from rebooting.
+
+**BOX-SPOT-01 — Spot by default.** A spot box is launched with a persistent spot request
+that stops the machine on interruption; the disk stays and the provider starts the same
+machine when capacity returns.
+
+**BOX-SPOT-02 — The interruption notice.** A service on a box reads the metadata service
+every five seconds and, on a notice that the machine stops, terminates or hibernates,
+tells the supervisor once (`machine.stopping`). The supervisor journals the notice, pauses
+every running goal with the time (`interruptedAt` on the goal and on the agent item) and
+types into each agent's terminal that the machine stops at that time and it should stop
+at a safe point; turn signals do not resume a goal meanwhile. After the supervisor starts
+again the goal runs on, continuing its process; a machine that keeps running lets it run
+again after ten minutes. The app shows a box stopped by the provider (its spot request's
+status is `instance-stopped-no-capacity`, `-by-price`, `-capacity-oversubscribed` or
+`-by-experiment`) as `interrupted` with the time it first saw it (`marked-for-stop` comes
+before every stop and decides nothing; a start waits until the request has left it); a
+stop the person or the box itself asked for (`instance-stopped-by-user`, the idle stop
+among them) is `stopped`, and the app starts it.
+
+**BOX-SPOT-03 — Moving the disk.** In the box's zone: stop the old machine and cancel its
+spot request (the provider then no longer starts it, so a move that fails says only a
+retry brings the box back), launch a replacement (on the target types and market), stop
+it, detach and delete its own root disk, terminate the old machine (refused when its
+listing says the box's disk would be deleted with it, and when it cannot tell), wait
+until the box's disk is free, attach it as
+the replacement's root device, start it, then give the replacement the box tags. The
+box's disk is never detached from a machine: a spot machine whose root disk is missing
+when the provider starts it again is terminated. The move is saved on the box before each step and continued
+from what exists after a failure at any step; once the box disk is on the replacement the
+record names the replacement, every operation first names the machine that holds the box
+disk as the account shows it, and a start or connect of a box with an unfinished move
+finishes the move. A box whose operation failed is `connected` only while its link is,
+otherwise `stopped` or `not connected`. Only a disk tagged as a replacement's is
+ever deleted, never one carrying the box tag. It serves a size change on spot, a switch
+between spot and on demand, an interrupted box not back within the interruption wait (the
+next type of its size, then on demand) and the live script's `move-disk`. A replacement
+that finds no spot capacity is launched on demand by BOX-CREATE-05, rather than leaving the
+agent down; with "Wait and tell me" the move fails with the reason. The pinned host
+key, the installed supervisor and its token are on the disk, so the box connects again
+unchanged. A stopped spot box the provider will not start now (no capacity, or its request
+still being stopped) stays `stopped` with "try again later or move the disk". The host keys stay on the disk because the install step tells cloud-init not to
+make new ones per machine; after a move the app made it reads the host key again through
+remote commands and pins that one, never a key ssh is shown.
+
+**BOX-SPOT-04 — Moves need the app.** Only a running workspace service moves a disk; the
+provider's own restart of an interrupted box does not need it.
+
+**BOX-SPOT-05 — The disk is kept.** A machine's root disk is kept when the machine ends;
+only the box's own terminate deletes it.
+
+**BOX-SPOT-06 — Terminate cancels first.** Terminating a box cancels its spot requests
+before its machines, so nothing is launched again, waits for the machines to end and
+deletes the box's disks. It works from the box's tags, and only for a box of this
+installation (BOX-STATE-01).
+
+**BOX-LINK-01 — One key per installation.** An ed25519 key pair made once with `ssh-keygen`,
+the private half owner-only in the app's data folder (`boxes/installation-key`, folder 0700). Its
+public half is installed for the box user through the provider's remote commands, never
+through user data. When a box refuses the key (a remade key file), the key is installed
+again through remote commands, and the host key read there must be the pinned one.
+
+**BOX-LINK-02 — The pinned host key.** The box's host key is read once through the same
+remote commands and kept on the box's record; each connect writes it into a known-hosts
+file of its own under the box's name, and ssh runs with strict checking and no other
+known-hosts file. A changed key refuses the connection for good and the box supervisor
+is not registered.
+
+**BOX-LINK-03 — One connection per box.** One ssh process per box, carried by the
+provider's session service and addressed by the machine id, never an address: no command,
+the control master for commands and copies, the box supervisor's socket forwarded to a
+short private local path, stale sockets replaced, keepalive every 15 s. It is started
+again after 1, 2, 5, 10, 30 and then every 60 seconds; ssh and the provider's command get
+only the home folder, path, user, locale, temporary folder, proxies and where the
+profiles are from the app's environment; `connected` once the local socket
+answers. The box's error is the proxy command's own reason when it gave one, not ssh's
+closing line. The same failure five times in a row that waiting does not heal (the proxy
+program cannot run or is not found, access denied) ends a connect with that reason; a
+machine not reachable yet right after its start is retried. While it is down the box is
+`not connected`; its supervisor stays registered, and
+its agents on the box run on.
+
+**BOX-LINK-04 — The supervisor on the box.** The standalone supervisor build is copied over
+the link into the box user's home, `node-pty` installed beside it at the build's version,
+under Node of the build's version from the official arm64 tarball checked against its
+published checksums and linked into `/usr/local/bin`. It runs as a boot service of the box
+user with `--keep-secrets-in-file`. Its token is read over the link into memory only. The
+install step is idempotent, records each step in a progress file on the box, keeps its
+output in a log there and ends with `done <build hash>` or `failed <step>`; the box shows
+the last lines. Each run first adds `started <hash>` to the progress file, and its status
+is read from there; one run at a time holds a lock. `node-pty` and its dependency are
+fetched as tarballs and installed only when they match the version and sha512 integrity
+of the app's lockfile, which the build writes into the manifest. A box whose installed
+build or supervisor protocol differs from this app's is installed again before use
+(BOX-RUNTIME-04); while sessions run on its supervisor a new build is only prepared beside
+it (`prepared <hash>`, the box's `pendingBundle`) and switched once none runs, or at once
+on the person's `restart`. A protocol mismatch while sessions run waits for that restart.
+
+**BOX-LINK-05 — Round-trip time.** After each connect the app times five `hello` calls on
+the open supervisor connection and keeps the smallest, middle and 95th-percentile times
+on the box's record.
+
+**BOX-STATE-01 — Box records and operations.** Each box is a record in the remote boxes
+package's storage: state `creating` (with its step), `installing`, `connected`, `not
+connected`, `stopped`, `interrupted` or `gone`, its placement, pinned key, install lines,
+round-trip time and any error. The `box.boxes` operation reads (`list`, `status`,
+`configuration`, open to agents) and changes boxes (`configure`, `create`, `start`, `stop`,
+`resize`, `grow`, `market`, `move`, `restart`, `terminate`, `idle`, `connect`, `disconnect`,
+`retry`, `inventory`), the changes for the window only, refused by the service to every other
+caller. Only boxes of this installation are the app's: the inventory shows a box found by
+tag as `unknown` unless a record points to it and its resources carry this installation's
+tag, and no operation changes a box whose resources carry another installation's tag.
+One operation runs per box at a time, except terminate, which goes ahead of a running one
+(what that operation makes afterwards is removed). Each runs in the background with its
+step on the record; one under way when the service stopped is continued at its next start, and one
+that failed keeps its error and is run again by `retry`. Once a minute the service reads
+each box's machine and sets its state, connects a running box no link holds, and moves an
+interrupted box's disk once the wait passed. Starting the service's box work again (the window's recovery
+does it) connects only boxes whose link is not up; a link that is up is never torn down by it,
+by the tools' retry, the minute refresh or a setup. Each connect is logged
+with its count and the operation it followed, and each change of a link with its reason.
+
+**SECRET-01 — A secret.** One store of secrets serves every agent on the map. A secret
+has a name, the environment variable an agent sees (letters, digits and underscores, not
+starting with a digit, at most 128 characters, unique regardless of case), a **source** and a note. A name
+the app, the supervisor or the agent CLIs use for their own operation is refused: `PATH`,
+`HOME`, `SHELL`, `TERM`, `LANG`, `NODE_OPTIONS`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, the
+bindings a launch sets, names that run a program, load code, change whom a tool trusts or
+where its traffic goes (`GIT_SSH_COMMAND`, `GIT_ASKPASS`, `GIT_EXTERNAL_DIFF`, `EDITOR`, `PAGER`, `BASH_ENV`,
+`PYTHONPATH`, the proxy variables, `NODE_EXTRA_CA_CERTS`, `ANTHROPIC_BASE_URL` and the
+like), in either case, and every name starting with `ACT_`, `LC_`, `DYLD_`, `LD_` or
+`GIT_CONFIG_`.
+Sources: a **value** the app keeps in the OS credential store (one item per secret, service
+`dev.agentcraftingtable.secret.<id>`, written with the value on standard input, never as
+an argument; not available on Windows; one line without line breaks or control
+characters, at most 4 KB, refused at entry with a message saying so, since the store's
+read command prints other bytes in another form; a multi-line value such as a key file
+needs a command source), or a **command**: an argument list run without a
+shell on this computer, with the environment agents get (its program is looked up on the
+PATH agents get when the command is added or changed, and kept and shown as that full
+path; a relative path is refused), a 10-second timeout and a 64 KB
+output cap, whose standard output without one trailing line break is the value, nothing
+else trimmed; output that still holds a line break or a NUL fails as "not a single line". Names, sources, notes and grants
+are rows of the workspace store (package storage `host.secrets`, no workspace migration);
+values never are.
+
+**SECRET-02 — Grants.** A grant gives a secret to a project or to one agent item. An agent
+item gets its own grants and its project's; nothing is granted by default. Each launch of
+an agent item (a new agent, a resume, a skill run) resolves its granted secrets and they
+become environment variables of that session's process, set by its supervisor. Grants decide
+what the app hands to an agent; they are no boundary against other processes of the same
+user: every process of the person's account, an agent's commands included, can read the
+keychain items the app wrote (`/usr/bin/security` wrote them, so it may read them without
+asking), another process's environment (`ps eww`, `/proc/<pid>/environ`), and on a
+supervisor with the file option its `secrets.json`. Settings → Secrets says so.
+
+**SECRET-03 — Settings → Secrets.** A page of its own in Settings, after Agents. It lists
+every secret with its source (keychain value, command with its argument list, or command
+not reviewed yet), its note and its grants, each with Withdraw. Per secret: Give to… a
+project or an agent item (archived ones are not offered), Re-read (resolves it now and
+says Resolved or the fixed reason, never the value), Change… (a new value or command) and
+Remove… (confirmed; a keychain value is deleted from the keychain). Add a secret takes a
+name, a note and a source: a value typed once into a password field, which the window
+sends once and never receives back, or a command as one argument per line. Two presets
+fill in a name and a suggested source: Claude sign-in token (`CLAUDE_CODE_OAUTH_TOKEN`, a
+keychain value made with `claude setup-token`) and GitHub token (`GH_TOKEN`, the command
+`gh auth token`). A command added or changed is shown for review, every argument its own
+quoted token, line breaks and invisible characters escaped, and runs only after the
+person presses Let it run; a changed argument list needs that again, and an unreviewed
+command never runs, also not for Re-read or a launch. The review is recorded as a mark (an HMAC) of
+the secret's id and exact argument list, its program the full path shown in the review,
+keyed with this installation's key, kept in the keychain (`dev.agentcraftingtable.secret-confirmation`,
+made on first use). A record whose mark does not verify here is not reviewed, whatever it
+says, so a command restored from a backup or written into the store by anything else never
+runs. Where the app cannot keep a value in the keychain, a command cannot be reviewed. Requests from agents (SECRET-06)
+are listed above the secrets with the asking item and its reason, with Grant (a chosen
+secret), Add (prefills the name) and Refuse. Every action applies at once; nothing on this
+page waits for Save settings. The page adds no mark to the map. The service runs the
+page's operation only for the window: an agent's own connection to the service is refused
+as `workspace_run` is.
+
+**SECRET-04 — Values live in the session.** A resolved value goes from the workspace
+service to the session's supervisor once, in `secrets.provide`, before the launch. The
+launch request, the launch job, the graph, the event log, diagnostics and every journal
+hold names at most. The supervisor holds each session's set in memory and sets it on the
+process it starts, and again when a goal starts that session's process on its conversation
+(BOX-GOAL-05); the set is dropped when the session ends for good. The supervisor on this
+computer never writes them to disk: after it restarts, a relaunch of a session that was
+launched with secrets waits (the session shows starting) until a client provides them
+again, which the workspace service does when it connects.
+
+**SECRET-05 — On every connect, the current set.** Each time the workspace service
+connects to a supervisor it resolves and sends the current set for every starting or
+running session launched with secrets; after a secret's value, command or review changes,
+the secret is removed, a grant is given or withdrawn, a request is answered with a grant,
+or an agent item changes project or is archived or removed, it does so for the sessions of
+the items that change reaches only. Each session is handled on its own (one that fails
+is tried again after 30 seconds and holds back no other; requests made while a pass waits
+share it): a changed value
+replaces the old one, a withdrawn grant is gone from the supervisor. New launches and
+relaunches use the current set; a running process keeps the environment it started with.
+A supervisor on another machine may be started with the argument `--keep-secrets-in-file`
+(never an environment variable): it
+then also keeps the sets in one file, `secrets.json` in its folder, mode 0600, created exclusively in its folder (made 0700, owned by its user) and renamed into place, rewritten on
+every change and removed when no session holds a set, so a goal there continues after a
+restart with no client connected. A set is kept only while its session can use it: one
+whose launch does not follow within ten minutes, whose first start fails, or whose session is
+neither starting, running nor held by a running goal, is dropped from memory and file; at
+the supervisor's start and on every provide the file is rewritten to hold exactly the live
+sets. The app never starts its own supervisor with it. A box's
+supervisor runs with it; the app sends a box agent's sets over the box's link with each
+launch and on every connect. A session on a box gets only the grants of the item the person
+placed there (its setup agent gets that item's): the grant to that agent or its project is the
+choice, and nothing is accepted per box. A session of any other item gets an empty set, its own
+grants reported missing as "not delivered". These are sent so a rotated value arrives on the box
+without a relaunch and a withdrawn grant is removed there. Terminating the box deletes its disk and the file with it. What this does and
+does not protect: a box keeps one secrets file, plaintext on its encrypted disk; everything on a
+box runs as the box user with permission prompts off, and that user has administrator rights on
+the box (password-less sudo, the container group), so the box's one agent item can read the file
+by design. Only one agent item runs on a box, so the file holds that item's grants and
+no other item's. After a stop the file stays on the disk until the next connect sends the
+current set (an empty one when nothing is granted) or the box is terminated.
+
+**SECRET-06 — The agent's secrets tools.** `secrets_list` gives the names granted to the
+calling agent's own item and whether each resolved at its last launch (`null` for one
+granted since, a fixed reason for one that did not), never a value. `secrets_request`
+asks the person for a secret by name with a reason (at most 500 characters, control and
+format characters removed; at most five open requests per item, and an archived or
+removed item's requests are dropped): the item is
+Needs me ("Asks for secret DEPLOY_TOKEN") and Settings → Secrets lists the request with
+its reason. The person answers by granting a secret, an existing one or one added there,
+to that item, or by refusing; the answer clears Needs me. The tool's answer never holds a
+value and says a grant applies from the next launch. Both answer only for the caller's
+own item; a session the table did not launch has none. Through `workspace_run` neither
+`agent.secrets` nor the Settings operation `secrets` reaches the service.
+
+**SECRET-07 — Values stay out of the app's records.** A value never enters the graph, the
+event log, launch jobs, session records, recordings' metadata, diagnostics, MCP answers
+or anything sent to the window after it was entered. Terminal output is the agent's own;
+the agent's guide says secrets are environment variables and never to print, log or
+commit a value.
+
+**SECRET-08 — A missing secret does not stop a launch.** A secret that does not resolve
+(not in the keychain, the keychain unavailable, the command not confirmed, failed, timed
+out, printed too much or nothing, or a value that cannot be an environment variable) is
+left out and the session starts without it. The item is Needs me with the missing names
+("Missing secret DEPLOY_TOKEN"), once per launch, cleared by a later launch that has them
+all. Only the name and one of those fixed reasons are kept, never anything the command
+printed. A supervisor that does not take the set leaves the session without its secrets:
+every name it held is missing ("not delivered") and the item stays Needs me, and a line goes to the workspace
+service's log.
+
+**SECRET-09 — Project grants follow the person's placement.** A project's grants apply to
+an agent item only where the person put it: created there by them, or moved there by
+them. Per item the app keeps the project the person last put it in (package storage
+`placements`; an item nobody has moved since counts as placed where it is). When an agent
+or automation moves it, or an agent starts it in a project (`workspace_create_item`), the
+new project's grants do not apply and the old one's no longer do; the item says so once,
+as Needs me ("Project secrets wait for you"), when either project gives secrets. The
+person lets it have the new project's secrets in Settings → Secrets (Moved by an agent:
+Give it this project's secrets) or by moving it themselves; moving it back where the
+person put it ends the wait as well. Its own grants are unaffected. An archived or
+removed item gets no secrets.
+
 **WINDOW-01 — Native window placement.** Remember the app window's last size and
 position on this Mac, independently of map coordinates. Restore them before opening
 the window, including valid positions on secondary displays to the left or above
@@ -2531,7 +3860,7 @@ session recovery. Keep this local state across application updates.
 **MCP-ACT-01 — Agents may act for you.** Settings → General → Agents has the switch
 **Agents may act for you** (`agentsActForPerson`), on by default. It decides whether an agent
 may run, through MCP, what the app declares as acting for the person: an item action with
-`actsForPerson` (`pr.merge`, `pr.updateBranch`, `pr.state`, `pr.showShip`, `rollout.approve`,
+`actsForPerson` (`pr.merge`, `pr.updateBranch`, `pr.state`, `pr.showShip`, `rollout.approve`, `rollout.cancel`,
 the text file's `write`) and a runtime operation whose agent policy is `actsForPerson`
 (`rollout.validation` `trigger` and `ask`; `github.rollout.autoDeploy` `set`; `review.loop`
 `set`; `pr.architecture` `launch`; `review.findings` `send`, `spawn` and `cancel`;
@@ -2887,6 +4216,10 @@ chosen scrollback at 200 recorded bytes per line and bounded to 512 KiB–4 MiB
 the tail may hold fewer lines than the scrollback; it bounds the replay cost, which
 xterm pays on the renderer thread in proportion to bytes. A view that falls further
 behind than this tail while hidden restarts from it, as before.
+A view of a session on a box takes a 64 KiB tail whatever the scrollback: it reads
+over the box's link, where each page of replay is a round trip, so only the last
+screens are replayed and the program is asked to redraw. Earlier output stays in
+the recording on the box.
 
 Settings → General, section **Mouse behavior**, has **Right click in an open view**
 (additive `terminal.rightClickCloses`; older settings read `anywhere`). `anywhere` keeps
@@ -3112,7 +4445,7 @@ without a revision:
   exists — `item.update`, `item.resolve`, `item.bind`, `item.convert`, other
   `node.update`, `node.move`, `nodes.move`, `node.resize`, `layout.repair`,
   `nodes.send`, `todo.send`, `todo.place`, `node.archive`, `node.below`,
-  `node.surface`, `node.restore`, `node.delete`, `nodes.action`, `node.complete`,
+  `node.surface`, `node.place`, `node.restore`, `node.delete`, `nodes.action`, `node.complete`,
   `node.reopen`, `link.remove`, replacing a link or a to-do, `todos.reorder`,
   `todo.archive`, `todo.restore`, `todo.remove`, `view.set`, `project.mute`.
 
@@ -3229,8 +4562,15 @@ may approve: click **Waiting approval** in the full view, or right-click the ite
 rollout and proceeds only if the run, attempt and approvable environments still
 match what was confirmed; an interrupted request is reported as uncertain, never
 retried. A saved copy GitHub could not refresh keeps Approve for the gate it last saw
-waiting; confirming reads the rollout again. The approve action acts for the person: agent/MCP tools run it only under MCP-ACT-01. Rejection,
-deployments, reruns and cancellation remain on GitHub.
+waiting; confirming reads the rollout again. The approve action acts for the person: agent/MCP tools run it only under MCP-ACT-01.
+A run that is still queued, running or waiting can be cancelled: right-click the item →
+**Cancel rollout**, which asks “Cancel run #N of <workflow>? This can’t be undone from here.”
+and offers **Approve**; the way out of that menu reads **Keep running**, never “Cancel”.
+Cancelling re-reads the rollout and proceeds only if it is still the run and attempt that was
+asked about and GitHub has not finished it; an interrupted request is reported as uncertain,
+never retried. GitHub stops the run's jobs shortly after; the item shows **Cancelled** once it
+reports so. The cancel action acts for the person like approve (MCP-ACT-01). Rejection,
+deployments, reruns and forced cancellation remain on GitHub.
 
 **Rollout validation.** The rollout's right-click menu and full view offer **Trigger
 validation**, listing the agent sessions connected to the rollout, directly or
@@ -3325,8 +4665,24 @@ the first did. With **Auto validate** on, a gated attempt is validated each time
 waits after something new ran and once more when the run ended with jobs left, each
 with a request id derived from the jobs it covers, never while a validation of the
 attempt is open; approving a gate therefore leads to the next phase's validation when
-that phase reaches the next gate or the end. Stage rules, where configured, keep their
-own per-stage rule.
+that phase reaches the next gate or the end. A phase counts as validated by the jobs its
+validation was asked to judge (`askedJobs`), which no report changes: an agent that narrows
+its report to the jobs it checked changes what the view shows as checked, not what the phase
+covered, so the same gate is not validated a second time for the jobs it left out. The app
+remembers per workflow (`owner/repo/workflow id`, package storage `gated-workflows`) the newest
+run that told whether the workflow gates. While that run waited at a gate, a later run of the
+workflow gets no whole-run validation at first sight: its first validation is the one before
+its first gate. A run of such a workflow that ends without ever waiting at a gate is validated
+once, whole, and from then on the workflow counts as ungated until a run waits at a gate again.
+**Validate first, then ask.** On a rollout that validates itself (a pull request with Auto
+validate discovered it and no Auto deploy drives it) a gate that starts waiting does not
+raise Needs me at once. The card and view say **Waiting approval** as always; the Asking me
+row is kept back while a validation of the attempt is requested or running, or while jobs
+that ran are not yet covered by one. Once the validation due before the gate is final (or
+ended without a report) the row is raised in the same pass, without waiting for the next
+provider read, so the verdict is there when the person is asked. If such a validation is
+due but none could be started for ten minutes, the person is asked anyway. A rollout without
+Auto validate asks at once, as before. Stage rules, where configured, keep their own per-stage rule.
 
 **Validate in one click.** Validations run directly from the rollout view,
 without connecting an agent first; the agent stays hidden on the board and can be shown
@@ -4157,7 +5513,10 @@ rollout it reads **Stop auto deploy** (the menu says “Under auto deploy from #
 under MCP-ACT-01 as before. When a pull request on the map discovered the rollout the record is that
 pull request's, armed after its merge (`mergedAt` is the arm time) with `takeover { at,
 catchUp, rolloutNodeIds, counts }`: it follows only the named rollouts and never tags or
-merges. Otherwise (a push or dispatch) the record is keyed by the rollout's resource
+merges. A pull request has one record however many rollouts its merge started: **Auto deploy
+from here…** on another of its rollouts while that record is armed adds the rollout to
+`rolloutNodeIds` and catches it up with the choice made for it; the record keeps its id, arm
+time, steps and checks, and nothing is refused. Otherwise (a push or dispatch) the record is keyed by the rollout's resource
 (`rolloutResourceId`, `rolloutNodeId`, no pull request fields), Needs me goes on the rollout and
 the view has no Open pull request. Records stay `version: 1`; the new fields are optional, so
 records saved before read unchanged. At arm time every passing, current validation of the

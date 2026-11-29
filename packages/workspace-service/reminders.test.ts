@@ -134,3 +134,17 @@ test('the clock ticks every 30 seconds while started and stops when paused or cl
   await reminders.close(); reminders.start();
   assert.equal(ticks.length, 1, 'a closed clock does not restart');
 }));
+
+test('one reminder is added or switched at the newest list, so an edit saved meanwhile is kept', () => fixture(({ store, open }) => {
+  store.saveReminders([stretch]);
+  const reminders = open(), cocoa: Reminder = { id: 'cocoa', label: 'Cocoa', enabled: true, rules: [{ days: ['wed'], time: '12:00' }] };
+  const planned = reminders.snapshot().list;
+  reminders.save([...planned, plants]);
+  assert.deepEqual(reminders.change({ change: { add: cocoa } }).list.map(reminder => reminder.id), ['stretch', 'plants', 'cocoa']);
+  assert.deepEqual(reminders.change({ change: { add: { ...cocoa, label: 'Other' } } }).list.find(reminder => reminder.id === 'cocoa')?.label, 'Cocoa', 'an add never replaces');
+  reminders.save(reminders.snapshot().list.map(reminder => reminder.id === 'cocoa' ? { ...reminder, label: 'Hot cocoa' } : reminder));
+  const paused = reminders.change({ change: { id: 'cocoa', enabled: false } }).list;
+  assert.deepEqual(paused.find(reminder => reminder.id === 'cocoa'), { ...cocoa, label: 'Hot cocoa', enabled: false }, 'only the switch changes');
+  assert.deepEqual(paused.map(reminder => reminder.id), ['stretch', 'plants', 'cocoa']);
+  assert.deepEqual(reminders.change({ change: { id: 'gone', enabled: true } }).list.map(reminder => reminder.id), ['stretch', 'plants', 'cocoa'], 'a reminder deleted meanwhile stays deleted');
+}));

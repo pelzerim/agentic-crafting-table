@@ -1,0 +1,6 @@
+{
+  "FormatVersion": "aws_v1",
+  "PriceList": [
+    "{\"product\": {\"productFamily\": \"Storage\", \"attributes\": {\"volumeApiName\": \"gp3\", \"regionCode\": \"eu-central-1\"}, \"sku\": \"SKUEXAMPLE2\"}, \"serviceCode\": \"AmazonEC2\", \"terms\": {\"OnDemand\": {\"SKUEXAMPLE2.JRTCKXETXF\": {\"priceDimensions\": {\"SKUEXAMPLE2.JRTCKXETXF.6YS6EN2CT7\": {\"unit\": \"GB-Mo\", \"endRange\": \"Inf\", \"description\": \"$0.0952 per GB-month of General Purpose (gp3) provisioned storage\", \"appliesTo\": [], \"rateCode\": \"SKUEXAMPLE2.JRTCKXETXF.6YS6EN2CT7\", \"beginRange\": \"0\", \"pricePerUnit\": {\"USD\": \"0.0952000000\"}}}, \"sku\": \"SKUEXAMPLE2\", \"effectiveDate\": \"2026-11-01T00:00:00Z\", \"offerTermCode\": \"JRTCKXETXF\", \"termAttributes\": {}}}}}"
+  ]
+}

@@ -97,6 +97,35 @@
   pointer-events: none;
 }
 
+.box-clouds {
+  /* On the neighbourhood fields' layer, after them: under every card, link and plot label. */
+  z-index: -3;
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+  pointer-events: none;
+}
+.box-clouds .box-cloud-fill {
+  fill: var(--act-panel);
+}
+.box-clouds .box-cloud-edge {
+  fill: var(--act-line);
+}
+.box-clouds [data-cloud-look="stopped"] .box-cloud-fill,
+.box-clouds [data-cloud-look="interrupted"] .box-cloud-edge {
+  fill: var(--act-line-strong);
+}
+.card-box-cloud {
+  position: absolute;
+  right: -10px;
+  top: -10px;
+  color: var(--act-ink-faint);
+  pointer-events: none;
+}
+
 .neighborhoods path {
   stroke: none;
 }

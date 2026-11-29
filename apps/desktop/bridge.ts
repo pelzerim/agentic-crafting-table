@@ -10,6 +10,8 @@ export interface AppInfo {
 export interface DesktopBridge {
   windowFocused(): Promise<boolean>;
   onWindowFocus(listener: (focused: boolean) => void): () => void;
+  /** The system woke from sleep or the screen was unlocked. */
+  onSystemResume(listener: () => void): () => void;
   /** Light or dark, as main resolves Settings → General → Appearance; sent when it changes. */
   onColorScheme(listener: (scheme: 'light' | 'dark') => void): () => void;
   appInfo(): Promise<AppInfo>;
@@ -79,6 +81,8 @@ export interface DesktopBridge {
   attentionHistory(offset?: number, limit?: number): Promise<{ entries: import('../../packages/workspace-service/sqlite-store.ts').AttentionHistoryEntry[]; more: boolean }>;
   /** Saves the whole reminder list in order; each call returns the reminders as the next snapshot carries them. */
   remindersSave(list: import('../../packages/core/reminders.ts').Reminder[]): Promise<import('../../packages/core/reminders.ts').RemindersSnapshot>;
+  /** Adds one reminder (when none has its id) or switches one on or off, at the newest list, so an edit saved meanwhile is kept. */
+  remindersChange(change: import('../../packages/core/reminders.ts').ReminderChange): Promise<import('../../packages/core/reminders.ts').RemindersSnapshot>;
   remindersDone(id: string): Promise<import('../../packages/core/reminders.ts').RemindersSnapshot>;
   remindersSnooze(id: string, minutes: typeof import('../../packages/core/reminders.ts').SNOOZE_MINUTES[number]): Promise<import('../../packages/core/reminders.ts').RemindersSnapshot>;
   /** A reminder came due (also after a snooze), whatever the notification preference. */
@@ -114,7 +118,10 @@ export interface DesktopBridge {
   workspacePlugins(): Promise<ReturnType<WorkspaceControl['registry']['describe']>>;
   viewRead(): Promise<ViewState>;
   viewWrite(view: ViewState): Promise<ViewState>;
+  /** Every snapshot whole. The window is sent whole snapshots only while something listens here; the map follows `onWorkspaceChange`. */
   onWorkspace(listener: (snapshot: WorkspaceSnapshot) => void): () => void;
+  /** Every snapshot as what changed since the one before, or whole when there is none to compare with. */
+  onWorkspaceChange(listener: (message: import('../../src/graph/snapshot-change.ts').SnapshotMessage) => void): () => void;
   onConnection(listener: (status: string) => void): () => void;
   /** Bundled and installed plugin packages with their approval, run and failure state. */
   pluginsInstalled(): Promise<import('../../packages/workspace-service/plugin-status.ts').PluginStatuses>;

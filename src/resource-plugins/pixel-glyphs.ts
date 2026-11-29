@@ -36,6 +36,9 @@ export const PIXEL_GLYPHS = {
     'tier-card': ['XXXXXXXX', 'X......X', 'X.XXXX.X', 'X......X', 'X.XX...X', 'X......X', 'XXXXXXXX', '........'],
     open: ['XXXXXXXX', 'X......X', 'X.XXXX.X', 'X.X..X.X', 'X.X..X.X', 'X.XXXX.X', 'X......X', 'XXXXXXXX'],
     external: ['....XXXX', '......XX', '.....X.X', 'XXX.X...', 'X..X...X', 'X......X', 'X......X', 'XXXXXXXX'],
+    /** An agent that runs on a box: a two-unit machine with a light on each unit. */
+    'box-cloud': ['........', '..XX....', '.X..XX..', 'X.....X.', 'X......X', '.XXXXXX.', '........', '........'],
+    'on-box': ['XXXXXXXX', 'X......X', 'X.X....X', 'XXXXXXXX', 'X......X', 'X.X....X', 'XXXXXXXX', '........'],
     remote: ['..XXXXX.', '.....XX.', '....X.X.', '...X..X.', '..X.....', '.X......', 'X.......', '........'],
     undermap: ['XXXXXXXX', 'X.X..X.X', 'XX.XX.XX', 'X.X..X.X', 'X.X..X.X', 'XX.XX.XX', 'X.X..X.X', 'XXXXXXXX'],
     refresh: ['..XXXX.X', '.X....XX', 'X....XXX', 'X.......', 'X.......', 'X......X', '.X....X.', '..XXXX..'],
@@ -68,7 +71,15 @@ export const PIXEL_GLYPHS = {
     gate: ['X......X', 'XXXXXXXX', 'X.X..X.X', 'X.X..X.X', 'XXXXXXXX', 'X......X', 'X......X', 'X......X'],
     auto: ['........', 'X...X...', 'XX..XX..', 'XXX.XXX.', 'XX..XX..', 'X...X...', '........', '........'],
     job: ['XXXXXXXX', 'X......X', 'X.XXXX.X', 'X......X', 'X.XXX..X', 'X......X', 'XXXXXXXX', '........'],
+    /** The Advent calendar's marks (docs/advent-calendar.md); they go with the calendar. */
+    'gift-small': ['.XX..XX.', 'X..XX..X', 'XXXXXXXX', 'X..XX..X', 'XXXXXXXX', '.X.XX.X.', '.X.XX.X.', '.XXXXXX.'],
+    'snowflake-small': ['...XX...', '.X.XX.X.', '..XXXX..', 'XXXXXXXX', 'XXXXXXXX', '..XXXX..', '.X.XX.X.', '...XX...'],
+    /** End of the Advent calendar's marks. */
     retry: ['...XXXX.', '..X....X', '.X......', 'XXX.....', '.X......', '..X....X', '...XXXX.', '........'],
+    /** Messages queued for an agent, on its map card: two stacked message bubbles. */
+    'queue-mark': ['..XXXXXX', '..X....X', 'XXXXXX.X', 'X....XXX', 'X....X..', 'XXXXXX..', '.X......', '........'],
+    /** Send after this turn: a bar, then the send arrow. */
+    'send-next': ['X..X....', 'X..XX...', 'X..X.X..', 'X..X..X.', 'X..X.X..', 'X..XX...', 'X..X....', '........'],
   },
   12: {
     close: ['............', '.XX......XX.', '.XX......XX.', '...XX..XX...', '...XX..XX...', '.....XX.....', '.....XX.....', '...XX..XX...', '...XX..XX...', '.XX......XX.', '.XX......XX.', '............'],
@@ -113,9 +124,30 @@ export const PIXEL_GLYPHS = {
     remote: ['............', '....XXXXXX..', '........XX..', '.......X.X..', '......X..X..', '.....X......', '....X.......', '...X........', '..X.........', '.X..........', '............', '............'],
     clock: ['............', '....XXXX....', '..XX....XX..', '..X..X...X..', '.X...X....X.', '.X...X....X.', '.X...XXX..X.', '.X........X.', '..X......X..', '..XX....XX..', '....XXXX....', '............'],
     agent: ['............', '.....XX.....', '.....XX.....', '.XXXXXXXXXX.', '.X........X.', 'XX.XX..XX.XX', 'XX.XX..XX.XX', '.X........X.', '.X..XXXX..X.', '.X........X.', '.XXXXXXXXXX.', '............'],
+    /** The Advent calendar's glyphs (docs/advent-calendar.md section 4); they go with the calendar. */
+    gift: ['............', '..XX....XX..', '..X.X..X.X..', '....XXXX....', 'XXXXXXXXXXXX', 'X....XX....X', 'XXXXXXXXXXXX', '.X...XX...X.', '.X...XX...X.', '.X...XX...X.', '.XXXXXXXXXX.', '............'],
+    tree: ['............', '.....XX.....', '....X..X....', '...X....X...', '....X..X....', '...X....X...', '..X......X..', '...X....X...', '..X......X..', '.XXXXXXXXXX.', '.....XX.....', '............'],
+    snowman: ['............', '.....XX.....', '....X..X....', '....X..X....', '.....XX.....', '....X..X....', '...X....X...', '..X......X..', '..X......X..', '...X....X...', '....XXXX....', '............'],
+    poem: ['............', '.XXXXXXX....', '.X.....XX...', '.X.....X.X..', '.X.XXX.XXXX.', '.X........X.', '.X.XXXXXX.X.', '.X........X.', '.X.XXXXX..X.', '.X........X.', '.XXXXXXXXXX.', '............'],
+    cup: ['............', '...X..X.....', '....X..X....', '...X..X.....', '............', '.XXXXXXXX...', '.X......XXX.', '.X......X.X.', '.X......XXX.', '..XXXXXX....', '.XXXXXXXXX..', '............'],
+    'tic-tac-toe': ['............', '....X..X....', '....X..X....', '....X..X....', '.XXXXXXXXXX.', '....X..X....', '....X..X....', '.XXXXXXXXXX.', '....X..X....', '....X..X....', '....X..X....', '............'],
+    mitten: ['............', '...XXXXX....', '..XXXXXXX...', '..XXXXXXX...', '..XXXXXXX.X.', '..XXXXXXXXXX', '..XXXXXXXXXX', '..XXXXXXXXX.', '..XXXXXXXX..', '............', '..XXXXXXXX..', '............'],
+    'fortune-cookie': ['............', '............', '....XXXX....', '..XX....XX..', '.X........X.', 'X..........X', 'X....XX....X', 'X...X..X...X', '.X.X....X.X.', '..X......X..', '............', '............'],
+    'memory-cards': ['............', '.XXXXXX.....', '.X....X.....', '.X..XXXXXXX.', '.X..X.....X.', '.X..X..X..X.', '.X..X.XXX.X.', '.XXXX..X..X.', '....X.....X.', '....X.....X.', '....XXXXXXX.', '............'],
+    star: ['............', '.....XX.....', '.....XX.....', '....XXXX....', 'XXXXXXXXXXXX', '.XXXXXXXXXX.', '..XXXXXXXX..', '...XXXXXX...', '..XXXXXXXX..', '..XXX..XXX..', '.XX......XX.', '............'],
+    bauble: ['............', '.....XX.....', '....XXXX....', '...XXXXXX...', '..XXXXXXXX..', '.XXXXXXXXXX.', '.XX.XXXX.XX.', '.XXXXXXXXXX.', '.XXXXXXXXXX.', '..XXXXXXXX..', '...XXXXXX...', '............'],
+    snowflake: ['............', '.....XX.....', '..X..XX..X..', '...X.XX.X...', '....XXXX....', '.XXXX..XXXX.', '.XXXX..XXXX.', '....XXXX....', '...X.XX.X...', '..X..XX..X..', '.....XX.....', '............'],
+    candle: ['............', '.....XX.....', '....X..X....', '.....XX.....', '....XXXX....', '....X..X....', '....X..X....', '....X..X....', '....X..X....', '..XXXXXXXX..', '.XXXXXXXXXX.', '............'],
+    sled: ['............', '..........X.', '..........X.', 'X.........X.', 'XX.......XX.', 'X.XXXXXXX.X.', 'X........X..', '.XXXXXXXXX..', '..X.....X...', 'XXXXXXXXXXX.', '..........XX', '............'],
+    /** The play gifts (Days 14 and 16): the cocoa cup's second steam frame, and the raccoon of the morning stretch. */
+    'cup-steam': ['............', '....X..X....', '...X..X.....', '....X..X....', '............', '.XXXXXXXX...', '.X......XXX.', '.X......X.X.', '.X......XXX.', '..XXXXXX....', '.XXXXXXXXX..', '............'],
+    raccoon: ['............', '.XX......XX.', '.X.X....X.X.', '.XXXXXXXXXX.', 'X..........X', 'X.XXX..XXX.X', 'X.X.X..X.X.X', 'X.XXX..XXX.X', '.X...XX...X.', '..X......X..', '...XXXXXX...', '............'],
+    /** End of the Advent calendar's glyphs. */
     bell: ['.....XX.....', '....XXXX....', '...X....X...', '..X......X..', '..X......X..', '..X......X..', '..X......X..', '.X........X.', '.X........X.', 'XXXXXXXXXXXX', '.....XX.....', '............'],
     bang: ['............', '....XXXX....', '....XXXX....', '....XXXX....', '....XXXX....', '.....XX.....', '.....XX.....', '.....XX.....', '............', '.....XX.....', '.....XX.....', '............'],
     alert: ['............', '.....XX.....', '.....XX.....', '....X..X....', '....X..X....', '...X.XX.X...', '...X.XX.X...', '..X..XX..X..', '..X......X..', '.X...XX...X.', '.XXXXXXXXXX.', '............'],
+    /** Messages queued for an agent: one message in front of another. */
+    queue: ['............', '...XXXXXXXX.', '...X......X.', 'XXXXXXXX..X.', 'X......X..X.', 'X.XXXX.X..X.', 'X......XXXX.', 'X.XXX..X....', 'XXXXXXXX....', '.XX.........', '.X..........', '............'],
   },
 } satisfies Record<8 | 12, Record<string, string[]>>;
 export type GlyphSize = keyof typeof PIXEL_GLYPHS;

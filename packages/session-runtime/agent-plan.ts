@@ -11,7 +11,11 @@ export function readAgentPlan(directory: string, requestId: string): PreparedSes
 }
 export const RECOVERY_PROMPT = 'Agentic Crafting Table has reopened after closing interrupted your work. Resume the unfinished user task from this conversation. First check the current repository and table state and reconcile any tool or external action whose outcome was uncertain; do not repeat completed actions. Keep the crafting table in sync. Preserve existing permissions and ask for any decision still needed.';
 
-export interface HostedLaunch { prompt: string; data: Record<string, import('../../src/resource-plugins/types.ts').JsonValue> }
+/** A first-party service's launch: its opening prompt and provenance. `withoutPermissionPrompts` runs it on this computer
+ * without asking before it acts; `environment` adds session variables of the allowed list; `tools` names the only table
+ * tools its bridge registers. */
+export interface HostedLaunch { prompt: string; data: Record<string, import('../../src/resource-plugins/types.ts').JsonValue>; withoutPermissionPrompts?: true;
+  environment?: Partial<Record<import('../remote-boxes/setup-agent-environment.ts').SetupAgentVariable, string>>; tools?: string[] }
 export interface AgentCapability { executable: string; version: string; remoteControl?: boolean; autoMode?: boolean; structuredOutput?: boolean }
 export interface AgentPreparation {
   request: import('../core/resource-creation.ts').ResourceCreate;

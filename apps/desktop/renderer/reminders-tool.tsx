@@ -9,6 +9,7 @@ import { shortcutKey, useWorkspaceShortcuts } from './shortcuts.ts';
 import { ItemIcon } from './icons.tsx';
 import { Button } from './ui/button.tsx';
 import { PixelGlyph } from './ui/pixel-glyph.tsx';
+import { useAdventReminderArt } from './advent/advent-gifts.tsx';
 import { WEEKDAY_DAYS, addRule, draftProblem, newReminderDraft, noticeReminders, railReminders, reminderStateWords, removeRule, setRuleDays, toggleRuleDay } from './reminder-view.ts';
 
 const DAY_WORDS: Record<Weekday, string> = { mon: 'Mon', tue: 'Tue', wed: 'Wed', thu: 'Thu', fri: 'Fri', sat: 'Sat', sun: 'Sun' };
@@ -30,6 +31,12 @@ function useMinuteClock() {
   return now;
 }
 
+/** A reminder an Advent gift in effect made carries the gift's mark before its label (Day 14). */
+function ReminderRowArt({ id, due }: { id: string; due: boolean }) {
+  const Row = useAdventReminderArt(id)?.Row;
+  return Row ? <Row due={due} /> : null;
+}
+
 /** Daily reminders as a rail tool (MAP-REMINDERS): the slot shows what is due, the sheet lists and
  * edits reminders, and a notice beside the slot offers Done and Snooze while the window is in front. */
 export function RemindersTool({ reminders, size, onSize }: { reminders?: RemindersSnapshot; size: PanelSize; onSize(size: PanelSize): void }) {
@@ -49,6 +56,7 @@ export function RemindersTool({ reminders, size, onSize }: { reminders?: Reminde
   }), []);
   const { due, snoozed } = railReminders(today);
   const notice = noticeReminders(shown, events, dismissed)[0];
+  const NoticeArt = useAdventReminderArt(notice?.reminder.id ?? '')?.Notice;
   useEffect(() => setNoticeError(''), [notice?.reminder.id, notice?.firing]);
   const close = () => {
     clearTimeout(closeTimer.current);
@@ -133,7 +141,7 @@ export function RemindersTool({ reminders, size, onSize }: { reminders?: Reminde
         if (editing?.draft.id === reminder.id && !editing.added) return <li key={reminder.id}>{editor(editing)}</li>;
         const entry = today[index]?.reminderId === reminder.id ? today[index] : undefined, state = entry?.state ?? (reminder.enabled ? 'none' : 'off');
         return <li key={reminder.id} className="reminders-row" data-reminder-id={reminder.id} data-state={state}>
-          <span className="reminders-label">{reminder.label}</span>
+          <span className="reminders-label"><ReminderRowArt id={reminder.id} due={state === 'due'} />{reminder.label}</span>
           <button type="button" className="reminders-edit" aria-label={`Edit ${reminder.label}`} title="Edit" disabled={pending} onClick={() => edit(structuredClone(reminder))}><PixelGlyph name="more" /></button>
           <span className="reminders-schedule">{scheduleWords(reminder.rules)}</span>
           <span className="reminders-state"><span>{entry ? reminderStateWords(entry, now) : reminder.enabled ? 'Not today' : 'Off'}</span>{(state === 'due' || state === 'snoozed') && actions(reminder, state)}</span>
@@ -143,8 +151,9 @@ export function RemindersTool({ reminders, size, onSize }: { reminders?: Reminde
       {error && <p className="reminders-error" role="alert">{error}</p>}
       {!editing?.added && <button type="button" className="reminders-add" disabled={pending} onClick={() => edit(newReminderDraft(crypto.randomUUID()), true)}>+ Add a reminder</button>}
     </RailPanel>
-    {notice && focused && !open && <div className="reminders-notice" role="status" aria-label={`Reminder: ${notice.reminder.label}`} style={{ left: SHEET_ORIGIN.x, top: railSlot('reminders').y }}
+    {notice && focused && !open && <div className="reminders-notice" role="status" aria-label={`Reminder: ${notice.reminder.label}`} data-art={NoticeArt ? true : undefined} style={{ left: SHEET_ORIGIN.x, top: railSlot('reminders').y }}
       onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setDismissed(current => new Map(current).set(notice.reminder.id, notice.firing)); } }}>
+      {NoticeArt && <span className="reminders-notice-art"><NoticeArt /></span>}
       <strong>{notice.reminder.label}</strong>
       <span className="reminders-notice-time">{notice.time} · {scheduleWords(notice.reminder.rules)}</span>
       <span className="reminders-notice-actions">{actions(notice.reminder, 'due', setNoticeError)}</span>

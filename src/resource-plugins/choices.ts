@@ -111,7 +111,7 @@ export function openResourceChoices(trigger: HTMLButtonElement, services: Servic
     if (!choices.options.length) throw new Error('This action is unavailable right now. Refresh and try again.');
     onScreen = choices;
     menu.replaceChildren(); delete menu.dataset.irreversible;
-    const cancel = document.createElement('button'); cancel.type = 'button'; cancel.setAttribute('role', 'menuitem'); cancel.textContent = 'Cancel'; cancel.setAttribute('aria-label', 'Cancel'); cancel.className = 'resource-choice-cancel';
+    const cancel = document.createElement('button'); cancel.type = 'button'; cancel.setAttribute('role', 'menuitem'); cancel.textContent = actions.dismissLabel ?? 'Cancel'; cancel.setAttribute('aria-label', actions.dismissLabel ?? 'Cancel'); cancel.className = 'resource-choice-cancel';
     cancel.onclick = () => close(true);
     if (actions.irreversible) { menu.dataset.irreversible = ''; menu.append(cancel); }
     const direct = choices.options.length === 1 && labels.only && choices.options[0].confirm && !choices.options[0].disabled;

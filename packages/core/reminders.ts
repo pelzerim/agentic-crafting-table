@@ -26,6 +26,13 @@ export const reminderSchema = z.object({
 }).strict();
 export const reminderListSchema = z.array(reminderSchema).max(100).refine(list => new Set(list.map(reminder => reminder.id)).size === list.length, 'Reminder ids must be unique');
 export const reminderSaveSchema = z.object({ list: reminderListSchema }).strict();
+/** One reminder added (only when no reminder has its id) or switched on or off (only when it exists), at the newest list. */
+export const reminderChangeSchema = z.object({ change: z.union([z.object({ add: reminderSchema }).strict(), z.object({ id: reminderId, enabled: z.boolean() }).strict()]) }).strict();
+export type ReminderChange = z.infer<typeof reminderChangeSchema>['change'];
+export function changeReminder(list: readonly Reminder[], change: ReminderChange): Reminder[] {
+  if ('add' in change) return list.some(reminder => reminder.id === change.add.id) ? [...list] : [...list, change.add];
+  return list.map(reminder => reminder.id === change.id ? { ...reminder, enabled: change.enabled } : reminder);
+}
 export const reminderDoneSchema = z.object({ id: reminderId }).strict();
 export const reminderSnoozeSchema = z.object({ id: reminderId, minutes: z.union(SNOOZE_MINUTES.map(minutes => z.literal(minutes))) }).strict();
 

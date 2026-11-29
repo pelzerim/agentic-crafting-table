@@ -1,5 +1,5 @@
 import { parsePluginManifest } from '../plugin-sdk/manifest.ts';
-import { bundledPackages } from '../../src/resource-plugins/bundled/packages.generated.ts';
+import { bundledPackages } from '../../src/resource-plugins/bundled/packages.ts';
 import type { PluginBreaker } from '../../src/resource-plugins/plugin-guard.ts';
 import type { InstalledPlugin, PluginRelease, PluginSource } from './plugin-lock.ts';
 import type { LoadedPackage } from './plugin-loader.ts';

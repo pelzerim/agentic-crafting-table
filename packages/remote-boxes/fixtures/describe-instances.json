@@ -1,0 +1,40 @@
+{
+  "Reservations": [
+    {
+      "ReservationId": "r-0aaaaaaaaaaaaaaa1",
+      "Instances": [
+        {
+          "InstanceId": "i-0aaaaaaaaaaaaaaa1",
+          "ImageId": "ami-0aaaaaaaaaaaaaaa1",
+          "InstanceType": "m7g.xlarge",
+          "LaunchTime": "2026-11-25T08:00:00+00:00",
+          "Placement": { "AvailabilityZone": "xx-test-1a", "Tenancy": "default" },
+          "State": { "Code": 16, "Name": "running" },
+          "SubnetId": "subnet-0aaaaaaaaaaaaaaa1",
+          "VpcId": "vpc-0aaaaaaaaaaaaaaa1",
+          "RootDeviceName": "/dev/sda1",
+          "RootDeviceType": "ebs",
+          "BlockDeviceMappings": [
+            { "DeviceName": "/dev/sda1", "Ebs": { "AttachTime": "2026-11-25T08:00:01+00:00", "DeleteOnTermination": false, "Status": "attached", "VolumeId": "vol-0aaaaaaaaaaaaaaa1" } }
+          ],
+          "InstanceLifecycle": "spot",
+          "SpotInstanceRequestId": "sir-aaaaaaa1",
+          "Tags": [
+            { "Key": "act:box", "Value": "0b6c2f7e-1d1e-4c55-9a6b-3f1a2b3c4d5e" },
+            { "Key": "Name", "Value": "act-box-0b6c2f7e" }
+          ]
+        },
+        {
+          "InstanceId": "i-0aaaaaaaaaaaaaaa2",
+          "InstanceType": "m7g.large",
+          "Placement": { "AvailabilityZone": "xx-test-1b" },
+          "State": { "Code": 80, "Name": "stopped" },
+          "SubnetId": "subnet-0aaaaaaaaaaaaaaa2",
+          "RootDeviceName": "/dev/sda1",
+          "BlockDeviceMappings": [],
+          "Tags": [{ "Key": "act:box-replacement", "Value": "0b6c2f7e-1d1e-4c55-9a6b-3f1a2b3c4d5e" }]
+        }
+      ]
+    }
+  ]
+}

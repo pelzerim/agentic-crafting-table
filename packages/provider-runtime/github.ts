@@ -143,7 +143,8 @@ export interface GitHubTransport { postComment?(path: string, body: string, sign
   setDraft?(pullRequestId: string, draft: boolean, signal: AbortSignal): Promise<GitHubResponse>;
   setIssueState?(identity: PullIdentity, change: { state: 'open' | 'closed'; state_reason: 'completed' | 'not_planned' | 'reopened' }, signal: AbortSignal): Promise<GitHubResponse>;
   issuePulls?(identity: PullIdentity, signal: AbortSignal): Promise<GitHubResponse>;
-  approveDeployments?(run: { owner: string; repo: string; runId: number }, environmentIds: number[], signal: AbortSignal): Promise<GitHubResponse> }
+  approveDeployments?(run: { owner: string; repo: string; runId: number }, environmentIds: number[], signal: AbortSignal): Promise<GitHubResponse>;
+  cancelRun?(run: { owner: string; repo: string; runId: number }, signal: AbortSignal): Promise<GitHubResponse> }
 const METHOD_LABELS = { SQUASH: 'Squash and merge', MERGE: 'Create a merge commit', REBASE: 'Rebase and merge' } as const;
 /** A Merge menu choice: merge or queue now, the same when ready (GitHub's auto-merge), or turn merge when ready off. */
 export type PullMergeChoice = PullMergeMethod | `${PullMergeMethod}_WHEN_READY` | 'CANCEL_WHEN_READY';

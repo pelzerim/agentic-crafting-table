@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 const PATTERNS = [
   { rule: 'credential', pattern: /\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|sk-ant-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9]{32,}|xox[abpr]-[A-Za-z0-9-]{10,}|AKIA[A-Z0-9]{16})\b|-----BEGIN [A-Z ]*PRIVATE KEY-----/ },
   { rule: 'aws-account', pattern: /arn:aws[a-z-]*:[a-z0-9-]*:[a-z0-9-]*:\d{12}:|\b\d{12}\.dkr\.ecr\./i },
-  { rule: 'home-path', pattern: /\/(?:Users|home)\/(?!(?:example|someone|me|runner|user|…)(?:\/|\b))[A-Za-z0-9._-]+/ },
+  { rule: 'home-path', pattern: /\/(?:Users|home)\/(?!(?:example|someone|me|runner|user|ubuntu|person|box|…)(?:\/|\b))[A-Za-z0-9_-][A-Za-z0-9._-]*/ },
   { rule: 'internal-host', pattern: /\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:internal|corp|intranet|lan)\b(?!\.)/i },
   { rule: 'email', pattern: /\b[A-Za-z0-9._%+-]+@(?!(?:[A-Za-z0-9-]+\.)*(?:example\.(?:com|org|net|test|invalid)|example|test|invalid|localhost)\b)(?!users\.noreply\.github\.com\b)(?!(?:noreply|anthropic)\.[a-z.]+\b)(?!github\.com\b)(?!claude\.ai\b)[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/ },
   { rule: 'session-link', pattern: /claude\.ai\/code\/session/i },

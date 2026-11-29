@@ -46,3 +46,17 @@ test('a mounted view is asked before it closes; one with no say, one that fails 
   const gone = mount(); gone.dispose();
   assert.equal(gone.confirmClose!(), true); assert.equal(asked, 0, 'a disposed view is not asked');
 });
+
+test('a map face is drawn again when its item\'s data changes; a view that names its own identity adds the data to it, one that does not already has it', () => {
+  const sprite = defineResourcePlugin({ id: 'acme.sprite', apiVersion: 1, schemaVersion: 1, name: 'Sprite', icon: 'box', preferredView: 'inspector', fields: {} });
+  const card = defineResourcePlugin({ id: 'acme.card', apiVersion: 1, schemaVersion: 1, name: 'Card', icon: 'box', preferredView: 'inspector', fields: {} });
+  const packages = new PluginPackageRegistry();
+  packages.register({ manifest: { id: 'acme', name: 'Acme', version: '1.0.0', apiRange: '^1.0.0', entries: { definitions: 'plugin.ts', service: 'service.ts' }, contributes: { itemTypes: ['acme.sprite', 'acme.card'] } }, module: { definitions: [sprite, card] } });
+  const views = new ResourceViewRegistry(packages.types), face = () => ({ update() {}, dispose() {} });
+  views.register('acme.sprite', { identity: resource => resource.id, mountDetail: face, mountNode: face });
+  views.register('acme.card', { mountDetail: face, mountNode: face });
+  const item = (pluginId: string, data: Record<string, string>) => ({ id: 'r', pluginId, schemaVersion: 1, title: 'Item', data });
+  assert.notEqual(views.faceIdentity(item('acme.sprite', { star: 'off' })), views.faceIdentity(item('acme.sprite', { star: 'on' })));
+  assert.notEqual(views.faceIdentity(item('acme.card', { text: 'a' })), views.faceIdentity(item('acme.card', { text: 'b' })));
+  assert.equal(views.faceIdentity(item('acme.card', { text: 'a' })), views.identity(item('acme.card', { text: 'a' })), 'the data is not written into it twice');
+});

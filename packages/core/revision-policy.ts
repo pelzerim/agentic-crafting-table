@@ -55,6 +55,7 @@ export const COMMAND_REVISION_RULES: { readonly [T in WorkspaceCommand['type']]:
   'node.archive': { free: false, why: 'takes an item or project off the map and stops its session' },
   'node.below': { free: false, why: 'takes an item or project off the map' },
   'node.surface': { free: false, why: 'returns an item to the map and places it' },
+  'node.place': { free: false, why: 'moves an item to a clear spot' },
   'node.hide': { free: false, why: 'takes an item off the map' },
   'node.show': { free: false, why: 'returns a hidden item to the map and places it' },
   'node.restore': { free: false, why: 'returns an archived item to the map and places it' },

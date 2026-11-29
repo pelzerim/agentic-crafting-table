@@ -1891,7 +1891,8 @@
     flex-wrap: wrap;
     gap: 6px;
   }
-  .expanded .terminal-status .terminal-directory {
+  .expanded .terminal-status .terminal-directory,
+  .expanded .terminal-status .terminal-cost {
     display: none;
   }
   .expanded .terminal-launch {
@@ -2253,4 +2254,55 @@
   stroke-linecap: square;
   stroke-linejoin: miter;
   filter: drop-shadow(1px 1px 0 var(--act-shade-strong));
+}
+
+.card-on-box {
+  display: inline-grid;
+  place-items: center;
+  margin-inline-start: 4px;
+  color: var(--act-ink-dim);
+  vertical-align: middle;
+}
+.card-on-box .item-icon {
+  width: 8px;
+  height: 8px;
+}
+.frame-box-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-inline-start: 8px;
+  color: var(--act-ink-dim);
+}
+.frame-box-line .card-on-box {
+  margin-inline-start: 0;
+}
+
+/* A type that draws itself (`appearance.sprite`) stands on the map with no face, edge, lift or clip: its map view is the
+   card. Focus shows as the usual ring around its box. */
+.map-card.sprite-card,
+.map-card.sprite-card:not(.expanded):hover,
+.react-flow__node:focus-visible .map-card.sprite-card:not(.expanded) {
+  padding: 0;
+  background: none;
+  border-color: transparent;
+  box-shadow: none;
+  clip-path: none;
+  overflow: visible;
+}
+
+/* A sprite item has no edge or face of its own: the selection outline and the focus ring are its only frame. */
+.map-card.sprite-card::after {
+  content: none;
+}
+
+.react-flow__node:focus-visible .map-card.sprite-card {
+  outline: var(--act-focus-ring);
+  outline-offset: 2px;
+}
+
+.card-sprite,
+.card-sprite>.resource-node-view {
+  width: 100%;
+  height: 100%;
 }

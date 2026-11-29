@@ -14,19 +14,20 @@ function spans(polygon: readonly Point[], y: number) {
 }
 const inside = (intervals: readonly [number, number][], x: number) => intervals.some(([from, to]) => x >= from && x <= to);
 
-/** A plot's patch on the neighbourhood's world grid, clipped to its project's field:
- * two row-merged paths, the interior (0) and a one-cell edge ring (1). No camera input. */
-export function plotFill(points: readonly Point[], clip: readonly Point[], cellSize = 24) {
-  const paths = ['', ''];
+/** A plot's ground on the neighbourhood's world grid, clipped to its project's field: the cells inside any of `shapes`
+ * (its patches and the bands between them) as two row-merged paths, the interior (0) and a one-cell edge ring (1) of
+ * the whole, so shapes that meet have no edge between them. No camera input. */
+export function plotFill(shapes: readonly (readonly Point[])[], clip: readonly Point[], cellSize = 24) {
+  const paths = ['', ''], points = shapes.flat();
   if (!points.length || !clip.length) return { paths };
   const x0 = Math.floor(Math.min(...points.map(p => p.x)) / cellSize), x1 = Math.ceil(Math.max(...points.map(p => p.x)) / cellSize);
   const y0 = Math.floor(Math.min(...points.map(p => p.y)) / cellSize), y1 = Math.ceil(Math.max(...points.map(p => p.y)) / cellSize);
   const rows: Set<number>[] = [];
   for (let row = y0; row < y1; row++) {
-    const y = (row + .5) * cellSize, own = spans(points, y), field = spans(clip, y), filled = new Set<number>();
+    const y = (row + .5) * cellSize, own = shapes.map(shape => spans(shape, y)), field = spans(clip, y), filled = new Set<number>();
     for (let column = x0; column < x1; column++) {
       const x = (column + .5) * cellSize;
-      if (inside(own, x) && inside(field, x)) filled.add(column);
+      if (inside(field, x) && own.some(intervals => inside(intervals, x))) filled.add(column);
     }
     rows.push(filled);
   }

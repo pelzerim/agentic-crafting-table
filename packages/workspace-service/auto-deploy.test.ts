@@ -463,6 +463,30 @@ test('auto deploy from a rollout is refused on a finished, failed or missing run
   await assert.rejects(f.run({ operation: 'set', value: 'arm', from: 'here', catchUp: 'validate', sourceResourceId: 'other', requestId: randomUUID() }, 'rollout'), /another item/);
 });
 
+test('a second rollout of a pull request already under auto deploy joins that auto deploy instead of being refused', async () => {
+  const f = await fixture({ tagging: false });
+  f.github.merged = true; f.github.readiness.lifecycle = 'merged';
+  await midRollout(f);
+  await f.apply([
+    { type: 'item.add', id: 'rollout-2', resourceId: 'rollout-2-r', pluginId: 'github.rollout', title: 'Workers / Release', projectId: 'web', position: { x: 600, y: 400 }, data: { owner: 'acme', repo: 'app', runId: 102 } },
+    { type: 'link.save', link: { id: discoveredLinkId('pr-r', rolloutDiscoveryKey(102)), sourceId: 'pr', targetId: 'rollout-2', kind: 'reference', label: '' } }]);
+  await f.run({ operation: 'set', value: 'arm', from: 'here', catchUp: 'validate', sourceResourceId: 'rollout-r', requestId: randomUUID() }, 'rollout');
+  const first = f.record()!;
+  assert.deepEqual(first.takeover?.rolloutNodeIds, ['rollout']);
+  const offer = await f.run({ operation: 'options' }, 'rollout-2') as unknown as Offer;
+  assert.equal(offer.options[0].id, 'arm', 'a rollout the armed auto deploy does not follow can still be started');
+  const joined = await f.run({ operation: 'set', value: 'arm', from: 'here', catchUp: 'accept', sourceResourceId: 'rollout-2-r', requestId: randomUUID() }, 'rollout-2');
+  assert.equal(joined.state, 'armed');
+  const record = f.record()!;
+  assert.deepEqual([record.id, record.state, record.armedAt, record.takeover?.rolloutNodeIds, record.takeover?.catchUp], [first.id, 'armed', first.armedAt, ['rollout', 'rollout-2'], 'validate']);
+  assert.ok(first.checks.every(check => record.checks.some(entry => entry.key === check.key)), 'what the first rollout already had stays');
+  assert.ok(record.checks.some(check => check.rolloutNodeId === 'rollout-2' && check.accepted), 'the joining rollout is caught up the way it was asked to be');
+  const followed = await f.run({ operation: 'options' }, 'rollout-2') as unknown as Offer;
+  assert.match(followed.prompt, /^Under auto deploy from #42 · /);
+  assert.equal((await f.run({ operation: 'set', value: 'arm', from: 'here', catchUp: 'validate', sourceResourceId: 'rollout-2-r', requestId: randomUUID() }, 'rollout-2')).state, 'armed');
+  assert.deepEqual(f.record()!.takeover?.rolloutNodeIds, ['rollout', 'rollout-2'], 'joining twice adds nothing');
+});
+
 test('a merged pull request offers auto deploy of the running rollout its merge discovered, and arms the same takeover', async () => {
   const f = await fixture({ tagging: false });
   f.github.merged = true; f.github.readiness.lifecycle = 'merged';

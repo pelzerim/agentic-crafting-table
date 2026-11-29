@@ -8,9 +8,10 @@ import type { SkillContext } from '../../src/resource-plugins/types.ts';
 import { incomingContextSources } from '../../src/graph/graph.ts';
 import { summarizeProject } from '../../src/agents/project-context.ts';
 import { buildAgentToolContext } from '../../src/agents/tool-context.ts';
-import { contextHierarchy } from '../../src/agents/context-hierarchy.ts';
+import { boxAgentHierarchy, contextHierarchy } from '../../src/agents/context-hierarchy.ts';
 import { groupWorkspaceTodos } from '../../src/graph/todos.ts';
 import { findById } from '../../src/graph/lookup.ts';
+import { GOAL_RULES } from '../session-runtime/goals.ts';
 
 /** Characters of to-do context one delivery carries; the rest is read with workspace_read. */
 const TODO_CONTEXT_BUDGET = 24_000;
@@ -42,13 +43,15 @@ export class AgentContextCoordinator {
       if (!node || !resource || !this.control.registry.get(resource.pluginId)?.acceptsContext) throw new Error('This item does not accept agent context');
       const project = state.nodes.find(candidate => candidate.id === node.projectId && !candidate.resourceId);
       const sources = incomingContextSources(nodeId, state.nodes, state.links);
-      const hierarchy = contextHierarchy(state, nodeId, this.control.registry);
+      // An agent on a box gets from the links a box agent saved only the item at their other end, without its content (BOX-MCP-04).
+      const onBox = typeof resource.data.runsOn === 'string' ? boxAgentHierarchy(state, nodeId, this.control.registry) : undefined;
+      const hierarchy = onBox?.hierarchy ?? contextHierarchy(state, nodeId, this.control.registry);
       const briefs = new Map<string, { text: string; url?: string; truncated?: boolean; contentState: 'available' | 'unavailable' | 'summary-only' | 'budget' }>();
       const signal = AbortSignal.timeout(3000);
       let next = 0;
       const load = async (entry: typeof hierarchy.entries[number]) => {
         const record = findById(state.resources, entry.resourceId);
-        if (!record || !this.plugins.capabilities(record.pluginId).context) {
+        if (!record || !this.plugins.capabilities(record.pluginId).context || onBox?.boxOnly.has(entry.nodeId)) {
           briefs.set(entry.nodeId, { text: entry.summary, contentState: 'summary-only' }); return;
         }
         try {
@@ -85,8 +88,11 @@ export class AgentContextCoordinator {
         return { todoId: entry.id, title: entry.title, done: entry.completed, context: text, ...(text.length < full.length ? { truncated: true } : {}),
           ...(by ? { writtenBy: by.kind === 'user' ? 'the user' : by.title ?? by.kind } : {}), ...(at ? { writtenAt: at } : {}) };
       });
+      const goal = resource.data.goal as { text?: unknown; check?: unknown; state?: unknown } | undefined;
+      const running = goal && (goal.state === 'running' || goal.state === 'paused') && typeof goal.text === 'string' && Array.isArray(goal.check);
       return {
         guide: buildAgentToolContext(binding),
+        ...(running ? { goal: { text: goal.text as string, check: goal.check as string[], rules: GOAL_RULES } } : {}),
         ...(request ? { guideRequestId: request.id } : {}),
         projectSummary: typeof resource.data.briefOverride === 'string' ? resource.data.briefOverride : project ? summarizeProject({ id: project.id, name: project.title, goal: project.summary }) : 'This is a floating agent with no project.',
         sources: context, omittedSources: Math.max(0, sources.length - context.length),
@@ -138,7 +144,7 @@ export class AgentContextCoordinator {
 
 /** What an agent is told about: items, their links and titles, not their live state. */
 function material(content: Record<string, any>) {
-  return { todoContext: content.todoContext?.length ? content.todoContext.map((entry: Record<string, any>) => [entry.todoId, entry.title, entry.context]) : undefined, guide: content.guide?.version, guideRequestId: content.guideRequestId, projectSummary: content.projectSummary, omittedSources: content.omittedSources,
+  return { goal: content.goal ? [content.goal.text, content.goal.check] : undefined, todoContext: content.todoContext?.length ? content.todoContext.map((entry: Record<string, any>) => [entry.todoId, entry.title, entry.context]) : undefined, guide: content.guide?.version, guideRequestId: content.guideRequestId, projectSummary: content.projectSummary, omittedSources: content.omittedSources,
     sources: content.sources.map((source: { nodeId: string; title: string }) => [source.nodeId, source.title]),
     project: content.hierarchy.project, entries: content.hierarchy.entries.map((entry: Record<string, any>) => [entry.nodeId, entry.parentId, entry.depth, entry.title, entry.type, entry.done, entry.facts?.blocks, entry.facts?.blockedBy]) };
 }

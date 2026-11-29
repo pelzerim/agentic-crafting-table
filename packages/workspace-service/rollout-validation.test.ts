@@ -770,6 +770,89 @@ test('Auto validate on a gated run validates each phase once its gate waits, and
   } finally { f.close(); }
 });
 
+test('a workflow whose earlier run waited at a gate is validated per phase from the start: no whole-run validation while its next run has not reached a gate', async () => {
+  const f = await fixture();
+  const next = (id: number) => { f.observation.run = { ...f.observation.run!, id, run_number: id }; };
+  try {
+    phased(f, 1, true); await merged(f);
+    await f.validations.reconcile();
+    assert.deepEqual(await phases(f), [['V1', 'before production (apply (prod-1))', [301], true]]);
+    next(102); phased(f, 0, false);
+    await f.validations.reconcile(); await f.validations.reconcile();
+    assert.equal((await phases(f)).length, 1, 'the next run of the workflow is not validated at first sight');
+    phased(f, 1, true); await f.validations.reconcile();
+    assert.deepEqual((await phases(f)).at(-1), ['V2', 'before production (apply (prod-1))', [301], true], 'its first validation is the one before its first gate');
+    await f.run({ ...report('V2', 1, final('passed')), agentNodeId: 'author' }); await f.apply([{ type: 'node.update', id: 'author', activity: 'idle' }]);
+    next(103); phased(f, 1, false);
+    await f.validations.reconcile();
+    assert.equal((await phases(f)).length, 2);
+    phased(f, 3, false, true); await f.validations.reconcile(); await f.validations.reconcile();
+    assert.deepEqual((await phases(f)).at(-1), ['V3', 'whole run', undefined, true], 'a run that ended without ever waiting at a gate is validated once, whole');
+    await f.run({ ...report('V3', 1, final('passed')), agentNodeId: 'author' }); await f.apply([{ type: 'node.update', id: 'author', activity: 'idle' }]);
+    next(104); phased(f, 0, false); await f.validations.reconcile();
+    assert.deepEqual((await phases(f)).at(-1), ['V4', 'whole run', undefined, true], 'after that the workflow counts as ungated again and is validated at first sight');
+    next(101); phased(f, 1, true); await f.validations.reconcile();
+    await f.run({ ...report('V4', 1, final('passed')), agentNodeId: 'author' }).catch(() => {}); await f.apply([{ type: 'node.update', id: 'author', activity: 'idle' }]);
+    next(105); phased(f, 0, false); await f.validations.reconcile();
+    assert.deepEqual((await phases(f)).at(-1)?.slice(0, 2), ['V5', 'whole run'], 'an older gated run still on the map does not make the workflow gated again');
+  } finally { f.close(); }
+});
+
+const approvalPing = (f: Awaited<ReturnType<typeof fixture>>) => f.apply([{ type: 'attention.set', id: 'rollout', source: 'provider:github.rollout', reason: 'input', note: 'Production needs approval', eventId: 'gate-event' }]).catch(() => {});
+const approvalAsked = async (f: Awaited<ReturnType<typeof fixture>>) => (await f.control.read()).nodes.find(node => node.id === 'rollout')!.attentionSources?.['provider:github.rollout'] ?? null;
+
+test('a gate asks the person only after the validation due before it is final; without Auto validate it asks at once', async () => {
+  const f = await fixture();
+  try {
+    phased(f, 1, true);
+    await approvalPing(f);
+    assert.equal(await approvalAsked(f), 'input', 'no pull request with Auto validate: nothing holds the approval back');
+    await f.apply([{ type: 'attention.set', id: 'rollout', source: 'provider:github.rollout', reason: null, eventId: 'running-event' }]);
+    await merged(f);
+    await approvalPing(f);
+    assert.equal(await approvalAsked(f), null, 'held from the first sight of the gate, before the validation is even asked for');
+    await f.validations.reconcile();
+    assert.deepEqual(await phases(f), [['V1', 'before production (apply (prod-1))', [301], true]]);
+    await approvalPing(f); await f.validations.reconcile();
+    assert.equal(await approvalAsked(f), null, 'held while the validation runs');
+    await f.run({ ...report('V1', 1, final('passed')), agentNodeId: 'author' }); await f.apply([{ type: 'node.update', id: 'author', activity: 'idle' }]);
+    await f.validations.reconcile();
+    assert.equal(await approvalAsked(f), 'input', 'the validation is final: the person is asked, without waiting for the next provider read');
+    phased(f, 1, false); await f.apply([{ type: 'attention.set', id: 'rollout', source: 'provider:github.rollout', reason: null, eventId: 'running-event' }]); await f.validations.reconcile();
+    phased(f, 2, true);
+    await approvalPing(f);
+    assert.equal(await approvalAsked(f), null, 'the next gate of the same environment is held again for its own validation');
+  } finally { f.close(); }
+});
+
+test('an approval is not held for a validation nobody can start: after ten minutes the person is asked', async () => {
+  const f = await fixture();
+  try {
+    phased(f, 1, true); await merged(f);
+    await f.apply(['direct', 'indirect', 'author'].map(id => ({ type: 'node.update' as const, id, activity: 'working' as const })));
+    await approvalPing(f); await f.validations.reconcile();
+    assert.deepEqual(await phases(f), [], 'no ready agent, so nothing was asked');
+    assert.equal(await approvalAsked(f), null);
+    f.tick(11 * 60_000); await f.validations.reconcile();
+    assert.equal(await approvalAsked(f), 'input');
+  } finally { f.close(); }
+});
+
+test('a report that narrows its jobs leaves the rest of its phase validated: the same gate is not validated a second time', async () => {
+  const f = await fixture();
+  try {
+    phased(f, 2, true); await merged(f);
+    await f.validations.reconcile();
+    assert.deepEqual(await phases(f), [['V1', 'before production (apply (prod-2))', [301, 302], true]]);
+    await f.run({ ...report('V1', 1, { ...final('passed'), scope: { jobs: [302] } }), agentNodeId: 'author' }); await f.apply([{ type: 'node.update', id: 'author', activity: 'idle' }]);
+    await f.validations.reconcile(); await f.validations.reconcile();
+    assert.deepEqual(await phases(f), [['V1', 'before production (apply (prod-2))', [302], true]], 'the view shows what the agent checked, and it stays the automatic validation of its phase');
+    assert.match(JSON.stringify(await f.run({ operation: 'trigger', sourceResourceId: 'rollout-r', value: 'validation-agent', requestId: randomUUID(), phased: true })), /V1 covers everything that ran so far/);
+    phased(f, 3, false, true); await f.validations.reconcile();
+    assert.deepEqual((await phases(f)).at(-1), ['V2', 'whole run', [303], true], 'the next phase holds only what ran after the gate');
+  } finally { f.close(); }
+});
+
 test('one click scopes to the phase that ran since the last validation, even right after an approval, and is not swallowed by a chat validation', async () => {
   const f = await fixture();
   try {

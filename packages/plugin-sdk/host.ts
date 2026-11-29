@@ -33,7 +33,15 @@ export interface RuntimeOperationContext {
   execute<T>(work: () => Promise<T>): Promise<T>;
 }
 export type RuntimeOperationHandler = (context: RuntimeOperationContext) => Promise<unknown> | unknown;
-export interface RuntimeOperationOptions { requiresNode?: boolean }
+/** `windowOnly` refuses every caller but the desktop window: every call, or only those whose `arguments.operation` is listed.
+ * The window's mark is the transport's own claim, so this keeps agents' tools away from the operation; it is no boundary
+ * against code running as the person. */
+export interface RuntimeOperationOptions { requiresNode?: boolean; windowOnly?: boolean | { operations: readonly string[] } }
+/** Whether a call with these arguments may come from the window only. */
+export function windowOnlyCall(options: RuntimeOperationOptions, input: JsonObject) {
+  const rule = options.windowOnly;
+  return rule === true || (typeof rule === 'object' && rule.operations.includes(String(input.operation)));
+}
 
 /** An MCP tool that forwards one validated request to a runtime operation. */
 export interface McpToolContribution {
@@ -113,6 +121,12 @@ export interface WorkspaceServices {
   terminals?: SessionCoordinator;
   /** Absent when the service runs without native sessions. */
   agents?: HostedAgents;
+  /** Records the person's choice that an agent item runs on a box; only the box package gets it. */
+  placements?: { place(nodeId: string, boxId: string, setupFor?: string): Promise<void>;
+    /** The box an agent item runs on as the person placed it. */
+    boxOf(nodeId: string): Promise<string | undefined> };
+  /** Credentials of box agents' tool bridges, each held by the service to the box allowlist; only the box package gets it. */
+  boxCallers?: { issue(boxId: string, nodeId: string): string; revoke(token: string): void; revokeBox(boxId: string): void };
   storage: PluginStorage;
   /** The review findings operation on a review item; absent without native reviews. */
   findings?: { run(nodeId: string, input: JsonObject): Promise<unknown> };

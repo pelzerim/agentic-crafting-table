@@ -1,6 +1,6 @@
 import type { ResourcePluginRegistry } from './registry.ts';
 import { PluginPackageRegistry } from './packages.ts';
-import { bundledPackages } from './bundled/packages.generated.ts';
+import { bundledPackages } from './bundled/packages.ts';
 import type { ResourcePluginDefinition } from './types.ts';
 import type { PluginDefinitionsModule } from '../../packages/plugin-sdk/host.ts';
 

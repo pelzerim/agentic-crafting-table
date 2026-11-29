@@ -99,3 +99,17 @@ test('adding an item the map already has ensures its links instead of duplicatin
   assert.deepEqual(report(next, again), [{ nodeId: 'again', resourceId: 'pr-r', reusedResource: true, links: [{ id: created.links[0].id, existing: true }, { id: next.links[1].id, existing: false }] }]);
   assert.deepEqual(report(next, note('plain')), []);
 });
+
+test('BOX-MCP-04: the links of an item a box agent adds keep the box they came from, through a save and a reload; a link already there keeps its own', async () => {
+  const BOX = '5d0c6f1e-8a2b-4c3d-9e4f-a1b2c3d4e5f6', store = new MemoryStore();
+  const control = new WorkspaceControl(store, registryWithSinglePartner());
+  const state = (await control.dispatch(envelope('setup', 0, [agent('agent'), note('first')]))).state;
+  const { position: _position, ...unplaced } = pull('pull', [{ otherId: 'agent', kind: 'reference' }]);
+  const added = (await control.dispatch({ commandId: 'box', expectedRevision: state.revision, actor: { kind: 'agent', id: 'agent' }, commands: [{ ...unplaced, fromBox: BOX }] })).state;
+  assert.deepEqual(added.links.map(link => [link.sourceId, link.targetId, link.addedFromBox]), [['pull', 'agent', BOX]]);
+  assert.equal((await new WorkspaceControl(store, registryWithSinglePartner()).read()).links[0].addedFromBox, BOX, 'kept when the map is read again');
+  const person = new WorkspaceControl(new MemoryStore(), registryWithSinglePartner());
+  const placed = (await person.dispatch(envelope('setup', 0, [agent('agent'), pull('mine', [{ otherId: 'agent', kind: 'reference' }])]))).state;
+  const again = (await person.dispatch({ commandId: 'box-again', expectedRevision: placed.revision, actor: { kind: 'agent', id: 'agent' }, commands: [{ ...unplaced, fromBox: BOX }] })).state;
+  assert.deepEqual(again.links, placed.links, 'a relationship the person made stays the person\'s');
+});

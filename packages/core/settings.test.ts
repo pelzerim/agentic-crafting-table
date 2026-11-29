@@ -173,3 +173,9 @@ test('project summaries are on by default, also for summary settings saved befor
   assert.equal(settingsSchema.parse({ summaries: { projectSummaries: false } }).summaries.projectSummaries, false);
   assert.equal(settingsSchema.safeParse({ summaries: { projectSummaries: 'yes' } }).success, false);
 });
+
+test('QUEUE-13: queued messages show on agent cards only when the person turns it on', () => {
+  assert.equal(settingsSchema.parse({}).agentMessagesOnCards, false);
+  assert.equal(settingsSchema.parse({ agentMessagesOnCards: true }).agentMessagesOnCards, true);
+  for (const value of ['yes', 1, null]) assert.equal(settingsSchema.safeParse({ agentMessagesOnCards: value }).success, false, String(value));
+});

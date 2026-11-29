@@ -26,6 +26,7 @@ test('manifests parse with defaults and reject unsafe or incompatible packages',
   assert.throws(() => parsePluginManifest(manifest({ entries: { definitions: '../outside.mjs' } })), /relative path/);
   assert.throws(() => parsePluginManifest(manifest({ entries: { definitions: '/abs.mjs' } })), /relative path/);
   assert.throws(() => parsePluginManifest(manifest({ id: 'Acme' })), /lowercase dotted/);
+  for (const id of ['host', 'host.secrets']) assert.throws(() => parsePluginManifest(manifest({ id })), /reserved for the app/, id);
   assert.throws(() => parsePluginManifest(manifest({ unknown: true })), /Invalid plugin manifest/);
   assert.throws(() => parsePluginManifest(manifest({ contributes: { itemTypes: ['other.widget'] } })), /outside its namespace: other\.widget/);
   assert.throws(() => parsePluginManifest(manifest({ contributes: { runtimeOperations: ['rollout.validation'] } })), /outside its namespace/);

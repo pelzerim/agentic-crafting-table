@@ -153,3 +153,69 @@ test('moving items, activity and summaries keep the delivery; an older delivery 
     await assert.rejects(context.acknowledge('agent', randomUUID()), /not a context delivery/);
   } finally { store.close(); await rm(directory, { recursive: true, force: true }); }
 });
+
+test('while a goal runs, the context offer names it and says that its check decides, as a change the agent is offered anew', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'craft-context-goal-'));
+  const store = new SqliteStore(join(directory, 'state.sqlite'));
+  try {
+    const control = new WorkspaceControl(store), context = new AgentContextCoordinator(store, control, createResourcePluginHost(control.registry));
+    const apply = async (command: any) => control.dispatch({ commandId: randomUUID(), expectedRevision: (await control.read()).revision, actor: { kind: 'user', id: 'test' }, commands: [command] });
+    const data = { sessionId: 'native', provider: 'claude', workspaceId: 'local-test' };
+    await apply({ type: 'item.add', id: 'agent', resourceId: 'session', pluginId: 'agent.session', title: 'Claude', data, position: { x: 0, y: 0 } });
+    const before = await context.prepare('agent');
+    assert.equal(before.goal, undefined);
+    await context.acknowledge('agent', before.deliveryId);
+    await apply({ type: 'item.update', id: 'agent', data: { ...data, goal: { id: randomUUID(), text: 'Make the tests pass', check: ['npm', 'test'], state: 'running', iterations: 1 } } });
+    const offered = await context.prepare('agent');
+    assert.equal(offered.acknowledged, false);
+    assert.equal(offered.goal?.text, 'Make the tests pass'); assert.deepEqual(offered.goal?.check, ['npm', 'test']);
+    assert.match(offered.goal!.rules, /never your own statement/); assert.match(offered.goal!.rules, /not yours to stop/);
+    await apply({ type: 'item.update', id: 'agent', data: { ...data, goal: { id: randomUUID(), text: 'Make the tests pass', check: ['npm', 'test'], state: 'met', iterations: 2 } } });
+    assert.equal((await context.prepare('agent')).goal, undefined, 'an ended goal is no longer offered');
+  } finally { store.close(); await rm(directory, { recursive: true, force: true }); }
+});
+
+test('BOX-MCP-04: an agent on a box gets an item its box linked to it as title and summary only, also after a restart; a link the person made gives its content', async () => {
+  const BOX = '5d0c6f1e-8a2b-4c3d-9e4f-a1b2c3d4e5f6', directory = await mkdtemp(join(tmpdir(), 'craft-context-box-'));
+  let store = new SqliteStore(join(directory, 'state.sqlite'));
+  try {
+    let control = new WorkspaceControl(store), context = new AgentContextCoordinator(store, control, createResourcePluginHost(control.registry));
+    const apply = async (command: any, actor = { kind: 'user', id: 'test' }) => control.dispatch({ commandId: randomUUID(), expectedRevision: (await control.read()).revision, actor, commands: [command] });
+    await apply({ type: 'item.add', id: 'agent', resourceId: 'session', pluginId: 'agent.session', title: 'Claude', data: { sessionId: 'native', provider: 'claude', workspaceId: 'box-test', runsOn: BOX }, position: { x: 0, y: 0 } });
+    await apply({ type: 'item.add', id: 'found', resourceId: 'found-r', pluginId: 'workspace.note', title: 'Found', data: { text: 'Body read with the person\'s account' }, links: [{ otherId: 'agent', kind: 'reference' }], fromBox: BOX }, { kind: 'agent', id: 'agent' });
+    const entry = async () => (await context.prepare('agent')).hierarchy.entries.find((candidate: { nodeId: string }) => candidate.nodeId === 'found')!;
+    const boxed = await entry();
+    assert.equal(boxed.title, 'Found'); assert.equal(boxed.contentState, 'summary-only');
+    assert.ok(!boxed.text.includes('Body read'), 'no content of the item reaches the box');
+    store.close(); store = new SqliteStore(join(directory, 'state.sqlite')); control = new WorkspaceControl(store);
+    context = new AgentContextCoordinator(store, control, createResourcePluginHost(control.registry));
+    assert.ok(!(await entry()).text.includes('Body read'), 'still so after a restart');
+    await apply({ type: 'link.save', link: { id: 'person', sourceId: 'found', targetId: 'agent', kind: 'context' } });
+    assert.match((await entry()).text, /Body read/, 'the person linked it, so its content is the agent\'s');
+  } finally { store.close(); await rm(directory, { recursive: true, force: true }); }
+});
+
+test('S1: for an agent on a box a link its box saved reaches only the item at its other end: no second hop, no cluster joined through a shared resource, no facts', async () => {
+  const BOX = '5d0c6f1e-8a2b-4c3d-9e4f-a1b2c3d4e5f6', directory = await mkdtemp(join(tmpdir(), 'craft-context-box-hop-'));
+  const store = new SqliteStore(join(directory, 'state.sqlite'));
+  try {
+    const control = new WorkspaceControl(store), context = new AgentContextCoordinator(store, control, createResourcePluginHost(control.registry));
+    const apply = async (commands: any[], actor: any = { kind: 'user', id: 'test' }) => control.dispatch({ commandId: randomUUID(), expectedRevision: (await control.read()).revision, actor, commands });
+    await apply([
+      { type: 'project.create', id: 'proj', title: 'Private project', position: { x: 2800, y: 2800 } },
+      { type: 'item.add', id: 'agent', resourceId: 'session', pluginId: 'agent.session', title: 'Claude', data: { sessionId: 'native', provider: 'claude', workspaceId: 'box-test', runsOn: BOX }, position: { x: 0, y: 0 } },
+      { type: 'item.add', id: 'mypr', resourceId: 'mypr-r', pluginId: 'github.pull-request', title: 'acme/private #9', data: { owner: 'acme', repo: 'private', number: 9 }, projectId: 'proj', position: { x: 3000, y: 3000 } },
+      { type: 'item.add', id: 'note', resourceId: 'note-r', pluginId: 'workspace.note', title: 'Layoff list draft', data: { text: 'NOTE BODY' }, projectId: 'proj', position: { x: 3300, y: 3000 }, links: [{ otherId: 'mypr', kind: 'reference' }] },
+      { type: 'item.add', id: 'file', resourceId: 'file-r', pluginId: 'workspace.text', title: 'credentials.txt', data: { path: '/Users/someone/private/credentials.txt' }, projectId: 'proj', position: { x: 3600, y: 3000 }, links: [{ otherId: 'note', kind: 'reference' }] },
+    ]);
+    // The box adds a pull request the map already shows elsewhere (one resource), and one of its own that the person links a note to.
+    await apply([{ type: 'item.add', id: 'boxpr', resourceId: 'boxpr-r', pluginId: 'github.pull-request', title: 'acme/private #9', data: { owner: 'acme', repo: 'private', number: 9 }, links: [{ otherId: 'agent', kind: 'reference' }], fromBox: BOX },
+      { type: 'item.add', id: 'ownpr', resourceId: 'ownpr-r', pluginId: 'github.pull-request', title: 'acme/widgets #7', data: { owner: 'acme', repo: 'widgets', number: 7 }, links: [{ otherId: 'agent', kind: 'reference' }], fromBox: BOX }], { kind: 'agent', id: 'agent' });
+    await apply([{ type: 'item.add', id: 'hop', resourceId: 'hop-r', pluginId: 'workspace.note', title: 'Second hop note', data: { text: 'HOP BODY' }, position: { x: 600, y: 0 }, links: [{ otherId: 'ownpr', kind: 'reference' }] }]);
+    const offered = await context.prepare('agent'), text = JSON.stringify(offered);
+    for (const hidden of ['Layoff', 'credentials', '/Users/', 'NOTE BODY', 'Second hop', 'HOP BODY', 'Private project']) assert.ok(!text.includes(hidden), hidden);
+    const entries = offered.hierarchy.entries as { title: string; facts: Record<string, unknown>; contentState: string }[];
+    assert.deepEqual(entries.map(entry => entry.title).sort(), ['acme/private #9', 'acme/widgets #7']);
+    for (const entry of entries) { assert.deepEqual(entry.facts, {}); assert.equal(entry.contentState, 'summary-only'); }
+  } finally { store.close(); await rm(directory, { recursive: true, force: true }); }
+});

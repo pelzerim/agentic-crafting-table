@@ -77,7 +77,7 @@ const PIXEL = 2, GLINT = 4;
 /** The mark keeps clear of the card's 1px edge and its stepped corners. */
 const INSET = 9, GRAZE_MIN_WIDTH = 120, GRAZE_MIN_HEIGHT = 44;
 
-const mirrored = (row: string) => [...row].reverse().join('');
+export const mirrored = (row: string) => [...row].reverse().join('');
 /** Both walk frames facing right, then both facing left, then the stumble facing right and left: the strip the stylesheet
  * crops to one frame. A kit's strip has its two frames each way and no stumble. */
 export function animalRows(animal: WorkingAnimal = 'sheep', kit = false): string[] {

@@ -64,3 +64,27 @@ test('service-start polling cancels without waiting for the startup deadline', a
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test('a service the app starts on this computer never inherits the supervisor’s secrets-file switch', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'craft-launch-secrets-file-')), seen = join(directory, 'seen');
+  await writeFile(join(directory, 'service-log.cjs'), `require('fs').writeFileSync(${JSON.stringify(seen)}, process.env.ACT_SUPERVISOR_SECRETS_FILE ?? 'unset');`);
+  process.env.ACT_SUPERVISOR_SECRETS_FILE = '1';
+  try {
+    await ensureLocalService(join(directory, 'data'), process.execPath, join(directory, 'entry.cjs'), false, async () => {
+      if (!existsSync(seen)) throw Object.assign(new Error('Missing endpoint'), { code: 'ENOENT' });
+    });
+    assert.equal(await (await import('node:fs/promises')).readFile(seen, 'utf8'), 'unset');
+  } finally { delete process.env.ACT_SUPERVISOR_SECRETS_FILE; await rm(directory, { recursive: true, force: true }); }
+});
+
+test('a service that gives way to one still closing is started again, without waiting for the startup deadline', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'craft-launch-again-')), first = join(directory, 'first'), ready = join(directory, 'ready');
+  await writeFile(join(directory, 'service-log.cjs'), `const fs = require('fs'); if (fs.existsSync(${JSON.stringify(first)})) fs.writeFileSync(${JSON.stringify(ready)}, ''); else fs.writeFileSync(${JSON.stringify(first)}, '');`);
+  try {
+    const started = Date.now();
+    await ensureLocalService(join(directory, 'data'), process.execPath, join(directory, 'entry.cjs'), false, async () => {
+      if (!existsSync(ready)) throw Object.assign(new Error('Missing endpoint'), { code: 'ENOENT' });
+    });
+    assert.ok(Date.now() - started < 5000, `connected after ${Date.now() - started} ms`);
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});

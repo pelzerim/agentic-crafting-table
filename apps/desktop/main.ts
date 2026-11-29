@@ -16,14 +16,15 @@ import { pluginDiscoverySchema } from '../../src/resource-plugins/url-input.ts';
 import { createKeepAwake, createWorkAwake } from './keep-awake.ts';
 import { ScreenReaderWatch, assistiveTechnologyOverride, voiceOverRunning } from './assistive-technology.ts';
 import { NEIGHBORHOOD_STYLE_PARAMETER, neighborhoodStylePin } from './neighborhood-style-pin.ts';
+import { ADVENT_DATE_PARAMETER, adventDatePin } from './renderer/advent/advent-date-pin.ts';
 import { COLOR_SCHEME_PARAMETER, WINDOW_BACKGROUND, fillWindowBackground, themeSource } from './appearance.ts';
 import { settingsWriteSchema } from '../../packages/core/settings.ts';
 import { providerAccountsSchema, providerRefreshSchema, providerSelectSchema } from '../../packages/core/connections.ts';
 import type { Appearance, SettingsSnapshot } from '../../packages/core/settings.ts';
-import { clockTime, reminderDoneSchema, reminderSaveSchema, reminderSnoozeSchema } from '../../packages/core/reminders.ts';
+import { clockTime, reminderChangeSchema, reminderDoneSchema, reminderSaveSchema, reminderSnoozeSchema } from '../../packages/core/reminders.ts';
 import type { ReminderDue } from '../../packages/core/reminders.ts';
 import { standupRequestSchema } from '../../packages/core/standup.ts';
-import { app, BrowserWindow, ipcMain, nativeImage, net, protocol, session, shell, dialog, screen, clipboard, Notification, Menu, MenuItem, nativeTheme, powerSaveBlocker } from 'electron';
+import { app, BrowserWindow, ipcMain, nativeImage, net, protocol, session, shell, dialog, screen, clipboard, Notification, Menu, MenuItem, nativeTheme, powerMonitor, powerSaveBlocker } from 'electron';
 import { join, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { readFile, realpath, writeFile } from 'node:fs/promises';
@@ -44,6 +45,8 @@ import { resourceCreateSchema } from '../../packages/core/resource-creation.ts';
 import { runtimeTransportSchema } from '../../packages/core/runtime.ts';
 import { skillListSchema } from '../../packages/core/skills.ts';
 import { SupervisorConnection } from '../../packages/session-runtime/client.ts';
+import { windowSessionRouter } from './session-router.ts';
+import type { SessionSupervisor } from './session-router.ts';
 import { SessionWake } from './session-wake.ts';
 import { managedSessionsSchema, sessionPageSchema, manageSessionSchema, inputSchema, readSessionSchema, resizeSchema, sessionIdSchema } from '../../packages/session-runtime/protocol.ts';
 import { installLifecycle } from './lifecycle.ts';
@@ -55,6 +58,7 @@ import { readWindowState, resolveWindowState, trackWindowState } from './window-
 import { recordingsSchema, deleteRecordingSchema } from '../../packages/session-runtime/protocol.ts';
 import { RotatingLog } from '../../packages/diagnostics/rotating-log.ts';
 import { INSTALL_LINK_SCHEME, installLinkArgument, parseInstallLink } from './install-link.ts';
+import { SnapshotChanges } from '../../src/graph/snapshot-change.ts';
 import type { InstallLinkRequest } from './install-link.ts';
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'craft', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }]);
@@ -325,10 +329,12 @@ async function main() {
     shell.showItemInFolder(path);
   });
   const runtime = new SupervisorConnection({ directory: join(app.getPath('userData'), 'runtime'), executable: process.execPath, entrypoint: join(app.getAppPath(), 'dist', 'session-supervisor.cjs'), electronRuntime: true });
-  app.on('will-quit', () => runtime.close());
-  const wake = new SessionWake((method, input) => runtime.call(method, input), sessionIds => broadcast('session:activity', sessionIds));
-  runtime.onNotification(notification => wake.notify(notification));
-  runtime.onConnect(() => { void wake.reconnected().catch(() => {}); });
+  // Terminal calls go to the supervisor each session runs on; the local connection alone answers lifecycle and packaging checks.
+  const sessionSupervisors = windowSessionRouter(runtime, sessionId => workspace.call<SessionSupervisor>('sessions.supervisor', { sessionId }));
+  app.on('will-quit', () => sessionSupervisors.close());
+  const wake = new SessionWake((method, input) => sessionSupervisors.call(method, input), sessionIds => broadcast('session:activity', sessionIds));
+  sessionSupervisors.onNotification(notification => wake.notify(notification));
+  sessionSupervisors.onConnect(() => { void wake.reconnected().catch(() => {}); });
   // Each renderer's watches end with it, so a closed window never keeps a subscription alive.
   const watches = new WeakMap<Electron.WebContents, Map<string, number>>();
   const watchedBy = (sender: Electron.WebContents) => {
@@ -362,7 +368,7 @@ async function main() {
         }
         default: throw new Error('Unsupported terminal operation');
       }
-      return { result: await runtime.call(request.method, input) };
+      return { result: await sessionSupervisors.call(request.method, input) };
     } catch (error) { return { error: serializeError(error) }; }
   });
   workspace.on('settings', applySettings);
@@ -375,9 +381,20 @@ async function main() {
   const startupId = randomUUID();
   workspace.on('status', value => { if (value === 'connected') void workspace.call<SettingsSnapshot>('settings.read').then(applySettings).catch(() => {}); });
   workspace.on('status', value => { if (value === 'disconnected') workAwake.disconnected(); });
+  const snapshotChanges = new SnapshotChanges(), wholeSnapshots = new Map<number, number>();
+  ipcMain.on('workspace:whole', (event, by: unknown) => {
+    if (by !== 1 && by !== -1 || event.senderFrame !== event.sender.mainFrame || !event.senderFrame?.url.startsWith(origin + '/')) return;
+    const id = event.sender.id, count = Math.max(0, (wholeSnapshots.get(id) ?? 0) + by);
+    // A page that loads again has no listeners left, whatever it counted before.
+    if (!wholeSnapshots.has(id)) { event.sender.once('destroyed', () => wholeSnapshots.delete(id)); event.sender.on('did-start-navigation', (_event, _url, inPlace, mainFrame) => { if (mainFrame && !inPlace) wholeSnapshots.set(id, 0); }); }
+    wholeSnapshots.set(id, count);
+  });
   workspace.on('snapshot', (value: WorkspaceSnapshot, parse?: FrameParse) => {
     const started = performance.now();
-    notifications.snapshot(value); workAwake.nodes(value.state.nodes, value.layers?.below.working); broadcast('workspace:snapshot', value);
+    notifications.snapshot(value); workAwake.nodes(value.state.nodes, value.layers?.below.working);
+    // A window follows the changes; the whole snapshot goes only to a window where something asked for it.
+    broadcast('workspace:change', snapshotChanges.next(value));
+    for (const window of BrowserWindow.getAllWindows()) if ((wholeSnapshots.get(window.webContents.id) ?? 0) > 0 && window.webContents.getURL().startsWith(origin + '/')) window.webContents.send('workspace:snapshot', value);
     workspace.recordSnapshotDelivery(parse, performance.now() - started);
   });
   let appLog: RotatingLog | undefined;
@@ -409,6 +426,7 @@ async function main() {
         case 'github.inbox.hide': result = await workspace.call(method, z.object({ key: z.string().min(1).max(400) }).strict().parse(args)); break;
         case 'github.inbox.seen': result = await workspace.call(method, z.object({ key: z.string().min(1).max(400), seen: z.boolean() }).strict().parse(args)); break;
         case 'reminders.save': result = await workspace.call(method, reminderSaveSchema.parse(args)); break;
+        case 'reminders.change': result = await workspace.call(method, reminderChangeSchema.parse(args)); break;
         case 'reminders.done': result = await workspace.call(method, reminderDoneSchema.parse(args)); break;
         case 'reminders.snooze': result = await workspace.call(method, reminderSnoozeSchema.parse(args)); break;
         case 'standup.open': result = await workspace.call(method, standupRequestSchema.parse(args)); break;
@@ -437,8 +455,8 @@ async function main() {
         case 'creation.options': result = await workspace.call(method, creationOptionsSchema.parse(args)); break;
         case 'skills.list': result = await workspace.call(method, skillListSchema.parse(args)); break;
         case 'creation.sessions': result = await workspace.call(method, savedSessionsSchema.parse(args)); break;
-        case 'item.create': result = await workspace.call(method, resourceCreateSchema.parse(args)); break;
-        case 'runtime.run': result = await workspace.call(method, runtimeTransportSchema.parse(args)); break;
+        case 'item.create': result = await workspace.call(method, { ...resourceCreateSchema.parse(args), caller: 'window' }); break;
+        case 'runtime.run': result = await workspace.call(method, { ...runtimeTransportSchema.parse(args), caller: 'window' }); break;
         case 'apply': result = await workspace.call(method, { ...envelopeSchema.parse(args), actor: { kind: 'user', id: 'desktop' } }); break;
         case 'view.read': result = await workspace.call(method, { clientId: 'desktop' }); break;
         case 'view.write': result = await workspace.call(method, { clientId: 'desktop', view: viewSchema.parse(args) }); break;
@@ -494,6 +512,9 @@ async function main() {
     if (placement.state.maximized && !backgroundTest) window.maximize();
     window.on('focus', () => window.webContents.send('app:focus', true));
     window.on('blur', () => window.webContents.send('app:focus', false));
+    const resumed = () => { if (!window.isDestroyed()) window.webContents.send('app:resume'); };
+    powerMonitor.on('resume', resumed); powerMonitor.on('unlock-screen', resumed);
+    window.on('closed', () => { powerMonitor.off('resume', resumed); powerMonitor.off('unlock-screen', resumed); });
     trackWindowState(window, placementFile, placement.state, () => screen.getAllDisplays());
     lifecycle?.attach(window);
     window.webContents.on('before-input-event', (event, input) => {
@@ -508,6 +529,8 @@ async function main() {
     window.webContents.on('will-attach-webview', (event, preferences, params) => { if (!attachEmbeddedPage(preferences, params)) event.preventDefault(); });
     const query = new URLSearchParams(spike ? { spike: '1' } : {}), pinnedStyle = neighborhoodStylePin(Boolean(testDirectory), process.env.ACT_TEST_NEIGHBORHOOD_STYLE);
     if (pinnedStyle) query.set(NEIGHBORHOOD_STYLE_PARAMETER, pinnedStyle);
+    const adventDate = adventDatePin(Boolean(testDirectory), process.env.ACT_TEST_ADVENT_DATE);
+    if (adventDate) query.set(ADVENT_DATE_PARAMETER, adventDate);
     query.set(COLOR_SCHEME_PARAMETER, colorScheme());
     await window.loadURL(`${origin}/index.html${query.size ? `?${query}` : ''}`);
     return window;

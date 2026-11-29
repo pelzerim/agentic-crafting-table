@@ -95,7 +95,7 @@ test('Codex creation uses native models, context/MCP, live attachment and same-c
     expect(resumed.data.nativeSessionId).toBe(nativeId); expect(resumed.data.sessionId).not.toBe(firstId);
     const after = await page.evaluate(id => window.craftingTable.sessionRead(id), String(resumed.data.sessionId));
     expect(after.session.archivedAt).toBeUndefined(); expect(after.session.predecessorId).toBe(firstId);
-    expect(after.chunks.map(chunk => chunk.data).join('')).toContain('do not repeat completed actions');
+    await expect.poll(async () => (await page.evaluate(id => window.craftingTable.sessionRead(id), String(resumed.data.sessionId))).chunks.map(chunk => chunk.data).join('')).toContain('do not repeat completed actions');
     await page.getByRole('article', { name: 'Native Codex', exact: true }).click();
     await stopSession(page);
     await expect(page.locator('.native-terminal')).toHaveAttribute('data-session-state', 'exited');

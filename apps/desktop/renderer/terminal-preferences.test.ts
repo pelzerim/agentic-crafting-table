@@ -26,3 +26,9 @@ test('a fresh view replays a recording tail sized to its scrollback, within fixe
   assert.equal(replayTailBytes(10000), 2_000_000, 'about the previous fixed 2 MiB at the previous 10,000 lines');
   assert.equal(replayTailBytes(25000), 4 * MiB, 'never more than 4 MiB');
 });
+
+test('a fresh view of a session on a box replays one short tail, whatever the scrollback', () => {
+  const KiB = 1024;
+  for (const scrollback of [2000, 5000, 25000]) assert.equal(replayTailBytes(scrollback, true), 64 * KiB);
+  assert.equal(replayTailBytes(5000, false), 1_000_000);
+});

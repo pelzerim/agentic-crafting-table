@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { RuntimeJournal } from './journal.ts';
+import { HOOK_EVENTS_KEPT, RuntimeJournal } from './journal.ts';
 import { outputSuffix } from './output-tail.ts';
 import { sessionPageSchema } from './protocol.ts';
 
@@ -232,4 +232,71 @@ test('the session page request defaults to the first 50 current sessions and bou
   assert.equal(sessionPageSchema.safeParse({ view: 'ended', limit: 0 }).success, false);
   assert.equal(sessionPageSchema.safeParse({ view: 'stopped' }).success, false);
   assert.equal(sessionPageSchema.safeParse({ view: 'ended', offset: -1 }).success, false);
+});
+
+test('hook events are journaled in order with a sequence, kept until acknowledged, and survive a restart', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'craft-journal-hooks-')), path = join(directory, 'supervisor.sqlite');
+  let journal = new RuntimeJournal(path, 'first');
+  try {
+    const first = journal.journalHook('session-a', { event: 'SessionStart' }), second = journal.journalHook('session-a', { event: 'Stop' });
+    assert.ok(second > first);
+    assert.deepEqual(journal.hookEvents().map(entry => entry.event.event), ['SessionStart', 'Stop']);
+    journal.acknowledgeHooks(first);
+    assert.deepEqual(journal.hookEvents().map(entry => entry.sequence), [second], 'reading resumes after the acknowledged sequence');
+    assert.deepEqual(journal.hookEvents(0).map(entry => entry.sequence), [second], 'acknowledged events are gone');
+    journal.acknowledgeHooks(first - 1);
+    assert.equal(journal.hookAcknowledgedThrough(), first, 'an older acknowledgement never moves the cursor back');
+    journal.close(); journal = new RuntimeJournal(path, 'second');
+    const third = journal.journalHook('session-a', { event: 'UserPromptSubmit' });
+    assert.ok(third > second, 'a sequence is never reused');
+    assert.deepEqual(journal.hookEvents().map(entry => [entry.sequence, entry.sessionId]), [[second, 'session-a'], [third, 'session-a']]);
+  } finally { journal.close(); await rm(directory, { recursive: true, force: true }); }
+});
+
+test('a hook reply is held per session and handed out once', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'craft-journal-replies-'));
+  const journal = new RuntimeJournal(join(directory, 'supervisor.sqlite'), 'owner');
+  try {
+    assert.deepEqual(journal.takeHookReply('session-a'), {});
+    journal.holdHookReply('session-a', { sessionTitle: 'First' });
+    journal.holdHookReply('session-a', { sessionTitle: 'Second' });
+    assert.deepEqual(journal.takeHookReply('session-b'), {});
+    assert.deepEqual(journal.takeHookReply('session-a'), { sessionTitle: 'Second' });
+    assert.deepEqual(journal.takeHookReply('session-a'), {});
+  } finally { journal.close(); await rm(directory, { recursive: true, force: true }); }
+});
+
+test('unacknowledged hook events are bounded, dropping the oldest', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'craft-journal-hook-bound-'));
+  const journal = new RuntimeJournal(join(directory, 'supervisor.sqlite'), 'owner');
+  try {
+    let last = 0;
+    for (let index = 0; index < HOOK_EVENTS_KEPT + 5; index++) last = journal.journalHook('session-a', { index });
+    const kept = journal.hookEvents(0, 500);
+    assert.equal(kept[0].sequence, last - HOOK_EVENTS_KEPT + 1);
+    assert.equal(kept[0].event.index, 5);
+    assert.equal(journal.hookDroppedThrough(), last - HOOK_EVENTS_KEPT, 'the dropped range is remembered');
+  } finally { journal.close(); await rm(directory, { recursive: true, force: true }); }
+});
+
+test('a hook journal keeps its id across restarts, and a recreated one gets a new id', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'craft-journal-id-')), path = join(directory, 'supervisor.sqlite');
+  let journal = new RuntimeJournal(path, 'first');
+  try {
+    const id = journal.hookJournalId();
+    journal.close(); journal = new RuntimeJournal(path, 'second');
+    assert.equal(journal.hookJournalId(), id);
+    journal.close(); for (const file of [path, `${path}-wal`, `${path}-shm`]) await rm(file, { force: true }); journal = new RuntimeJournal(path, 'third');
+    assert.notEqual(journal.hookJournalId(), id);
+  } finally { journal.close(); await rm(directory, { recursive: true, force: true }); }
+});
+
+test('a held reply gains what a later one adds instead of losing a guide offer not yet printed', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'craft-journal-reply-merge-'));
+  const journal = new RuntimeJournal(join(directory, 'supervisor.sqlite'), 'owner');
+  try {
+    journal.holdHookReply('session-a', { context: { deliveryId: 'guide' } });
+    journal.holdHookReply('session-a', { sessionTitle: 'Named' });
+    assert.deepEqual(journal.takeHookReply('session-a'), { context: { deliveryId: 'guide' }, sessionTitle: 'Named' });
+  } finally { journal.close(); await rm(directory, { recursive: true, force: true }); }
 });

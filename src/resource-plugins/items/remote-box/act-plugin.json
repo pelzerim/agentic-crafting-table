@@ -1,0 +1,28 @@
+{
+  "id": "box",
+  "name": "Remote boxes",
+  "version": "1.0.0",
+  "apiRange": "^1.0.0",
+  "description": "Machines in the person's own cloud account that agents run on, with the link to each box's supervisor.",
+  "entries": {
+    "definitions": "plugin.ts",
+    "service": "service.ts"
+  },
+  "contributes": {
+    "runtimeOperations": [
+      "box.boxes"
+    ],
+    "mcpTools": [
+      "box_status",
+      "box_resize",
+      "box_disk_grow",
+      "box_idle_set",
+      "box_setup_status",
+      "box_setup_retry",
+      "box_setup_use_subnets"
+    ],
+    "agentGuide": [
+      "box.guide"
+    ]
+  }
+}

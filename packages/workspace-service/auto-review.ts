@@ -6,6 +6,7 @@ import { isArchived, isOffMap } from '../../src/graph/archive.ts';
 import type { ReviewAgentId } from '../../src/pull-requests/review-agents.ts';
 import type { JsonObject } from '../../src/resource-plugins/types.ts';
 import { findById } from '../../src/graph/lookup.ts';
+import { addedByBoxOnly } from '../core/box-callers.ts';
 
 /** The code.review package's plugin storage collection; one record, `state`. */
 export const AUTO_REVIEW_COLLECTION = 'auto-review';
@@ -46,7 +47,7 @@ export class AutoReviews {
     if (!record.on) { this.save({ on: true, settled: [...new Set(pulls.map(node => node.resourceId!))] }); return; }
     const known = new Set(state.resources.map(resource => resource.id)), settled = new Set(record.settled.filter(id => known.has(id)));
     for (const node of pulls) {
-      if (this.closed || settled.has(node.resourceId!)) continue;
+      if (this.closed || settled.has(node.resourceId!) || addedByBoxOnly(state, node.resourceId!)) continue;
       const pull = ((await this.options.resources.cached(node.id).catch(() => null))?.detail as { pull?: { state?: unknown; merged?: unknown } } | undefined)?.pull;
       if (!pull) continue;
       settled.add(node.resourceId!); this.save({ on: true, settled: [...settled] });

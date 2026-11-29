@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { contextMenuActions, convertLinkActions, enabledMenuGroups, itemEditLabel, addMenuSeparator, canHideMenuEntry, drawnMenuLayout, isCustomMenu, itemMenuCustom, itemMenuEntries, linkMenuActions, MENU_SEPARATOR, menuLayout, menuSlot, mergeMenuOrder, moveMenuRow, muteProjectAction, removeMenuSeparator, resetItemMenu, saveItemMenu, setMenuEntryHidden, plotMenuActions, deleteItemAction, itemPlotActions, moveToPlotAction, moveToProjectAction, projectIntoAction, removeFromPlotAction, sendToProjectAction, sharedContextMenuActions, todoContextActions, fieldMenuActions } from './context-menu.ts';
+import { contextMenuActions, convertLinkActions, enabledMenuGroups, itemEditLabel, addMenuSeparator, canHideMenuEntry, drawnMenuLayout, isCustomMenu, itemMenuCustom, itemMenuEntries, linkMenuActions, MENU_SEPARATOR, menuLayout, menuSlot, mergeMenuOrder, moveMenuRow, muteProjectAction, removeMenuSeparator, resetItemMenu, saveItemMenu, setMenuEntryHidden, plotMenuActions, deleteItemAction, itemPlotActions, moveToPlotAction, moveToProjectAction, projectIntoAction, removeFromPlotAction, sendToProjectAction, sharedContextMenuActions, todoContextActions, fieldMenuActions, withArchiveEntry } from './context-menu.ts';
 import { noteItem } from '../../src/resource-plugins/items/note/definition.ts';
 import { pluginSettingsValues } from '../../src/resource-plugins/describe.client.ts';
 import { githubPullRequest } from '../../src/resource-plugins/items/github-pull-request/definition.ts';
@@ -540,4 +540,12 @@ test('a note offers Show as and its colour in its menu, the shown value checked,
   const menu = contextMenuActions('item', false, undefined, [], undefined, undefined, undefined, false, undefined, undefined, undefined, [], {}, undefined, {}, fields);
   assert.deepEqual(menu.map(action => action.id), ['open', 'connect', 'field:paper', 'field:display', 'settings', 'complete', 'below']);
   assert.ok(itemMenuEntries(noteItem).some(row => row.id === 'field:display' && row.label === 'Show as'), 'Settings can reorder and hide them');
+});
+
+test('a type that names its way off the map gets it as the last entry, which archives the item', () => {
+  const actions = contextMenuActions('item');
+  assert.deepEqual(withArchiveEntry(actions, 'Remove sled').at(-1), { id: 'archive', label: 'Remove sled', divider: true });
+  assert.equal(withArchiveEntry(actions, undefined), actions);
+  const below = contextMenuActions('item', false, undefined, [], undefined, {});
+  assert.equal(withArchiveEntry(below, 'Remove sled'), below, 'where Archive is offered already nothing is added');
 });

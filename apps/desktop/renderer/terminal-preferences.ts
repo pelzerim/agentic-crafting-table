@@ -21,7 +21,11 @@ export function terminalOptions(settings: TerminalSettings | undefined, assistiv
  * 4 MiB caps the cost of opening a 25,000-line view (the huge-replay journey
  * requires under 4 MiB written). Older output stays in the recording. */
 const TAIL_BYTES_PER_LINE = 200, MIN_TAIL = 512 * 1024, MAX_TAIL = 4 * 1024 * 1024;
-export function replayTailBytes(scrollback: number) {
+/** A session on a box is read over its link, where every page of replay is a round trip
+ * the view waits for. Its fresh view takes only what fits in one page: the last screens. */
+const BOX_TAIL = 64 * 1024;
+export function replayTailBytes(scrollback: number, onBox = false) {
+  if (onBox) return BOX_TAIL;
   return Math.max(MIN_TAIL, Math.min(MAX_TAIL, Math.round(scrollback * TAIL_BYTES_PER_LINE)));
 }
 

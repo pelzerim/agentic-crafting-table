@@ -37,7 +37,7 @@ export function CanvasMenu({ screen, avoid, actions, act, close, loadChoices, on
   const asks = irreversible && !(group?.choices?.pickConfirms && loaded?.children.some(child => child.id === 'plugin:choice-prompt'));
   const [confirming, setConfirming] = useState<MenuActionId>(), [confirmText, setConfirmText] = useState(''), [confirmPick, setConfirmPick] = useState<string>();
   const { recent, remember } = useRecentColors();
-  const children = group?.choices ? loaded?.id === group.id ? [...(irreversible ? [{ id: 'plugin:cancel' as const, label: 'Cancel' }] : []), ...loaded.children] : [{ id: 'plugin:loading' as const, label: group.choices.loadingLabel ?? 'Loading statuses…', disabled: true }] : group?.children;
+  const children = group?.choices ? loaded?.id === group.id ? [...(irreversible ? [{ id: 'plugin:cancel' as const, label: group.choices.dismissLabel ?? 'Cancel' }] : []), ...loaded.children] : [{ id: 'plugin:loading' as const, label: group.choices.loadingLabel ?? 'Loading statuses…', disabled: true }] : group?.children;
   useEffect(() => setConfirming(undefined), [submenu]);
   useLayoutEffect(() => { setConfirmText(''); setConfirmPick(undefined); if (confirming) child.current?.querySelector<HTMLElement>('[data-confirm-text], [data-confirm-back]')?.focus(); }, [confirming]);
   /** A confirmation's pick: one radio per answer, the first checked, then the picked answer's plan and foot. */

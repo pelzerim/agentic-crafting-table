@@ -12,9 +12,9 @@ import { resize, scrollbarArgs } from './visual-fixture.ts';
 import { PIXEL_GLYPHS, glyphPath } from '../../src/resource-plugins/pixel-glyphs.ts';
 
 /** The plots sample, zoomed out far enough to show its loose items, still above the dashboard threshold. */
-async function launch(run: (page: Page) => Promise<void>) {
+async function launch(run: (page: Page) => Promise<void>, camera = { x: 80, y: -140, zoom: .7 }) {
   const directory = await mkdtemp(join(tmpdir(), 'craft-plots-pinned-')), store = new SqliteStore(join(directory, 'workspace.sqlite'));
-  try { await store.update(() => plotProject()); await store.writeView('desktop', { camera: { x: 80, y: -140, zoom: .7 } }); } finally { store.close(); }
+  try { await store.update(() => plotProject()); await store.writeView('desktop', { camera }); } finally { store.close(); }
   const app = await electron.launch({ args: ['.', '--force-device-scale-factor=1', '--disable-lcd-text', '--force-color-profile=srgb', ...scrollbarArgs], env: { ...process.env, ACT_TEST_DATA_DIR: directory, SHELL: '/bin/sh', TZ: 'UTC' } });
   try {
     const page = await app.firstWindow();
@@ -116,7 +116,12 @@ test('an item dropped on a plot patch joins it, even a locked plot that never ga
     const position = (id: string) => page.evaluate(async id => (await window.craftingTable.workspaceRead()).state.nodes.find(node => node.id === id)!.position, id), start = await position('ideas');
     const from = (await card(page, 'ideas').boundingBox())!, target = { x: 0, y: 0 };
     // Between two cards of a plot, read again before each drop since undo can move the camera.
-    const aim = async (left: string, right: string) => { const a = (await card(page, left).boundingBox())!, b = (await card(page, right).boundingBox())!; target.x = (a.x + a.width + b.x) / 2; target.y = a.y + a.height / 2; };
+    // A drop within 40px of the map's edge pans the map each frame until the release, so the target keeps clear of that band.
+    const aim = async (left: string, right: string) => {
+      const a = (await card(page, left).boundingBox())!, b = (await card(page, right).boundingBox())!, map = (await page.locator('.react-flow').boundingBox())!;
+      target.x = (a.x + a.width + b.x) / 2; target.y = a.y + a.height / 2;
+      expect(target.x - map.x > 40 && map.x + map.width - target.x > 40 && target.y - map.y > 40 && map.y + map.height - target.y > 40, `drop target ${target.x},${target.y} clear of the map's auto-pan edge`).toBe(true);
+    };
     await aim('billing-pr', 'billing-agent');
     await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2); await page.mouse.down();
     await page.mouse.move(target.x, target.y, { steps: 12 }); await page.mouse.up();
@@ -159,5 +164,5 @@ test('an item dropped on a plot patch joins it, even a locked plot that never ga
     await aim('thumb-agent', 'thumb-pr');
     await drop('billing-terminal');
     await expect.poll(async () => (await thumbnail())?.pinnedMemberIds.includes('billing-terminal')).toBe(true);
-  });
+  }, { x: 80, y: 0, zoom: .7 });
 });

@@ -1,6 +1,6 @@
 {
   "name": "agent-crafting-table",
-  "version": "0.25.0",
+  "version": "0.26.0",
   "private": true,
   "description": "A spatial workspace for coding agents and their projects",
   "author": "Agentic Crafting Table contributors",
@@ -43,7 +43,8 @@
     "postinstall": "install-electron && electron-builder install-app-deps",
     "test:runtime": "npm run build && node --test tests/runtime/*.test.mjs",
     "test:plugins": "node --test src/resource-plugins/*.test.ts packages/workspace-service/plugin-migrations.test.ts",
-    "workspace:backup": "node scripts/workspace-backup.mjs"
+    "workspace:backup": "node scripts/workspace-backup.mjs",
+    "test:box-live": "npm run build && playwright test -c tests/live/playwright.config.ts"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "0.3.282",

@@ -14,7 +14,9 @@ const semver = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$/;
 
 export const pluginManifestSchema = z.object({
   /** Package namespace. Every id the package registers is `<id>` or `<id>.…`, or listed in `legacyIds`. */
-  id: z.string().min(1).max(100).regex(packageId, 'Use a lowercase dotted package id, e.g. acme or github.pull-request'),
+  id: z.string().min(1).max(100).regex(packageId, 'Use a lowercase dotted package id, e.g. acme or github.pull-request')
+    // The app keeps its own records under `host.…` package storage (secrets among them); no package may take that name.
+    .refine(id => id !== 'host' && !id.startsWith('host.'), 'The package id host and ids starting with host. are reserved for the app'),
   name: z.string().trim().min(1).max(100),
   version: z.string().regex(semver, 'Use a semantic version'),
   /** Caret range of the host plugin API this package was built against, e.g. ^1.0.0. */

@@ -34,6 +34,10 @@ import githubIssueManifest from '../items/github-issue/act-plugin.json' with { t
 import githubIssue from '../items/github-issue/plugin.ts';
 import videoManifest from '../items/video/act-plugin.json' with { type: 'json' };
 import video from '../items/video/plugin.ts';
+import remoteBoxManifest from '../items/remote-box/act-plugin.json' with { type: 'json' };
+import remoteBox from '../items/remote-box/plugin.ts';
+import adventManifest from '../items/advent/act-plugin.json' with { type: 'json' };
+import advent from '../items/advent/plugin.ts';
 
 export const bundledPackages: readonly { manifest: unknown; module: PluginDefinitionsModule }[] = [
   { manifest: agentSessionManifest, module: agentSession },
@@ -53,4 +57,6 @@ export const bundledPackages: readonly { manifest: unknown; module: PluginDefini
   { manifest: textFileManifest, module: textFile },
   { manifest: githubIssueManifest, module: githubIssue },
   { manifest: videoManifest, module: video },
+  { manifest: remoteBoxManifest, module: remoteBox },
+  { manifest: adventManifest, module: advent },
 ];

@@ -1,0 +1,556 @@
+/* The Advent calendar (docs/advent-calendar.md). */
+
+/* Day 2, Snow: a canvas in the map's viewport between the links and the cards, at the links' level and after them, so it
+   lies over the ground and the links and under the project titles and cards; no pointer. */
+.advent-snow {
+  position: absolute;
+  z-index: 0;
+  color: var(--act-advent-flake);
+  opacity: .9;
+  pointer-events: none;
+}
+
+/* Day 12, Fairy lights: bulbs on each link, dimming to 55 % and back at their own pace in whole steps; none at icon or
+   board zoom, steady under reduced motion. */
+.advent-fairy-lights {
+  pointer-events: none;
+}
+
+.advent-fairy-lights>g {
+  animation: advent-bulb var(--bulb-period) steps(4) var(--bulb-delay) infinite;
+}
+
+.map-area:is([data-zoom-level=overview],[data-dashboards]) .advent-fairy-lights {
+  display: none;
+}
+
+@keyframes advent-bulb {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: .55;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .advent-fairy-lights>g {
+    animation: none;
+  }
+}
+
+/* Day 20, Snow on cards: the cap stands on the card's top edge, outside its face; no pointer. */
+.advent-snow-cap {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: top left;
+  pointer-events: none;
+}
+
+/* Day 10, Candy cane cursor: a sugar crumb fades and drops 6 px in four steps over 0.6 s; no pointer. */
+.advent-sugar {
+  position: fixed;
+  z-index: var(--act-z-overlay);
+  width: 2px;
+  height: 2px;
+  pointer-events: none;
+  animation: advent-sugar .6s steps(4) forwards;
+}
+
+@keyframes advent-sugar {
+  to {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+/* Day 9, Christmas rail and toolbar: the garland over the rail's top edge, clear of its first slot, and in the bottom
+   padding of an open item's frame bar, over its edge line; no pointer, no layout. */
+.advent-rail-garland {
+  position: absolute;
+  left: -4px;
+  top: -12px;
+  pointer-events: none;
+}
+
+.advent-frame-garland {
+  position: relative;
+  flex: none;
+  height: 0;
+  pointer-events: none;
+}
+
+.advent-frame-garland>svg {
+  position: absolute;
+  left: 0;
+  top: -9px;
+  width: 100%;
+}
+
+/* Day 6, Advent wreath: four candles on a fir branch at the bottom left of the map, above the zoom bar. */
+.advent-wreath {
+  position: absolute;
+  z-index: 110;
+  pointer-events: none;
+}
+
+.advent-wreath .advent-candle {
+  pointer-events: auto;
+}
+
+.advent-wreath-branch path {
+  pointer-events: visiblePainted;
+}
+
+.advent-wreath-branch {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+}
+
+.advent-wreath .advent-candle {
+  position: absolute;
+  width: 4px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  cursor: default;
+}
+
+.advent-wreath .advent-candle:hover {
+  background: transparent;
+}
+
+.advent-wreath .advent-candle[data-reached]:not([data-lit]) {
+  cursor: pointer;
+}
+
+.advent-wreath .advent-candle:focus-visible {
+  outline: var(--act-focus-ring);
+  outline-offset: 2px;
+}
+
+.advent-candle-wax {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 4px;
+  height: var(--wax);
+  background: linear-gradient(90deg,var(--act-advent-wax) 2px,var(--act-advent-wax-shade) 2px);
+}
+
+.advent-candle-wick {
+  position: absolute;
+  left: 1px;
+  bottom: var(--wax);
+  width: 2px;
+  height: 2px;
+  background: var(--act-ink-dim);
+}
+
+.advent-candle-flame {
+  position: absolute;
+  left: -1px;
+  bottom: calc(var(--wax) + 2px);
+  width: 6px;
+  height: 8px;
+}
+
+.advent-candle-flame>svg,
+.advent-candle-match>svg {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: block;
+}
+
+/* The flame shows one frame, then the other, 0.8 s each. */
+.advent-candle-flame>svg:first-child {
+  animation: advent-flame-a 1.6s steps(1) infinite;
+}
+
+.advent-candle-flame>svg:last-child {
+  animation: advent-flame-b 1.6s steps(1) infinite;
+}
+
+@keyframes advent-flame-a {
+  0% {
+    visibility: visible;
+  }
+  50% {
+    visibility: hidden;
+  }
+}
+
+@keyframes advent-flame-b {
+  0% {
+    visibility: hidden;
+  }
+  50% {
+    visibility: visible;
+  }
+}
+
+/* The matchstick shows beside a candle that can be lit while it is hovered or focused, and burns while it strikes. */
+.advent-candle-match {
+  display: none;
+  position: absolute;
+  left: 6px;
+  bottom: calc(var(--wax) - 4px);
+  width: 16px;
+  height: 16px;
+  pointer-events: none;
+}
+
+.advent-candle[data-reached]:not([data-lit]):is(:hover,:focus-visible) .advent-candle-match,
+.advent-candle[data-striking] .advent-candle-match {
+  display: block;
+}
+
+.advent-candle-match>.advent-candle-match-flame {
+  display: none;
+  left: 8px;
+  top: -8px;
+}
+
+.advent-candle[data-striking] .advent-candle-match-flame {
+  display: block;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .advent-candle-flame>svg {
+    animation: none;
+  }
+
+  .advent-candle-flame>svg:last-child {
+    visibility: hidden;
+  }
+}
+
+/* Days 5 and 7, Christmas plot and project colour: garlands and presents on the map's ground, after the fields and under
+   every link, sign and card; no pointer. */
+.advent-christmas-edges {
+  position: absolute;
+  z-index: -3;
+  left: 0;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+  pointer-events: none;
+}
+
+/* ADVENT-C1: the present at the top right of the map, `+n closed` beside it, Disable under it. */
+.advent-calendar {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--act-sp-1_5);
+  margin-right: var(--act-sp-2);
+  pointer-events: auto;
+}
+
+.advent-calendar-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--act-sp-1_5);
+}
+
+.advent-calendar .advent-gift,
+.advent-calendar .advent-disable {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.advent-calendar .advent-gift {
+  padding: 0;
+}
+
+.advent-calendar .advent-gift:hover {
+  background: transparent;
+}
+
+.advent-calendar .advent-gift:focus-visible,
+.advent-calendar .advent-disable:focus-visible {
+  outline: var(--act-focus-ring);
+  outline-offset: 2px;
+}
+
+.advent-present {
+  position: relative;
+  display: block;
+  width: 32px;
+  height: 32px;
+}
+
+.advent-present>svg {
+  position: absolute;
+  left: 0;
+  display: block;
+}
+
+.advent-present-lid {
+  top: 0;
+  z-index: 1;
+}
+
+.advent-present-box {
+  top: 16px;
+}
+
+/* ADVENT-C2: the lid lifts in four pixel steps over 0.7 s; the opened present keeps it tilted. */
+.advent-present[data-lid=lifting] .advent-present-lid {
+  animation: advent-lid .7s steps(4) forwards;
+}
+
+.advent-present[data-lid=open] .advent-present-lid {
+  transform: translate(4px,-6px) rotate(8deg);
+}
+
+@keyframes advent-lid {
+  0% {
+    transform: none;
+  }
+  40% {
+    transform: translateY(-4px);
+  }
+  100% {
+    transform: translate(4px,-6px) rotate(8deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .advent-present[data-lid=lifting] .advent-present-lid {
+    animation: none;
+    transform: translate(4px,-6px) rotate(8deg);
+  }
+}
+
+.advent-calendar .advent-disable {
+  height: 20px;
+  padding: 0 var(--act-sp-1);
+  color: var(--act-ink-dim);
+  font-size: var(--act-fs-meta);
+}
+
+.advent-calendar .advent-disable:hover {
+  background: transparent;
+  color: var(--act-ink);
+}
+
+/* ADVENT-C3: the calendar sheet. */
+.advent-sheet-title,
+.advent-gift-window-title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--act-sp-2);
+}
+
+.advent-sheet-title .item-icon {
+  color: var(--act-advent-red);
+}
+
+.advent-gift-window-title .item-icon {
+  color: var(--act-accent);
+}
+
+.advent-doors {
+  display: grid;
+  grid-template-columns: repeat(8,1fr);
+  gap: var(--act-sp-1);
+  padding: var(--act-sp-3) var(--act-sp-3) 0;
+}
+
+.advent-sheet .advent-door {
+  height: 26px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  clip-path: var(--act-shape-control);
+  font: var(--act-fw-strong) var(--act-fs-meta)/1 var(--act-font-mono);
+  cursor: pointer;
+}
+
+.advent-sheet .advent-door[data-state=opened] {
+  background: var(--act-accent-bg);
+  color: var(--act-accent);
+}
+
+.advent-sheet .advent-door[data-state=today] {
+  background: var(--act-advent-red);
+  color: var(--act-advent-snow-hi);
+  box-shadow: inset 0 0 0 2px var(--act-advent-red-deep);
+}
+
+.advent-sheet .advent-door[data-state=closed] {
+  background: var(--act-advent-red-bg);
+  color: var(--act-advent-red);
+  box-shadow: inset 0 0 0 1px var(--act-advent-red);
+}
+
+.advent-sheet .advent-door[data-state=later] {
+  background: var(--act-sunken);
+  color: var(--act-ink-faint);
+  cursor: default;
+}
+
+.advent-sheet .advent-door[aria-current=true] {
+  outline: 2px solid var(--act-ink);
+  outline-offset: -2px;
+}
+
+.advent-sheet .advent-door:focus-visible {
+  outline: var(--act-focus-ring);
+  outline-offset: -2px;
+}
+
+.advent-gift-detail {
+  margin: var(--act-sp-3);
+  padding: var(--act-sp-3);
+  background: var(--act-sunken);
+  clip-path: var(--act-shape-panel);
+}
+
+.advent-gift-detail>h4 {
+  display: flex;
+  align-items: center;
+  gap: var(--act-sp-2);
+  margin: 0 0 var(--act-sp-1);
+  font-size: var(--act-fs-body);
+  font-weight: var(--act-fw-strong);
+}
+
+.advent-gift-detail>p {
+  margin: 0 0 var(--act-sp-2);
+  color: var(--act-ink-dim);
+  font-size: var(--act-fs-ui);
+}
+
+.advent-gift-detail>.advent-gift-note {
+  margin: 0;
+  color: var(--act-ink-soft);
+  font-size: var(--act-fs-meta);
+}
+
+.advent-gift-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--act-sp-1_5);
+}
+
+.advent-closed-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--act-sp-2);
+  margin: 0 var(--act-sp-3) var(--act-sp-3);
+  color: var(--act-ink-dim);
+  font-size: var(--act-fs-meta);
+}
+
+/* ADVENT-C4: Settings → Advent Calendar. */
+.advent-settings-day {
+  margin-right: var(--act-sp-1_5);
+  color: var(--act-advent-red);
+  font: var(--act-fw-strong) var(--act-fs-caps)/1 var(--act-font-mono);
+}
+
+.advent-settings-later {
+  display: flex;
+  align-items: center;
+  gap: var(--act-sp-2);
+  color: var(--act-ink-faint);
+  font-size: var(--act-fs-ui);
+}
+
+/* ADVENT-G7: the gift window. */
+.advent-gift-window-body {
+  padding: var(--act-sp-3);
+}
+
+/* Santa hats (ADVENT-07): a span in every paddock with an animal carries its hat from the two rows above the animal to its
+   top row, cropped from the hat strip at the animal's place and the way it faces: the red cap on ::before, the white trim
+   and bobble on ::after. The item's own animal follows its stumble and bounce while it walks, and keeps the hat on its head
+   row in every pose and asleep; an ended or idle mark has no animal and no hat. */
+.map-card {
+  --working-hat-red: var(--act-advent-red);
+  --working-hat-trim: var(--act-advent-snow-hi);
+}
+
+.working-mark>i>span {
+  position: absolute;
+  inset: -4px 0 auto;
+  height: 6px;
+  z-index: 2;
+}
+
+.working-mark[data-variant=graze]>i>span::before,
+.working-mark[data-variant=graze]>i>span::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--working-hat-red);
+  mask-image: var(--hat-red,var(--working-hat-sheep-red));
+  mask-size: var(--animal-width,14px) 12px;
+  mask-repeat: no-repeat;
+  mask-position: var(--graze-x) calc(var(--graze-face) * -6px);
+}
+
+.working-mark[data-variant=graze]>i>span::after {
+  background: var(--working-hat-trim);
+  mask-image: var(--hat-trim,var(--working-hat-sheep-trim));
+}
+
+.working-mark[data-animal=raccoon] {
+  --hat-red: var(--working-hat-raccoon-red);
+  --hat-trim: var(--working-hat-raccoon-trim);
+}
+
+.working-mark[data-animal=raccoon][data-kits]>i:not(:first-child) {
+  --hat-red: var(--working-hat-kit-red);
+  --hat-trim: var(--working-hat-kit-trim);
+}
+
+.working-mark[data-variant=graze][data-pose=graze]>i:first-child>span {
+  translate: calc(var(--graze-recoil) * (var(--graze-face) * 2 - 1)) calc(var(--graze-dip) + var(--graze-trip) * 2px);
+}
+
+.working-mark:is([data-pose=ended],[data-pose=mill])>i>span {
+  display: none;
+}
+
+/* Asleep, the head lies a row lower; shorn, the sheep's head is a row lower for as long as it is shorn. */
+.working-mark[data-variant=graze][data-pose=asleep]>i:first-child>span {
+  translate: 0 2px;
+}
+
+.working-mark[data-animal=sheep][data-variant=graze][data-pose=shearing]>i:first-child>span {
+  translate: 0 calc(var(--shorn) * 2px);
+}
+
+/* Facing out of the card, it wears the hat from the front. */
+.working-mark[data-variant=graze][data-pose=asking]>i:first-child>span {
+  --hat-red: var(--working-hat-front-red);
+  --hat-trim: var(--working-hat-front-trim);
+}
+
+.working-mark[data-variant=graze][data-pose=asking]>i:first-child>span::before,
+.working-mark[data-variant=graze][data-pose=asking]>i:first-child>span::after {
+  mask-size: 10px 6px;
+  mask-position: var(--graze-x) 0;
+}
+
+/* On its back, the hat has slipped off and lies upside down on the grass beside it. */
+.working-mark[data-variant=graze][data-pose=fallen]>i:first-child>span {
+  translate: calc(var(--sprite-width,14px) + 2px) 6px;
+  scale: 1 -1;
+}

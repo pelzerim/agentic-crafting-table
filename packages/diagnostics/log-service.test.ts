@@ -91,3 +91,15 @@ test('log-owner startup finishes retention cleanup interrupted after saving the 
     assert.equal(readFileSync(join(directory, 'scrollback.json'), 'utf8'), 'KEEP_RECORDING');
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
+
+test('a line the service wrote before it stopped is still in service.log after the stop and after the next start', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'craft-service-log-keep-')), entrypoint = join(directory, 'service.mjs');
+  try {
+    writeFileSync(entrypoint, String.raw`process.stderr.write('box 5d0c6f1e create failed at link: A command on the box failed\n');`);
+    assert.equal(await runLoggedService({ directory, entrypoint }), 0);
+    writeFileSync(entrypoint, String.raw`process.stderr.write('second start\n');`);
+    assert.equal(await runLoggedService({ directory, entrypoint }), 0);
+    const log = readFileSync(join(directory, 'service.log'), 'utf8');
+    assert.match(log, /box 5d0c6f1e create failed at link: A command on the box failed\nService stopped \(0\)\.\nsecond start\nService stopped \(0\)\.\n$/);
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});

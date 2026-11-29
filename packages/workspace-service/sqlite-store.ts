@@ -11,7 +11,7 @@ import { currentProcessStart, isProcessRunning } from '../platform/process-ident
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
-import { canonical, CommandIdConflict, emptyState, receiptRevision, RevisionConflict, stateSchema, viewSchema } from '../core/control.ts';
+import { canonical, CommandIdConflict, emptyState, hideUndrawnItems, receiptRevision, RevisionConflict, showUndrawnItems, stateSchema, viewSchema } from '../core/control.ts';
 import type { CommandEnvelope, CommandResult, WorkspaceCommand, WorkspaceState, WorkspaceStore } from '../core/control.ts';
 import type { RecoveryState } from './lifecycle.ts';
 import { attentionItems, nodeAttentionReasons } from '../../src/graph/attention.ts';
@@ -28,6 +28,10 @@ import type { StandupEvidence } from '../core/standup.ts';
 import { migrateTodoHorizons } from './todo-horizon-migration.ts';
 import { migrateValidationLinks } from './validation-link-migration.ts';
 import { findById } from '../../src/graph/lookup.ts';
+import { adventUndrawnTypes } from '../core/advent/undrawn.ts';
+import { adventClockFromEnvironment } from '../core/advent/clock.ts';
+
+const ADVENT_CLOCK = adventClockFromEnvironment(process.env);
 
 /** Marks settings saved before package settings existed, so the values they relied on can be kept. */
 const SETTINGS_BEFORE_PLUGINS = 'settings:before-plugin-settings';
@@ -814,7 +818,10 @@ export class SqliteStore implements WorkspaceStore, ValidatorStore {
     const row = this.db.prepare('SELECT revision, body FROM app_settings WHERE id = 1').get();
     return row ? { revision: Number(row.revision), value: settingsSchema.parse(decode(row.body)) } : { revision: 0, value: settingsSchema.parse({}) };
   }
-  readMapLayout(): MapLayout { const { itemMapSizes, snapToGrid, mapCollisions } = this.readSettings().value; return { sizes: itemMapSizes, ...(snapToGrid ? { snap: SNAP_PITCH } : {}), ...(mapCollisions === 'solid' ? { collisions: mapCollisions } : {}) }; }
+  readMapLayout(): MapLayout {
+    const { itemMapSizes, snapToGrid, mapCollisions, advent } = this.readSettings().value;
+    return { sizes: itemMapSizes, ...(snapToGrid ? { snap: SNAP_PITCH } : {}), ...(mapCollisions === 'solid' ? { collisions: mapCollisions } : {}), undrawnTypes: adventUndrawnTypes(advent, ADVENT_CLOCK()) };
+  }
   /** Settings are saved whole, so an old default is stored like a choice. Runs once
    * per workspace: a saved former dashboard default takes the current default. */
   migrateSettingsDefaults() {
@@ -915,7 +922,9 @@ export class SqliteStore implements WorkspaceStore, ValidatorStore {
         const before = new Map(layoutFootprints(state.nodes, state.resources, registry, current.value.itemMapSizes).map(box => [box.id, box]));
         const after = layoutFootprints(state.nodes, state.resources, registry, next.value.itemMapSizes);
         if (after.some(box => box.width > before.get(box.id)!.width || box.height > before.get(box.id)!.height)) {
+          const undrawn = hideUndrawnItems(state, adventUndrawnTypes(next.value.advent, ADVENT_CLOCK()));
           state.nodes = repairLayout(state.nodes, state.resources, registry, next.value.itemMapSizes, next.value.snapToGrid ? SNAP_PITCH : undefined);
+          showUndrawnItems(state, undrawn);
         }
         state.revision++;
         this.writeState(state);

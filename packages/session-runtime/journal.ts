@@ -1,10 +1,11 @@
 import { DatabaseSync } from 'node:sqlite';
 import { chmodSync, existsSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { canonical } from '../core/control.ts';
 import { currentProcessStart, isProcessRunning } from '../platform/process-identity.ts';
 import { outputSuffix } from './output-tail.ts';
 import { TerminalModes, restartOffset } from './replay-tail.ts';
-import type { LaunchRequest, SessionRecord, OutputChunk, SessionListView, SessionManagementAction, RecordingPage, SessionPage, SessionPageRequest, SessionPageView } from './protocol.ts';
+import type { GoalRecord, MachineStopping, LaunchRequest, SessionRecord, OutputChunk, SessionListView, SessionManagementAction, RecordingPage, SessionPage, SessionPageRequest, SessionPageView } from './protocol.ts';
 
 const live = `json_extract(body,'$.state') IN ('starting','running')`;
 const pageFilters: Record<SessionPageView, string> = {
@@ -13,6 +14,11 @@ const pageFilters: Record<SessionPageView, string> = {
   archived: `json_extract(body,'$.archivedAt') IS NOT NULL`,
 };
 const pageOrder: Record<SessionPageView, string> = { current: 'rowid', ended: `json_extract(body,'$.updatedAt') DESC, rowid DESC`, archived: 'rowid' };
+/** How many unacknowledged hook events a supervisor keeps while no workspace service reads them; older ones are dropped. */
+export const HOOK_EVENTS_KEPT = 10_000;
+export interface JournaledHook { sequence: number; sessionId: string; event: Record<string, unknown> }
+/** What the hook command prints back to its CLI: the guide offer and the conversation's name. */
+export interface HookReply { context?: Record<string, unknown>; sessionTitle?: string }
 
 /** Runtime journal is separate from the workspace graph database. */
 export class RuntimeJournal {
@@ -32,6 +38,18 @@ export class RuntimeJournal {
       // v3 requires readers to respect recording-deletion tombstones. Older
       // supervisors must reject a downgrade rather than replay a stale cache.
       this.db.exec('CREATE TABLE IF NOT EXISTS output (session_id TEXT NOT NULL REFERENCES sessions(id), sequence INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY(session_id,sequence)); PRAGMA user_version=3');
+      // Hook events of CLIs whose workspace service is on another machine, read and acknowledged over the supervisor connection.
+      this.db.exec(`CREATE TABLE IF NOT EXISTS hook_events (sequence INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS hook_cursor (id INTEGER PRIMARY KEY CHECK(id=1), through INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS hook_replies (session_id TEXT PRIMARY KEY, body TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS hook_journal (id INTEGER PRIMARY KEY CHECK(id=1), journal_id TEXT NOT NULL, dropped_through INTEGER NOT NULL DEFAULT 0)`);
+      // Sequences start again in a recreated journal; its new id tells a reader to forget the sequences it handled.
+      this.db.prepare('INSERT OR IGNORE INTO hook_journal(id,journal_id) VALUES(1,?)').run(randomUUID());
+      // Goals and the revision their readers catch up from; a recreated journal's new id restarts the revisions.
+      this.db.exec(`CREATE TABLE IF NOT EXISTS goals (id TEXT PRIMARY KEY, node_id TEXT NOT NULL, revision INTEGER NOT NULL, body TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS goal_journal (id INTEGER PRIMARY KEY CHECK(id=1), journal_id TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 0)`);
+      this.db.prepare('INSERT OR IGNORE INTO goal_journal(id,journal_id) VALUES(1,?)').run(randomUUID());
+      this.db.exec('CREATE TABLE IF NOT EXISTS machine_stopping (id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL)');
       if (!this.db.prepare('PRAGMA table_info(owner)').all().some(column => column.name === 'started')) this.db.exec('ALTER TABLE owner ADD COLUMN started TEXT');
       const prior = this.db.prepare('SELECT pid, started FROM owner WHERE id=1').get();
       if (prior && isProcessRunning(Number(prior.pid), typeof prior.started === 'string' ? prior.started : null)) throw Object.assign(new Error('Session supervisor is already running'), { code: 'SERVICE_RUNNING' });
@@ -65,6 +83,8 @@ export class RuntimeJournal {
     return this.update(id, { removedAt: new Date().toISOString() });
   }
   get(id: string): SessionRecord { const row = this.db.prepare('SELECT body FROM sessions WHERE id=?').get(id); if (!row) throw Object.assign(new Error('Session not found'), { code: 'SESSION_NOT_FOUND' }); return JSON.parse(String(row.body)); }
+  /** The launch request a session was reserved with. */
+  request(id: string): LaunchRequest { const row = this.db.prepare('SELECT request FROM sessions WHERE id=?').get(id); if (!row) throw Object.assign(new Error('Session not found'), { code: 'SESSION_NOT_FOUND' }); return JSON.parse(String(row.request)); }
   reserve(request: LaunchRequest): { session: SessionRecord; fresh: boolean } {
     const prior = this.db.prepare('SELECT request,body FROM sessions WHERE id=? OR request_id=?').get(request.sessionId, request.requestId);
     if (prior) { if (prior.request !== canonical(request)) throw new Error('Session launch identity was reused with different arguments'); return { session: JSON.parse(String(prior.body)), fresh: false }; }
@@ -181,5 +201,64 @@ export class RuntimeJournal {
     truncated ||= (chunks[0]?.sequence ?? 0) > 1;
     return { chunks, bytes, sequence, truncated };
   }
+  journalHook(sessionId: string, event: Record<string, unknown>): number {
+    const { lastInsertRowid } = this.db.prepare('INSERT INTO hook_events(session_id,body,created_at) VALUES(?,?,?)').run(sessionId, JSON.stringify(event), new Date().toISOString());
+    const sequence = Number(lastInsertRowid);
+    if (Number(this.db.prepare('DELETE FROM hook_events WHERE sequence<=?').run(sequence - HOOK_EVENTS_KEPT).changes))
+      this.db.prepare('UPDATE hook_journal SET dropped_through=MAX(dropped_through,?) WHERE id=1').run(sequence - HOOK_EVENTS_KEPT);
+    return sequence;
+  }
+  hookJournalId(): string { return String(this.db.prepare('SELECT journal_id FROM hook_journal WHERE id=1').get()!.journal_id); }
+  /** Every event through this sequence that was not acknowledged was dropped unread to keep the journal bounded. */
+  hookDroppedThrough(): number { return Number(this.db.prepare('SELECT dropped_through FROM hook_journal WHERE id=1').get()!.dropped_through); }
+  hookAcknowledgedThrough(): number { return Number(this.db.prepare('SELECT through FROM hook_cursor WHERE id=1').get()?.through ?? 0); }
+  /** Events after `after`, or after the acknowledged sequence, oldest first. */
+  hookEvents(after = this.hookAcknowledgedThrough(), limit = 200): JournaledHook[] {
+    return this.db.prepare('SELECT sequence,session_id,body FROM hook_events WHERE sequence>? ORDER BY sequence LIMIT ?').all(after, limit)
+      .map(row => ({ sequence: Number(row.sequence), sessionId: String(row.session_id), event: JSON.parse(String(row.body)) }));
+  }
+  /** The reader handled every event through `through`; they are removed. */
+  acknowledgeHooks(through: number) {
+    if (through <= this.hookAcknowledgedThrough()) return;
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.db.prepare('INSERT OR REPLACE INTO hook_cursor(id,through) VALUES(1,?)').run(through);
+      this.db.prepare('DELETE FROM hook_events WHERE sequence<=?').run(through);
+      this.db.exec('COMMIT');
+    } catch (error) { this.db.exec('ROLLBACK'); throw error; }
+  }
+  /** The reply the next prompt hook of this session prints. A newer reply adds to one not yet printed; a field it repeats
+   * takes the newer value. */
+  holdHookReply(sessionId: string, reply: HookReply) {
+    const held = this.db.prepare('SELECT body FROM hook_replies WHERE session_id=?').get(sessionId);
+    const merged = { ...(held ? JSON.parse(String(held.body)) as HookReply : {}), ...reply };
+    this.db.prepare('INSERT OR REPLACE INTO hook_replies(session_id,body) VALUES(?,?)').run(sessionId, JSON.stringify(merged));
+  }
+  takeHookReply(sessionId: string): HookReply {
+    const row = this.db.prepare('DELETE FROM hook_replies WHERE session_id=? RETURNING body').get(sessionId);
+    return row ? JSON.parse(String(row.body)) : {};
+  }
+  /** Writes a goal under the next revision. Saving a new goal removes the ended goals of its item before it. */
+  saveGoal(goal: Omit<GoalRecord, 'revision'>): GoalRecord {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const revision = Number(this.db.prepare('UPDATE goal_journal SET revision=revision+1 WHERE id=1 RETURNING revision').get()!.revision);
+      const saved: GoalRecord = { ...goal, revision };
+      if (!this.db.prepare('SELECT 1 FROM goals WHERE id=?').get(saved.id)) this.db.prepare(`DELETE FROM goals WHERE node_id=? AND json_extract(body,'$.state') IN ('met','stopped')`).run(saved.nodeId);
+      this.db.prepare('INSERT INTO goals(id,node_id,revision,body) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision, body=excluded.body').run(saved.id, saved.nodeId, revision, JSON.stringify(saved));
+      this.db.exec('COMMIT');
+      return saved;
+    } catch (error) { this.db.exec('ROLLBACK'); throw error; }
+  }
+  /** Notes the hours a goal has run without a new revision: readers have nothing new to apply. */
+  noteGoalElapsed(id: string, elapsedMs: number, elapsedAt: string) {
+    this.db.prepare(`UPDATE goals SET body=json_set(body,'$.elapsedMs',?,'$.elapsedAt',?) WHERE id=?`).run(elapsedMs, elapsedAt, id);
+  }
+  /** Goals changed after `after`, oldest change first. */
+  goals(after = 0): GoalRecord[] { return this.db.prepare('SELECT body FROM goals WHERE revision>? ORDER BY revision').all(after).map(row => JSON.parse(String(row.body))); }
+  /** Keeps the last notice that the machine stops. */
+  noteMachineStopping(notice: MachineStopping) { this.db.prepare('INSERT INTO machine_stopping(id,body) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body').run(JSON.stringify(notice)); }
+  machineStopping(): MachineStopping | undefined { const row = this.db.prepare('SELECT body FROM machine_stopping WHERE id=1').get(); return row ? JSON.parse(String(row.body)) : undefined; }
+  goalJournalId(): string { return String(this.db.prepare('SELECT journal_id FROM goal_journal WHERE id=1').get()!.journal_id); }
   close() { this.db.prepare('DELETE FROM owner WHERE id=1 AND instance=?').run(this.owner); this.db.close(); }
 }

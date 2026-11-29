@@ -7,6 +7,7 @@ import { nativeSummaryClient, summaryEvidence } from '../session-runtime/activit
 import type { ActivitySummaryClient } from '../../src/agents/activity-summary.ts';
 import { buildAttachTitleRequest, normalizeAttachTitle } from '../../src/agents/attach-title.ts';
 import { isOffMap } from '../../src/graph/archive.ts';
+import { addedByBoxOnly } from '../core/box-callers.ts';
 
 type Node = WorkspaceState['nodes'][number];
 
@@ -69,6 +70,7 @@ export class AttachTitles {
       const { nodes, renamed } = this.targets(state, item.resourceId, item.sourceTitle);
       if (renamed) { this.store.settleAttachTitle(item.resourceId, 'skipped', now); continue; }
       if (!nodes.length) continue; // Archived before naming: kept for when it returns.
+      if (addedByBoxOnly(state, item.resourceId)) continue; // Kept until the person links it.
       if (!this.store.reserveAttachTitle(item.resourceId, policy, now)) return;
       const abort = new AbortController(), pending = { resourceId: item.resourceId, sourceTitle: item.sourceTitle, abort }; this.pending = pending;
       const timeout = setTimeout(() => abort.abort(), this.timeoutMs);

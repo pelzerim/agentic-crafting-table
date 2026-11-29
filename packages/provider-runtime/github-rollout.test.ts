@@ -170,6 +170,63 @@ test('connector offers a bound confirmation and returns the continued rollout af
   assert.equal(f.approvals.length, 1); assert.equal(result.snapshot.detail.state, 'ongoing'); assert.equal(result.snapshot.attentionReason, null);
 });
 
+test('cancelling re-reads the rollout and cancels only the confirmed run and attempt while it is still active', async () => {
+  const f = rolloutFixture(), confirmed = { runId: 101, attempt: 1 };
+  await assert.rejects(f.client.cancel(key, { ...confirmed, attempt: 2 }, signal()), /another run or attempt/);
+  await assert.rejects(f.client.cancel(key, { ...confirmed, runId: 102 }, signal()), /another run or attempt/);
+  assert.equal(f.cancels.length, 0);
+  f.replyToCancel(() => ({ status: 409, body: { message: 'Sensitive provider text' } }));
+  await assert.rejects(f.client.cancel(key, confirmed, signal()), (error: any) => error.code === 'GITHUB_REJECTED' && /already finished/.test(error.message) && !error.message.includes('Sensitive') && !error.outcomeUnknown);
+  f.replyToCancel(() => ({ status: 403, body: { message: 'Sensitive provider text' } }));
+  await assert.rejects(f.client.cancel(key, confirmed, signal()), (error: any) => error.code === 'GITHUB_REJECTED' && /declined/.test(error.message) && !error.message.includes('Sensitive'));
+  f.replyToCancel(() => ({ status: 403, body: {}, headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '1' } }));
+  await assert.rejects(f.client.cancel(key, confirmed, signal()), (error: any) => error.code === 'GITHUB_RATE_LIMIT');
+  f.replyToCancel(() => ({ status: 502, body: null }));
+  await assert.rejects(f.client.cancel(key, confirmed, signal()), (error: any) => error.outcomeUnknown === true && /may have cancelled/.test(error.message));
+  f.replyToCancel(undefined); f.cancels.length = 0;
+  await f.client.cancel(key, confirmed, signal());
+  assert.deepEqual(f.cancels, ['/repos/fixture/web/actions/runs/101/cancel']);
+  await assert.rejects(f.client.cancel(key, confirmed, signal()), /already finished/);
+  await assert.rejects(new GitHubRolloutClient({ get: f.transport.get }).cancel(key, confirmed, signal()), /unavailable for this connection/);
+  assert.equal(f.cancels.length, 1);
+});
+
+test('the rollout write transport cancels one run with an empty body and offers no rerun or other write', async () => {
+  const requests: { url: string; method: string; body?: string }[] = []; let credentials = 0;
+  const fetcher = (async (url: any, options: any) => { requests.push({ url: String(url), method: options.method, body: options.body }); return Response.json({}, { status: 202 }); }) as typeof fetch;
+  const transport = githubRolloutApprovalTransport('fixture', { accounts: async () => [], token: async () => { credentials++; return 'fixture-token'; } }, fetcher);
+  const response = await transport.cancelRun!({ owner: 'fixture', repo: 'web', runId: 101 }, signal());
+  assert.equal(response.status, 202);
+  assert.deepEqual(requests, [{ url: 'https://api.github.com/repos/fixture/web/actions/runs/101/cancel', method: 'POST', body: '{}' }]);
+  const before = credentials;
+  await assert.rejects(async () => transport.cancelRun!({ owner: '../x', repo: 'web', runId: 101 }, signal()), /valid GitHub/);
+  await assert.rejects(async () => transport.cancelRun!({ owner: 'fixture', repo: 'web', runId: 0 }, signal()), /valid GitHub/);
+  for (const path of ['/repos/fixture/web/actions/runs/101/cancel', '/repos/fixture/web/actions/runs/101/force-cancel', '/repos/fixture/web/actions/runs/101/rerun']) await assert.rejects(transport.get(path, signal()), /Unsupported/);
+  assert.equal(credentials, before);
+  assert.equal(githubRolloutTransport('fixture', { accounts: async () => [], token: async () => 'fixture-token' }, fetcher).cancelRun, undefined);
+  const interrupted = githubRolloutApprovalTransport('fixture', { accounts: async () => [], token: async () => 'fixture-token' }, (async () => { throw new TypeError('socket closed'); }) as typeof fetch);
+  await assert.rejects(interrupted.cancelRun!({ owner: 'fixture', repo: 'web', runId: 101 }, signal()), (error: any) => error.code === 'GITHUB_POST_UNCERTAIN');
+});
+
+test('connector asks once which run to cancel, bound to the item, and returns the cancelled rollout', async () => {
+  const f = rolloutFixture(), connector = githubRolloutConnector(() => f.client);
+  const resource = { id: 'rollout', pluginId: githubRollout.id, schemaVersion: 1, title: 'Rollout', data: key } as any;
+  const choices = await connector.execute!(resource, 'rollout.cancel.options', signal()) as any;
+  assert.deepEqual(choices, { current: '', prompt: 'Cancel run #28 of Web / Release? This can’t be undone from here.', context: { runId: '101', attempt: '1', sourceResourceId: 'rollout' }, options: [{ id: 'cancel', label: 'Approve' }] });
+  const cancel = connector.actions!(resource).find(action => action.id === 'rollout.cancel')!;
+  assert.deepEqual([cancel.readOnly, cancel.humanOnly, cancel.actsForPerson, cancel.updatesSnapshot], [false, undefined, true, true]);
+  assert.equal(connector.actions!(resource).find(action => action.id === 'rollout.cancel.options')!.readOnly, true);
+  await assert.rejects(connector.execute!(resource, 'rollout.cancel', signal(), { ...choices.context, value: 'cancel', sourceResourceId: 'other', requestId: 'x' }), /another item/);
+  await assert.rejects(connector.execute!(resource, 'rollout.cancel', signal(), { ...choices.context, value: 'approve', requestId: 'x' }), /another item/);
+  await assert.rejects(connector.execute!(resource, 'rollout.cancel', signal(), { ...choices.context, runId: 'abc', value: 'cancel', requestId: 'x' }), /incomplete/);
+  assert.equal(f.cancels.length, 0);
+  const result = await connector.execute!(resource, 'rollout.cancel', signal(), { ...choices.context, value: 'cancel', requestId: 'x' }) as any;
+  assert.equal(f.cancels.length, 1); assert.equal(result.snapshot.detail.state, 'cancelled');
+  await assert.rejects(connector.execute!(resource, 'rollout.cancel.options', signal()), /already finished/);
+  const followed = rolloutFixture(); followed.noRuns = true;
+  await assert.rejects(githubRolloutConnector(() => followed.client).execute!({ ...resource, data: { owner: 'fixture', repo: 'web', workflow: 'deploy.yml' } }, 'rollout.cancel.options', signal()), /no run to cancel/);
+});
+
 const minute = (value: number) => new Date(Date.UTC(2026, 8, 30, 10, value)).toISOString();
 const other = (id: number, status: string, created: number, sha: string, extra: object = {}) => ({ id, name: 'Web / Release', display_title: `Run ${id}`, run_number: id - 70, run_attempt: 1, workflow_id: 9,
   head_branch: 'main', head_sha: sha.repeat(40), status, conclusion: null, updated_at: minute(created + 1), created_at: minute(created), run_started_at: minute(created), actor: { login: `pusher${id}` }, event: 'push', repository: { full_name: 'fixture/web' }, ...extra });

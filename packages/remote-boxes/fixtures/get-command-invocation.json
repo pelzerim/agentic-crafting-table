@@ -1,0 +1,10 @@
+{
+  "CommandId": "0aaaaaaa-0000-4000-8000-000000000001",
+  "InstanceId": "i-0aaaaaaaaaaaaaaa1",
+  "DocumentName": "AWS-RunShellScript",
+  "Status": "Success",
+  "StatusDetails": "Success",
+  "ResponseCode": 0,
+  "StandardOutputContent": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHostKey root@box\n",
+  "StandardErrorContent": ""
+}

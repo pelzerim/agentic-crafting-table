@@ -85,7 +85,8 @@ export class WorkspaceLifecycle {
     const entries: RecoveryEntry[] = active.filter(session => !session.stopRequestedAt).flatMap(session => {
       const node = findById(graph.nodes, session.nodeId);
       const resource = graph.resources.find(resource => resource.id === node?.resourceId && resource.data.sessionId === session.id);
-      if (!node || !resource || isOffMap(node, graph.nodes) || session.archivedAt || session.removedAt || resource.pluginId === 'terminal.session') return [];
+      // A launch that asked not to be resumed (`resumeAtStartup: false`, as a box setup agent's) only stops: its options would not come back with it.
+      if (!node || !resource || isOffMap(node, graph.nodes) || session.archivedAt || session.removedAt || resource.pluginId === 'terminal.session' || resource.data.resumeAtStartup === false) return [];
       const kind = resource?.pluginId === 'agent.session' && ['claude', 'codex'].includes(String(resource.data.provider)) && typeof resource.data.nativeSessionId === 'string' ? 'agent'
         : resource?.data.launchMode === 'review' && session.readOnly ? 'analysis' : 'unavailable';
       return { sessionId: session.id, nodeId: session.nodeId, resourceId: resource.id, title: node.title, kind,

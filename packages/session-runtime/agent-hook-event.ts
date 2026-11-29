@@ -2,7 +2,8 @@ import { closeSync, mkdirSync, openSync, readFileSync, readSync, statSync, write
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { findClaudeArtifactUrls, parseClaudeArtifactUrl } from '../../src/resource-plugins/items/claude-artifact/url.ts';
 import { extractPageTitle } from '../../src/resource-plugins/items/web-link/metadata.ts';
-import { EFFORT } from './protocol.ts';
+import { redactSecrets } from './redact.ts';
+import { EFFORT, OWN_BACKGROUND_WORK } from './protocol.ts';
 import type { ConversationSwitch } from './protocol.ts';
 
 type Input = Record<string, unknown>;
@@ -10,6 +11,7 @@ const text = (value: unknown) => typeof value === 'string' ? value : undefined;
 const URL_KEYS = new Set(['url', 'artifact_url', 'artifactUrl', 'link', 'href']);
 /** A directory inside one of Claude Code's own worktrees. */
 const WORKTREE = /[\\/]\.claude[\\/]worktrees[\\/][^\\/]/;
+const BACKGROUND_LABEL_CHARACTERS = 80;
 /** A teammate's name as the lead gave it: one token, unlike a task description in prose. */
 const TEAMMATE_NAME = /^[\w.@-]{1,64}$/;
 
@@ -59,7 +61,9 @@ export function localArtifactTitle(path: string): string | undefined {
   } catch { return undefined; } finally { if (descriptor !== undefined) closeSync(descriptor); }
 }
 
-const followedPath = (directory: string, processSessionId: string) => join(directory, 'agent-launches', processSessionId, 'conversation');
+/** The folder of one launch's own files on the machine whose data folder `directory` is. */
+export const launchFolder = (directory: string, processSessionId: string) => join(directory, 'agent-launches', processSessionId);
+const followedPath = (directory: string, processSessionId: string) => join(launchFolder(directory, processSessionId), 'conversation');
 /** Hooks are bound to the conversation their process launched on; this names the one it moved to in place (AGENT-04a). */
 export function followConversation(directory: string, processSessionId: string, nativeSessionId: string) {
   mkdirSync(dirname(followedPath(directory, processSessionId)), { recursive: true, mode: 0o700 });
@@ -73,7 +77,7 @@ export function followedConversation(directory: string, processSessionId: string
 const SWITCH_SOURCES: Partial<Record<string, ConversationSwitch['kind']>> = { clear: 'new', fork: 'fork', resume: 'resume' };
 
 type HookFields = { event: string | undefined; switched?: ConversationSwitch; endReason?: string; lastMessage?: string; notificationType?: string; toolName?: string; recipient?: string; agentId?: string; teammate?: string; taskId?: string; model?: string; previousModel?: string; effort?: string; interrupt?: true; worktree?: true;
-  backgroundTasks?: { id: string; type: string; status?: string; name?: string }[]; launched?: { id: string; kind: 'subagent' }; artifact?: ReturnType<typeof publishedArtifact> };
+  backgroundTasks?: { id: string; type: string; status?: string; name?: string; label?: string }[]; launched?: { id: string; kind: 'subagent' }; artifact?: ReturnType<typeof publishedArtifact> };
 
 /** Fields of a Claude Code hook payload that the table uses. Turns inside a
  * subagent carry `agent_id` and are not the item's own state. Two of them still
@@ -101,7 +105,11 @@ export function hookFields(event: Input, nativeSessionId: string): HookFields | 
   const backgroundTasks = Array.isArray(event.background_tasks) ? event.background_tasks.slice(0, 100).flatMap(task => {
     const entry = task as Input | undefined, id = text(entry?.id), type = text(entry?.type), status = text(entry?.status);
     const teammate = type === 'teammate' && TEAMMATE_NAME.test(text(entry?.description) ?? '') ? text(entry?.description) : undefined;
-    return id && type ? [{ id, type, ...(status ? { status } : {}), ...(teammate ? { name: teammate } : {}) }] : [];
+    // What a goal waits for: only the agent's own running work keeps a label, on one line, redacted and short.
+    const own = type && OWN_BACKGROUND_WORK.includes(type) && (status === 'running' || status === 'pending');
+    const said = own ? text(entry?.description) ?? text(entry?.command) : undefined;
+    const label = said && redactSecrets(said).replace(/\s+/g, ' ').trim().slice(0, BACKGROUND_LABEL_CHARACTERS);
+    return id && type ? [{ id, type, ...(status ? { status } : {}), ...(teammate ? { name: teammate } : {}), ...(label ? { label } : {}) }] : [];
   }) : undefined;
   const artifact = publishedArtifact(event), limited = (value: unknown) => text(value)?.slice(0, 200);
   const to = name === 'PreToolUse' || name === 'PostToolUse' ? text(event.tool_name) === 'SendMessage' && text((event.tool_input as Input | undefined)?.to) : undefined;
@@ -112,7 +120,7 @@ export function hookFields(event: Input, nativeSessionId: string): HookFields | 
   // Claude Code reports the effort level on Stop (2.1.329): no hook follows `/effort` itself (AGENT-04b).
   const level = event.effort && typeof event.effort === 'object' ? text((event.effort as Input).level) : undefined, effort = !agentId && level && EFFORT.test(level) ? level : undefined;
   return {
-    event: name, ...(name === 'SessionEnd' && limited(event.reason) ? { endReason: limited(event.reason) } : {}), ...(lastMessage ? { lastMessage } : {}), ...(text(event.notification_type) ? { notificationType: text(event.notification_type) } : {}), ...(text(event.tool_name) ? { toolName: text(event.tool_name) } : {}), ...(recipient ? { recipient } : {}),
+    event: name, ...(name === 'SessionEnd' && limited(event.reason) ? { endReason: limited(event.reason) } : {}), ...(lastMessage ? { lastMessage } : {}), ...(text(event.notification_type) ? { notificationType: text(event.notification_type)!.slice(0, 100) } : {}), ...(text(event.tool_name) ? { toolName: text(event.tool_name)!.slice(0, 500) } : {}), ...(recipient ? { recipient } : {}),
     ...(name === 'SubagentStop' && agentId ? { agentId } : {}), ...(backgroundTasks ? { backgroundTasks } : {}), ...(launched ? { launched: { id: launched, kind: 'subagent' as const } } : {}),
     ...(artifact ? { artifact } : {}), ...(taskId ? { taskId } : {}), ...(model ? { model } : {}), ...(previousModel ? { previousModel } : {}), ...(effort ? { effort } : {}),
     ...(name === 'PostToolUseFailure' && event.is_interrupt === true ? { interrupt: true as const } : {}), ...(WORKTREE.test(text(event.cwd) ?? '') ? { worktree: true as const } : {}),

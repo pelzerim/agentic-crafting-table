@@ -1,15 +1,17 @@
 import test from 'node:test';
+import { applyAtHead } from './apply-at-head.ts';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { AgentCoordinator } from './agents.ts';
+import { AgentCoordinator, hookSchema } from './agents.ts';
 import { WorkspaceControl, MemoryStore } from '../core/control.ts';
 import { SqliteStore } from './sqlite-store.ts';
 import { attentionItems, attentionReceipt } from '../../src/graph/attention.ts';
 import { TEAMMATE_QUIET_MS } from './agent-background.ts';
 import { followedConversation } from '../session-runtime/agent-hook-event.ts';
+import { BoxPlacements } from './box-placements.ts';
 
 test('Claude completed turns become unread once; replay, session closure and restart do not revive a seen turn', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'craft-agent-finished-'));
@@ -973,5 +975,121 @@ test('the start form offers the providers turned on in Settings, and a start of 
     store.writeSettings({ expectedRevision: saved.revision, value: { ...saved.value, agentProviders: { ...saved.value.agentProviders, claude: false, pi: true } } });
     assert.deepEqual(coordinator.providers(), { options: ['codex', 'pi'], default: 'codex', labels: { codex: 'Codex', pi: 'Pi' } });
     await assert.rejects(coordinator.startAgent({ ...request, data: { cwd: directory } }), /Claude is turned off/, 'a start without a provider is a Claude start');
+  } finally { store.close(); await rm(directory, { recursive: true, force: true }); }
+});
+
+test('every hook string that can reach the map is bounded', () => {
+  const base = { nodeId: 'node', processSessionId: randomUUID(), nativeSessionId: randomUUID(), observedAt: 1, event: 'Notification' };
+  assert.ok(hookSchema.safeParse({ ...base, notificationType: 'permission_prompt', toolName: 'Bash' }).success);
+  for (const field of ['nodeId', 'notificationType', 'toolName']) assert.equal(hookSchema.safeParse({ ...base, [field]: 'x'.repeat(10_000) }).success, false, field);
+});
+
+test('BOX-RUNTIME-02: an agent the person placed on a box launches there; one not placed by the person, or a second one on the box, never does', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'craft-agent-box-placed-'));
+  const store = new SqliteStore(join(directory, 'workspace.sqlite')), control = new WorkspaceControl(store);
+  try {
+    const box = '5d0c6f1e-8a2b-4c3d-9e4f-a1b2c3d4e5f6', launched: any[] = [];
+    const sessions = { runtime: { call: async () => ({}) }, launchPrepared: async (plan: any) => { launched.push(plan); await control.dispatch({ commandId: randomUUID(), expectedRevision: (await control.read()).revision, actor: { kind: 'user', id: 'desktop' }, commands: plan.commands }); return { session: { id: plan.launch.sessionId, state: 'running' } }; }, fallbackDirectory: () => directory };
+    const runtimeOptions = { directory: join(directory, 'runtime'), executable: '/Example App/Electron', entrypoint: '/Example App/dist/session-supervisor.cjs', electronRuntime: true };
+    const coordinator = new AgentCoordinator(directory, runtimeOptions, control, sessions as any, {} as any, async () => {}, store);
+    const placements = new BoxPlacements(store.pluginStorage('host.box-placements'));
+    coordinator.placements = placements;
+    const request = (nodeId = randomUUID()) => ({ requestId: randomUUID(), nodeId, resourceId: randomUUID(), pluginId: 'agent.session', title: 'On the box', position: { x: 0, y: 300 }, data: { provider: 'claude', runsOn: box, task: 'Fix it' } });
+    await assert.rejects(coordinator.create(request()), /not chosen by the person/, 'a runsOn the person did not place never launches');
+    const first = request();
+    placements.place(await control.read(), first.nodeId, box);
+    await coordinator.create(first);
+    assert.equal(launched[0].supervisorId, box);
+    assert.equal(launched[0].launch.executable, '/usr/local/bin/claude', 'the executable is the box\'s, not one found on this computer');
+    const second = request();
+    const afterFirst = await control.read();
+    assert.throws(() => placements.place(afterFirst, second.nodeId, box), /one agent runs on a box/);
+    // An item that came into the graph with a runsOn some other way (an import, a restored row) is not the person's placement.
+    const imported = randomUUID();
+    await control.dispatch({ commandId: randomUUID(), expectedRevision: (await control.read()).revision, actor: { kind: 'user', id: 'desktop' }, commands: [{ type: 'item.add', id: imported, resourceId: randomUUID(), pluginId: 'agent.session', title: 'Imported', position: { x: 600, y: 0 }, data: { provider: 'claude', sessionId: randomUUID(), nativeSessionId: randomUUID(), cwd: '/home/ubuntu', model: 'opus', workspaceId: 'box:x', runsOn: '0e0e0e0e-0000-4000-8000-000000000000' } }] });
+    await assert.rejects(coordinator.resume(imported, randomUUID()), /not chosen by the person/);
+  } finally { store.close(); await rm(directory, { recursive: true, force: true }); }
+});
+
+test('BOX-RUNTIME-02: a conversation switch inside a box session stays with its one item on that box, and never reaches another item', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'craft-agent-box-switch-'));
+  const store = new SqliteStore(join(directory, 'workspace.sqlite')), control = new WorkspaceControl(store);
+  try {
+    const box = '5d0c6f1e-8a2b-4c3d-9e4f-a1b2c3d4e5f6', processSessionId = randomUUID(), nativeSessionId = randomUUID(), localNative = randomUUID();
+    const data = { provider: 'claude', sessionId: processSessionId, nativeSessionId, model: 'opus', cwd: '/home/ubuntu/work/billing', runsOn: box };
+    await control.apply({ type: 'item.add', id: 'agent', resourceId: 'conversation', pluginId: 'agent.session', title: 'Claude', position: { x: 0, y: 0 }, data }, (await control.read()).revision);
+    await control.apply({ type: 'item.add', id: 'local', resourceId: 'local-conversation', pluginId: 'agent.session', title: 'Local', position: { x: 300, y: 0 }, data: { provider: 'claude', sessionId: randomUUID(), nativeSessionId: localNative, cwd: directory } }, (await control.read()).revision);
+    const calls: { method: string; input?: unknown }[] = [];
+    const runtime = { call: async (method: string, input?: unknown) => { calls.push({ method, input }); return { session: { state: 'running' } }; } };
+    const coordinator = new AgentCoordinator(directory, {} as any, control, { runtime } as any, {} as any, async () => {}, store);
+    const opened: string[] = [];
+    coordinator.create = (async () => { opened.push('create'); }) as any;
+    coordinator.resume = (async (nodeId: string) => { opened.push(`resume:${nodeId}`); }) as any;
+    (coordinator as any).releaseFork = async () => { opened.push('release on this computer'); };
+    const settled = async () => { await new Promise(resolve => setTimeout(resolve)); while ((coordinator as any).switching.size) await new Promise(resolve => setTimeout(resolve, 10)); };
+    const hook = (fields: Record<string, unknown>) => coordinator.hook({ nodeId: 'agent', processSessionId, nativeSessionId, observedAt: Date.now(), ...fields });
+    const next = randomUUID();
+    await hook({ event: 'SessionEnd', endReason: 'clear' }); await hook({ event: 'SessionStart', switched: { kind: 'new', nativeSessionId: next } }); await settled();
+    assert.equal(opened.length, 0, '/clear opens no second item on the box');
+    assert.deepEqual(calls.filter(call => call.method === 'conversations.follow'), [{ method: 'conversations.follow', input: { sessionId: processSessionId, nativeSessionId: next } }], 'the box supervisor\'s hooks read the followed conversation');
+    assert.equal((await control.read()).resources.find(resource => resource.id === 'conversation')!.data.nativeSessionId, next);
+    assert.equal(followedConversation(directory, processSessionId), undefined, 'nothing is written on this computer for a box session');
+    await hook({ event: 'SessionStart', switched: { kind: 'fork', nativeSessionId: randomUUID() } }); await settled();
+    assert.equal(opened.length, 0, 'a fork on a box opens no item and stops nothing here');
+    assert.ok((await control.read()).resources.find(resource => resource.id === 'conversation')!.data.boxFork, 'the item records that a fork runs on its box, so its view can say so');
+    await hook({ event: 'SessionEnd', endReason: 'other' });
+    assert.equal((await control.read()).resources.find(resource => resource.id === 'conversation')!.data.boxFork, undefined, 'the session ending clears it');
+    // A forged switch to a conversation another item holds never acts on that item.
+    await hook({ event: 'SessionStart', switched: { kind: 'resume', nativeSessionId: localNative } }); await settled();
+    assert.ok(!opened.includes('resume:local'));
+  } finally { store.close(); await rm(directory, { recursive: true, force: true }); }
+});
+
+test('a hosted launch for a box, such as the setup agent, uses the box\'s CLI and never probes this computer', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'craft-agent-box-hosted-'));
+  const store = new SqliteStore(join(directory, 'workspace.sqlite')), control = new WorkspaceControl(store);
+  try {
+    const launched: any[] = [];
+    const sessions = { runtime: { call: async () => ({}) }, launchPrepared: async (plan: any) => { launched.push(plan); return { session: { id: plan.launch.sessionId, state: 'running' } }; }, fallbackDirectory: () => directory };
+    const runtimeOptions = { directory: join(directory, 'runtime'), executable: '/Example App/Electron', entrypoint: '/Example App/dist/session-supervisor.cjs', electronRuntime: true };
+    const coordinator = new AgentCoordinator(directory, runtimeOptions, control, sessions as any, {} as any, async () => {}, store);
+    const box = '5d0c6f1e-8a2b-4c3d-9e4f-a1b2c3d4e5f6', setupNode = randomUUID(), placements = new BoxPlacements(store.pluginStorage('host.box-placements'));
+    coordinator.placements = placements; placements.place(await control.read(), setupNode, box);
+    await coordinator.launchHosted({ requestId: randomUUID(), nodeId: setupNode, resourceId: randomUUID(), pluginId: 'agent.session', title: 'Box setup', position: { x: 0, y: 0 }, data: { provider: 'claude', runsOn: box, cwd: '/home/ubuntu' } }, { prompt: 'Set the box up', data: {} });
+    assert.equal(launched[0].supervisorId, box);
+    assert.equal(launched[0].launch.executable, '/usr/local/bin/claude');
+    assert.equal(launched[0].launch.args.at(-1), 'Set the box up');
+  } finally { store.close(); await rm(directory, { recursive: true, force: true }); }
+});
+
+test('BOX-MAP-02: an agent placed on a box that is not ready shows on the map at once and launches later as the same item, with no second item', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'craft-agent-box-later-'));
+  const store = new SqliteStore(join(directory, 'workspace.sqlite')), control = new WorkspaceControl(store);
+  try {
+    const box = '5d0c6f1e-8a2b-4c3d-9e4f-a1b2c3d4e5f6', launched: any[] = [];
+    const sessions = { runtime: { call: async () => ({}) }, fallbackDirectory: () => directory, launchPrepared: async (plan: any) => {
+      launched.push(plan);
+      await applyAtHead(control, { commandId: `${plan.requestId}:node`, actor: { kind: 'user', id: 'desktop' }, commands: plan.commands });
+      return { session: { id: plan.launch.sessionId, state: 'running' } };
+    } };
+    const runtimeOptions = { directory: join(directory, 'runtime'), executable: '/Example App/Electron', entrypoint: '/Example App/dist/session-supervisor.cjs', electronRuntime: true };
+    const coordinator = new AgentCoordinator(directory, runtimeOptions, control, sessions as any, {} as any, async () => {}, store);
+    const placements = new BoxPlacements(store.pluginStorage('host.box-placements'));
+    coordinator.placements = placements;
+    const request = { requestId: randomUUID(), nodeId: randomUUID(), resourceId: randomUUID(), pluginId: 'agent.session', title: 'On a new box', position: { x: 0, y: 300 }, data: { provider: 'claude', runsOn: box, model: 'opus', task: 'Fix it' } };
+    await assert.rejects(coordinator.place(request), /not chosen by the person/);
+    placements.place(await control.read(), request.nodeId, box);
+    await coordinator.place(request);
+    let state = await control.read();
+    const node = state.nodes.find(entry => entry.id === request.nodeId)!;
+    assert.ok(node, 'the item is on the map before anything launches');
+    assert.equal(state.resources.find(resource => resource.id === node.resourceId)!.data.runsOn, box);
+    assert.equal(launched.length, 0);
+    await assert.rejects(coordinator.resume(request.nodeId, randomUUID()), /starts once its box is set up/, 'nothing resumes a conversation that does not exist yet');
+    await coordinator.launchPlaced(request);
+    assert.equal((await control.read()).resources.find(resource => resource.id === request.resourceId)!.data.awaitingBox, undefined);
+    state = await control.read();
+    assert.equal(launched.length, 1); assert.equal(launched[0].supervisorId, box);
+    assert.equal(state.nodes.filter(entry => entry.title === 'On a new box').length, 1, 'the launch is the same item');
   } finally { store.close(); await rm(directory, { recursive: true, force: true }); }
 });

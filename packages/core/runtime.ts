@@ -9,6 +9,13 @@ import type { AgentPolicy, RuntimeOperationDeclaration } from '../plugin-sdk/hos
 export const hostRuntimeOperations: readonly RuntimeOperationDeclaration[] = [
   { id: 'agent.start' }, { id: 'agent.resume' }, { id: 'agent.reply' }, { id: 'agent.context' }, { id: 'agent.context.ack' }, { id: 'agent.context.inject' },
   { id: 'agent.title', agentPolicy: 'humanOnly' },
+  // Queued messages are the person's own words for an agent, kept and sent from this computer (QUEUE-12).
+  { id: 'agent.messages', agentPolicy: 'humanOnly' },
+  // An agent proposes a goal with goal_set, which the person confirms; stopping another agent's goal acts for the person.
+  { id: 'agent.goal', agentPolicy: { operations: { status: 'allow', set: { redirect: 'Propose a goal with goal_set; the person confirms it in the app.' }, confirm: 'humanOnly' }, otherwise: 'actsForPerson' } },
+  // Settings → Secrets: a value goes in once, and only the person adds, grants or answers.
+  { id: 'secrets', agentPolicy: 'humanOnly' },
+  { id: 'agent.secrets', agentPolicy: { redirect: 'Use secrets_list and secrets_request.' } },
   { id: 'terminal.start' }, { id: 'terminal.startup' }, { id: 'terminal.input' }, { id: 'session.read' }, { id: 'skill.run' },
   { id: 'pr.comments' }, { id: 'pr.review.options' }, { id: 'pr.review.status' }, { id: 'review.result' }, { id: 'review.retry' },
   { id: 'review.findings', agentPolicy: { operations: { report: { redirect: 'Report fixed review findings with workspace_report_review_fixes.' }, list: 'allow', options: 'allow', preview: 'allow', mark: 'humanOnly' }, otherwise: 'actsForPerson' } },
@@ -46,7 +53,8 @@ export const runtimeSchema = runtimeRequestSchema(declarations);
 export type RuntimeRequest = z.infer<typeof runtimeSchema>;
 /** Any well-formed operation id, for transports that load no plugin code; the service refuses
  * operations nothing handles. */
-export const runtimeTransportSchema = z.object({ action: z.string().regex(/^[A-Za-z][A-Za-z0-9._:-]{0,199}$/), nodeId: z.string().min(1), arguments: z.record(z.string(), z.json()).default({}) });
+/** `caller: 'window'` is set by the desktop window's transport, so an operation for the window only can refuse other callers. */
+export const runtimeTransportSchema = z.object({ action: z.string().regex(/^[A-Za-z][A-Za-z0-9._:-]{0,199}$/), nodeId: z.string().min(1), arguments: z.record(z.string(), z.json()).default({}), caller: z.literal('window').optional() });
 export interface RuntimeExecutionContext { agentInstructions?: Readonly<{ systemPrompt: string; version: string; delivery: 'system' | 'resume' }> }
 export interface RuntimeAdapter { execute(request: RuntimeRequest, state: WorkspaceState, context: RuntimeExecutionContext): Promise<unknown> }
 

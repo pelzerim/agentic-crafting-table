@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { PLOT_BRIDGE, PLOT_COLORS, PLOT_JOIN, PLOT_LEAVE, assignPlotColors, detectPlots, plotFallbackName, plotGap, plotPatches } from './plots.ts';
+import { PLOT_BRIDGE, PLOT_COLORS, PLOT_JOIN, PLOT_LEAVE, assignPlotColors, detectPlots, plotFallbackName, plotGap, plotPatches, plotSpan } from './plots.ts';
 import type { PlotBox, PlotColor } from './plots.ts';
 
 const card = (id: string, x: number, y: number, projectId = 'photos', width = 200, height = 60): PlotBox => ({ id, projectId, x, y, width, height });
@@ -380,4 +380,16 @@ test('past six plots colors repeat, starting with the color whose plots are fart
   const input = [...six, plot('n1'), plot('n2')], placed = [...boxes, card('n1', 0, 1000), card('n2', 5000, 1000)];
   assert.deepEqual([...assignPlotColors(input, placed)], [['n1', 'slate'], ['n2', 'rose']], 'assigned in input order, each seeing the earlier ones');
   assert.deepEqual([...assignPlotColors(input, placed)], [...assignPlotColors(input, placed)]);
+});
+
+test('a plot spread over far members is one ground: the whole area its members span, with nothing dark inside', () => {
+  const inside = (polygon: { x: number; y: number }[], x: number, y: number) => polygon.every((from, index) => { const to = polygon[(index + 1) % polygon.length]; return (to.x - from.x) * (y - from.y) - (to.y - from.y) * (x - from.x) >= 0; })
+    || polygon.every((from, index) => { const to = polygon[(index + 1) % polygon.length]; return (to.x - from.x) * (y - from.y) - (to.y - from.y) * (x - from.x) <= 0; });
+  const boxes = [card('a', 0, 0), card('b', 0, 100), card('far', 900, 0), card('low', 0, 900)], hull = plotSpan(boxes, 24);
+  assert.equal(plotPatches(boxes).length, 3, 'three patches that used to be painted apart');
+  for (const box of boxes) for (const [dx, dy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) assert.ok(inside(hull, box.x + dx * (box.width / 2 + 24), box.y + dy * (box.height / 2 + 24)), `${box.id} lies in the ground with its margin`);
+  assert.ok(inside(hull, 450, 0), 'between two far members'); assert.ok(inside(hull, 300, 300), 'between all three');
+  assert.ok(!inside(hull, 800, 800), 'outside the area the members span'); assert.ok(!inside(hull, -200, 0));
+  assert.deepEqual(plotSpan([card('a', 0, 0)], 24), [{ x: -124, y: -54 }, { x: 124, y: -54 }, { x: 124, y: 54 }, { x: -124, y: 54 }], 'one member: its own footprint and margin');
+  assert.deepEqual(plotSpan([], 24), []);
 });

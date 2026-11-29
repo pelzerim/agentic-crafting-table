@@ -26,7 +26,13 @@ test('hooks forward background launches, subagent stops and in-flight snapshots'
   const stop = hookFields({ session_id: native, hook_event_name: 'Stop', background_tasks: [
     { id: 't1', type: 'shell', status: 'running', command: 'tail -f log', description: 'tail logs' }, { id: 't2', type: 'monitor', status: 'running', server: 's', tool: 't' }, { type: 'shell' }, 'junk',
   ] }, native);
-  assert.deepEqual(stop, { event: 'Stop', backgroundTasks: [{ id: 't1', type: 'shell', status: 'running' }, { id: 't2', type: 'monitor', status: 'running' }] }, 'commands and descriptions stay out of the table');
+  assert.deepEqual(stop, { event: 'Stop', backgroundTasks: [{ id: 't1', type: 'shell', status: 'running', label: 'tail logs' }, { id: 't2', type: 'monitor', status: 'running' }] },
+    'only the agent\'s own running work keeps a short label, for its goal; nothing else of a command or description');
+  const labelled = (task: Record<string, unknown>) => hookFields({ session_id: native, hook_event_name: 'Stop', background_tasks: [{ id: 't', type: 'shell', status: 'running', ...task }] }, native)?.backgroundTasks?.[0];
+  assert.equal(labelled({ command: 'sleep 60\n&& date' })?.label, 'sleep 60 && date', 'the command when there is no description, on one line');
+  assert.equal(labelled({ command: `curl -H "Authorization: Bearer abc" ${'x'.repeat(200)}` })?.label, 'curl -H "[redacted credential]', 'secrets redacted');
+  assert.equal(labelled({ command: 'y'.repeat(200) })?.label?.length, 80);
+  assert.equal(hookFields({ session_id: native, hook_event_name: 'Stop', background_tasks: [{ id: 't', type: 'shell', status: 'completed', command: 'make' }] }, native)?.backgroundTasks?.[0].label, undefined, 'finished work keeps no label');
   assert.deepEqual(hookFields({ session_id: native, hook_event_name: 'Stop' }, native), { event: 'Stop' }, 'older Claude sends no snapshot');
 });
 
@@ -60,7 +66,7 @@ test('a teammate in the in-flight snapshot keeps a description only when it is a
   const tasks = (background_tasks: unknown[]) => hookFields({ session_id: native, hook_event_name: 'Stop', background_tasks }, native)?.backgroundTasks;
   assert.deepEqual(tasks([{ id: 't1', type: 'teammate', status: 'running', description: 'scout' }]), [{ id: 't1', type: 'teammate', status: 'running', name: 'scout' }]);
   assert.deepEqual(tasks([{ id: 't1', type: 'teammate', status: 'running', description: 'Find the flaky test' }]), [{ id: 't1', type: 'teammate', status: 'running' }], 'prose stays out of the table');
-  assert.deepEqual(tasks([{ id: 's1', type: 'shell', status: 'running', description: 'build' }]), [{ id: 's1', type: 'shell', status: 'running' }]);
+  assert.deepEqual(tasks([{ id: 's1', type: 'shell', status: 'running', description: 'build' }]), [{ id: 's1', type: 'shell', status: 'running', label: 'build' }], 'a running shell keeps its label for a goal, not as a name');
 });
 
 const ID = '00000000-0000-4000-8000-000000000042', URL = `https://claude.ai/code/artifact/${ID}`;
@@ -159,4 +165,10 @@ test('a main session starting under another id is a switch of conversation, by t
   assert.equal(start('clear', { agent_id: 'sub' }), undefined);
   assert.equal(hookFields({ session_id: native, hook_event_name: 'SessionStart', source: 'resume' }, native)?.switched, undefined);
   assert.equal(hookFields({ session_id: native, hook_event_name: 'SessionEnd', reason: 'clear' }, native)?.endReason, 'clear');
+});
+
+test('a long notification type or tool name is shortened, never refused', () => {
+  const fields = hookFields({ hook_event_name: 'Notification', session_id: 'native', notification_type: 'n'.repeat(5000), tool_name: 't'.repeat(5000) }, 'native')!;
+  assert.equal(fields.notificationType!.length, 100);
+  assert.equal(fields.toolName!.length, 500);
 });

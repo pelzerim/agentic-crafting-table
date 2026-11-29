@@ -6,6 +6,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { prepareClaude, supportsClaudeAutoMode } from './claude.ts';
+import { SETUP_AGENT_VARIABLES } from '../remote-boxes/setup-agent-environment.ts';
 import { CLAUDE_ORIENTATION_PROMPT } from '../../src/agents/claude-orientation.ts';
 import { WorkspaceControl, MemoryStore } from '../core/control.ts';
 import type { ResourceCreate } from '../core/resource-creation.ts';
@@ -47,6 +48,9 @@ test('Claude plans keep native arguments, trusted guide and project brief separa
     const hooks = JSON.parse(await readFile(join(plugin, 'hooks', 'hooks.json'), 'utf8'));
     assert.equal(hooks.hooks.SessionStart[0].hooks[0].command, '/usr/bin/env');
     assert.ok(hooks.hooks.SessionStart[0].hooks[0].args.includes(directory));
+    assert.equal(hooks.hooks.Stop[0].hooks[0].args.at(-1), runtime.directory, 'a hook tells the supervisor of its machine how the turn goes');
+    // A goal starts the process again on the same conversation, with the same bindings and no opening prompt.
+    assert.deepEqual(plan.launch.continueArgs, ['--resume', request.requestId, ...args.slice(2, args.indexOf('--'))]);
     assert.deepEqual(hooks.hooks.SubagentStop[0].hooks[0].args, hooks.hooks.Stop[0].hooks[0].args, 'background subagent completions reach the table');
     assert.deepEqual(hooks.hooks.TeammateIdle[0].hooks[0].args, hooks.hooks.Stop[0].hooks[0].args, 'a teammate going idle reaches the table');
     for (const event of ['SubagentStart', 'PreCompact', 'PostCompact', 'PostToolUseFailure', 'PermissionDenied', 'TaskCreated', 'TaskCompleted', 'PostModelSwitch']) assert.deepEqual(hooks.hooks[event]?.[0].hooks[0].args, hooks.hooks.Stop[0].hooks[0].args, `${event} reaches the table`);
@@ -71,6 +75,7 @@ test('Claude plans keep native arguments, trusted guide and project brief separa
     const state = await control.read();
     const resumed = prepareClaude({ request: { ...request, requestId: randomUUID(), expectedRevision: state.revision, data: {} }, state, directory, runtime, capability, resumeNodeId: request.nodeId });
     assert.equal(resumed.launch.args[resumed.launch.args.indexOf('--resume') + 1], request.requestId);
+    assert.deepEqual(resumed.launch.continueArgs, resumed.launch.args.includes('--') ? resumed.launch.args.slice(0, resumed.launch.args.indexOf('--')) : resumed.launch.args);
     assert.equal(resumed.launch.args[resumed.launch.args.indexOf('--permission-mode') + 1], 'auto');
     assert.notEqual(resumed.launch.sessionId, plan.launch.sessionId);
     assert.equal(resumed.nodeId, plan.nodeId); assert.equal(resumed.launch.workspaceId, plan.launch.workspaceId);
@@ -184,5 +189,36 @@ test('a host-prepared launch placed by an item lands beside it with labelled con
     assert.equal(plan.launch.args.at(-1), 'Check whether this rollout works as intended.'); assert.equal(plan.launch.readOnly, undefined);
     assert.deepEqual(plan.commands.filter(command => command.type === 'link.save').map(command => [command.link.sourceId, command.link.targetId, command.link.kind, command.link.label]),
       [['rollout', request.nodeId, 'context', 'Validation'], ['pr', request.nodeId, 'context', '']]);
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test('a host-prepared launch may run on this computer without permission prompts, with variables of the allowed list and only the tools it names', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'craft-claude-unprompted-'));
+  try {
+    const control = new WorkspaceControl(new MemoryStore());
+    const request: ResourceCreate = { requestId: randomUUID(), nodeId: randomUUID(), resourceId: randomUUID(), pluginId: 'agent.session', title: 'Box setup agent', hidden: { label: 'box setup agent' }, data: { provider: 'claude', cwd: directory } };
+    const runtime = { directory: join(directory, 'runtime'), executable: '/Example App/Electron', entrypoint: '/Example App/dist/session-supervisor.cjs', electronRuntime: true };
+    const capability = { executable: '/Users/example/.local/bin/claude', version: '2.1.281 (test capability)' };
+    const [profileVariable, regionVariable] = SETUP_AGENT_VARIABLES;
+    const hosted = { prompt: 'Find why the box did not come up.', data: {}, withoutPermissionPrompts: true as const, environment: { [profileVariable]: 'person', [regionVariable]: 'xx-test-1' }, tools: ['box_setup_status', 'goal_status'] };
+    const settings = settingsSchema.parse({ claude: { remoteControl: true } }).claude;
+    const plan = prepareClaude({ request, state: await control.read(), directory, runtime, capability, hosted, settings });
+    const { args } = plan.launch;
+    assert.equal(args[args.indexOf('--permission-mode') + 1], 'bypassPermissions');
+    assert.ok(!args.includes('--remote-control'), 'no Remote Control for a session that acts without asking');
+    assert.deepEqual(JSON.parse(args[args.indexOf('--settings') + 1]), { showThinkingSummaries: true, verbose: false, disableRemoteControl: true, skipDangerousModePermissionPrompt: true });
+    assert.equal(plan.launch.withoutPermissionPrompts, true);
+    assert.equal(plan.launch.providerVariablesFromBindingsOnly, true, 'the provider\'s variables come from the bindings alone');
+    assert.equal(plan.launch.bindings?.[profileVariable], 'person'); assert.equal(plan.launch.bindings?.[regionVariable], 'xx-test-1');
+    assert.equal(plan.launch.files, undefined, 'a local launch writes its own files');
+    const mcp = JSON.parse(await readFile(args[args.indexOf('--mcp-config') + 1], 'utf8'));
+    assert.equal(mcp.mcpServers.crafting_table.env.ACT_TOOLS, 'box_setup_status,goal_status');
+    const added = plan.commands.find(command => command.type === 'item.add') as { hidden?: unknown };
+    assert.deepEqual(added.hidden, { label: 'box setup agent' });
+    const state = await control.read();
+    assert.throws(() => prepareClaude({ request: { ...request, requestId: randomUUID() }, state, directory, runtime, capability, hosted: { ...hosted, environment: { PATH: '/tmp' } as never } }), /PATH/);
+    const ordinary = prepareClaude({ request: { ...request, requestId: randomUUID(), hidden: undefined }, state, directory, runtime, capability, hosted: { prompt: 'Hello', data: {} }, settings });
+    assert.notEqual(ordinary.launch.args[ordinary.launch.args.indexOf('--permission-mode') + 1], 'bypassPermissions');
+    assert.equal(ordinary.launch.withoutPermissionPrompts, undefined); assert.equal(ordinary.launch.providerVariablesFromBindingsOnly, undefined);
   } finally { await rm(directory, { recursive: true, force: true }); }
 });

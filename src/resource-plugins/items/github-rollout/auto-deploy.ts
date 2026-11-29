@@ -482,7 +482,8 @@ function groupPhases(record: AutoDeployRecord | undefined, rollout: RolloutFacts
 
 const STAGE_ORDER = ['build', 'test', 'dev', 'preview', 'staging', 'canary', 'production'];
 const BUILD_STEP = /(^|[^a-z])(build|lint|manifest|version|regions|setup|plan)([^a-z]|$)/, DEV_STAGE = /(^|[^a-z])(dev|development)([^a-z]|$)/;
-const phaseLabel = (name: string) => /phase[-_ ]?\d+/i.exec(name)?.[0].toLowerCase();
+/** The phase a job name states, spelled one way: `Prod phase 1`, `prod-phase_1` and `phase-1` are all `phase-1`. */
+const phaseLabel = (name: string) => { const number = /phase[-_ ]?(\d+)/i.exec(name)?.[1]; return number === undefined ? undefined : `phase-${Number(number)}`; };
 /** Phases of a rollout without a stage rule. Parallel jobs interleave their ids, so jobs are grouped by stage wherever they fall:
  * a job whose first name part is a build step (`staging-build`, `runtime-version`) is build, `dev` is a stage, and a stage splits
  * by `phase-N` labels, with unlabelled jobs joining the labelled phase nearest by id. Jobs before the first deployment that name
@@ -566,7 +567,7 @@ export function phaseTrack(record: AutoDeployRecord | undefined, rollout: Rollou
     const done = group.jobs.filter(job => job.status === 'completed').length, ids = new Set(group.jobs.map(job => job.id));
     const state = group.jobs.length && done === group.jobs.length ? 'done' : group.jobs.some(job => job.status === 'in_progress' || job.status === 'completed') ? 'running' : 'waiting';
     const ends = group.jobs.map(job => Date.parse(job.completed_at ?? '')).filter(Number.isFinite);
-    const label = group.keys.map(key => /phase[-_ ]?\d+/i.exec(key)?.[0]).find(Boolean) ?? group.keys[0];
+    const label = group.keys.map(phaseLabel).find(Boolean) ?? group.keys[0];
     const name = group.setup ? 'build' : group.label ? group.stage.includes(group.label) ? group.label : `${group.stage} · ${group.label}` : repeated(group.stage) && label ? `${group.stage} · ${label}` : group.stage || group.keys[0] || 'jobs';
     const phase: TrackPhase = { name, state, ...(state === 'done' && ends.length ? { at: Math.max(...ends) } : {}), jobs: { done, total: group.jobs.length }, jobIds: [...ids].sort((a, b) => a - b) };
     if (group.setup) return { ...phase, noCheck: true };

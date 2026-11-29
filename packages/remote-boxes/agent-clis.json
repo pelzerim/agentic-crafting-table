@@ -1,0 +1,4 @@
+[
+  { "name": "claude", "package": "@anthropic-ai/claude-code-linux-arm64", "version": "2.1.332", "integrity": "sha512-BlHNEtK38KBPWU31F4lUSS9sHclCyfWbThT1CErvxxH8+XcljYLZlQwdyXBkTD62rw1TgfE1u1a+quMWS0NSJg==" },
+  { "name": "codex", "package": "@openai/codex", "version": "0.172.0-linux-arm64", "integrity": "sha512-qLH5VdeTkPlknWgKkU11IlGMyyxKXp9vcj65libT3Zp4P3Kt7gEbK4YDXlDBqWtA09+fGnIUpWERs6BaNo86DA==" }
+]

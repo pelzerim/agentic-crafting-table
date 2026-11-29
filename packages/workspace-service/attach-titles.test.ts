@@ -83,3 +83,23 @@ test('Auto-title Slack messages off attaches with the provider title and asks no
     assert.match((await service.control.read()).nodes.find(node => node.id === nodeId)!.title, /^#billing · /);
   } finally { client.close(); await service.close(); await rm(directory, { recursive: true, force: true }); }
 });
+
+test('S4: an item only a box agent linked is not named by a model until the person links it themselves', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'craft-attach-title-box-')), BOX = '5d0c6f1e-8a2b-4c3d-9e4f-a1b2c3d4e5f6';
+  const { SqliteStore } = await import('./sqlite-store.ts'), { WorkspaceControl } = await import('../core/control.ts'), { AttachTitles } = await import('./attach-titles.ts');
+  const store = new SqliteStore(join(directory, 'state.sqlite')), control = new WorkspaceControl(store), asked: string[] = [];
+  try {
+    const saved = store.readSettings();
+    store.writeSettings({ expectedRevision: saved.revision, value: { ...saved.value, summaries: { ...saved.value.summaries, attachTitles: true } } });
+    const titles = new AttachTitles(store, control, async () => {}, () => true, directory, { async complete() { asked.push('model'); return 'Named by a model'; } });
+    const dispatch = async (actor: { kind: string; id: string }, commands: unknown[]) => control.dispatch({ commandId: randomUUID(), expectedRevision: (await control.read()).revision, actor, commands } as never);
+    await dispatch({ kind: 'user', id: 'test' }, [{ type: 'item.add', id: 'agent', resourceId: 'agent-r', pluginId: 'agent.session', title: 'Claude', data: { sessionId: 's', provider: 'claude', runsOn: BOX }, position: { x: 0, y: 0 } }]);
+    await dispatch({ kind: 'agent', id: 'agent' }, [{ type: 'item.add', id: 'boxed', resourceId: 'boxed-r', pluginId: 'workspace.note', title: 'Boxed', data: { text: 'x' }, links: [{ otherId: 'agent', kind: 'reference' }], fromBox: BOX }]);
+    store.queueAttachTitle('boxed-r', 'Boxed', { kind: 'message', text: 'Text the box chose' }, Date.now());
+    (titles as unknown as { paused: boolean }).paused = false; await titles.tick();
+    assert.deepEqual(asked, [], 'no model call for what a box added');
+    await dispatch({ kind: 'user', id: 'test' }, [{ type: 'link.save', link: { id: 'person', sourceId: 'boxed', targetId: 'agent', kind: 'context' } }]);
+    await titles.tick();
+    assert.deepEqual(asked, ['model'], 'named once the person links it');
+  } finally { store.close(); await rm(directory, { recursive: true, force: true }); }
+});

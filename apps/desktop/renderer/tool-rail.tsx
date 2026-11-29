@@ -2,6 +2,7 @@ import { useRail } from './rail-state.ts';
 import { shortcutKey } from './shortcuts.ts';
 import type { ShortcutId } from './shortcuts.ts';
 import { RAIL_LABELS, RAIL_SLOTS } from './rail-slots.ts';
+import { RailGarland } from './advent/christmas-chrome.tsx';
 import type { RailSlot } from './rail-slots.ts';
 /** Fixed tools at the left edge, drawn as a vertical Minecraft-style hotbar and the one origin
  * of every workspace menu: Needs me on top, then to-dos, reminders, GitHub inbox and Undermap, and
@@ -28,6 +29,7 @@ export function ToolRail({ below, settings, actions = false }: { below: boolean;
   return <div className="tool-rail" aria-hidden="true" style={{ left: RAIL.left, top: RAIL.top, height: RAIL_HEIGHT }}>
     {RAIL_SLOTS.map(slot => <i key={slot} className="tool-rail-slot" data-slot={slot} data-active={active(slot) || undefined} data-pinned={slot === pinned || undefined} style={{ top: railSlot(slot).y - RAIL.top }} />)}
     <i className="tool-rail-divider" style={{ top: railSlot(AFTER_DIVIDER).y - RAIL.top - RAIL.padding - RAIL.divider / 2 }} />
+    <RailGarland />
     {RAIL_SLOTS.map(slot => <span key={slot} className="tool-rail-tip" data-slot={slot} style={{ top: railSlot(slot).y - RAIL.top + 10 }}>{slot === 'undermap' && below ? 'Back to the map' : RAIL_LABELS[slot]}<kbd>{slotKeys(slot)}</kbd></span>)}
   </div>;
 }

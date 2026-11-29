@@ -109,7 +109,7 @@ test('the picker shields map items and links through gaps and dismissal does not
 });
 
 test('All disappears when only Project or nothing remains outside the quick ring', async ({ visual: { page } }) => {
-  const choices = itemChoices(await page.evaluate(() => window.craftingTable.workspacePlugins()));
+  const choices = itemChoices((await page.evaluate(() => window.craftingTable.workspacePlugins())).filter(plugin => !plugin.advent));
   const allItems = choices.filter(choice => choice.id !== 'project').map(choice => choice.id);
   await page.evaluate(async quickItemTypes => { const saved = await window.craftingTable.settingsRead(); await window.craftingTable.settingsWrite({ expectedRevision: saved.revision, value: { ...saved.value, quickItemTypes } }); }, allItems);
   const form = page.getByRole('form', { name: 'New item' });

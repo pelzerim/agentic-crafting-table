@@ -11,20 +11,29 @@ import { InlineConfirm } from './settings-ui.tsx';
 import { stopNeedsConfirm } from './session-stop.ts';
 import { sessionChip } from '../../../src/resource-plugins/state-chips.ts';
 import { ErrorBoundary, PanelError, rootErrorOptions } from './error-screen.tsx';
-import type { AgentPromptStatus, NativeTerminalOptions } from '../../../src/resource-plugins/types.ts';
+import type { AgentGoalView, AgentPromptStatus, NativeTerminalOptions } from '../../../src/resource-plugins/types.ts';
+import { GoalForm, GoalStatus, isGoalRunning } from './agent-goal.tsx';
+import { AgentMessagesButton, AgentMessagesEditor, useAgentMessages, useNoticesAside } from './agent-messages.tsx';
+import { BoxForm, BoxMenuItems, BoxProgress, BoxWaiting, useBox, useBoxHealthShown } from './box-panel.tsx';
+import type { BoxFormKind } from './box-panel.tsx';
+import { runBoxes } from './use-boxes.ts';
+import type { BoxView } from '../../../src/resource-plugins/items/remote-box/card.ts';
+import { boxHealthToggle, setupAgentControl } from '../../../src/resource-plugins/items/remote-box/card.ts';
+import { costDetail, costLine } from '../../../packages/remote-boxes/cost.ts';
+import type { BoxMenuEntry } from '../../../src/resource-plugins/items/remote-box/card.ts';
 import type { AgentProviderId } from '../../../packages/core/settings.ts';
 import { PixelGlyph } from './ui/pixel-glyph.tsx';
 
 /** Recent output for a fresh view, sized to the scrollback it can keep; older output is skipped. */
-const replayTail = () => replayTailBytes(terminalPreferences().scrollback);
+const replayTail = (onBox: boolean) => replayTailBytes(terminalPreferences().scrollback, onBox);
 
 let readsInFlight = 0;
-async function readSession(sessionId: string, after: number, through?: number) {
+async function readSession(sessionId: string, after: number, onBox: boolean, through?: number) {
   const started = performance.now();
   performanceMetrics.record('terminal.read-inflight', ++readsInFlight);
   try {
     if (after === 0) await terminalPreferencesReady();
-    const snapshot = await window.craftingTable.sessionRead(sessionId, after, true, through, after === 0 ? replayTail() : undefined);
+    const snapshot = await window.craftingTable.sessionRead(sessionId, after, true, through, after === 0 ? replayTail(onBox) : undefined);
     if (!snapshot.chunks.length) performanceMetrics.record('terminal.empty-read', 1);
     return snapshot;
   } finally { readsInFlight--; performanceMetrics.record('terminal.read', performance.now() - started); }
@@ -87,7 +96,10 @@ class NativeChannel implements TerminalChannel {
         .finally(() => performanceMetrics.record('terminal.input', performance.now() - started));
     }
   }
-  resize(cols: number, rows: number) { this.size = { cols, rows }; clearTimeout(this.resizeTimer); this.resizeTimer = setTimeout(() => { if (this.running) void window.craftingTable.sessionResize(this.id, cols, rows).catch(error => this.error(error.message)); }, 80); }
+  resize(cols: number, rows: number) {
+    // A view squeezed below a usable terminal sends no size the supervisor refuses; the last one stands.
+    if (cols < 2 || rows < 2) return;
+    this.size = { cols, rows }; clearTimeout(this.resizeTimer); this.resizeTimer = setTimeout(() => { if (this.running) void window.craftingTable.sessionResize(this.id, cols, rows).catch(error => this.error(error.message)); }, 80); }
   /** Asks a running full-screen program to redraw: one row shorter, then back. A replay that skipped earlier output cannot rebuild
    * a screen drawn by cursor moves (Codex, Claude Code); their redraw on the size change can. */
   repaint() {
@@ -104,9 +116,14 @@ class NativeChannel implements TerminalChannel {
 
 type TerminalOptions = NativeTerminalOptions;
 
-function SessionMenu({ open, setOpen, resume, resumeDisabled, prompt, promptDisabled, message, stop, stopDisabled }: {
+function SessionMenu({ open, setOpen, resume, resumeDisabled, prompt, promptDisabled, message, goal, messages, stop, stopDisabled, box, boxEntry, health, setupAgent }: {
   open: boolean; setOpen(open: boolean): void;
-  resume?(): void; resumeDisabled: boolean; prompt(): void; promptDisabled: boolean; message: string; stop(): void; stopDisabled: boolean;
+  resume?(): void; resumeDisabled: boolean; prompt(): void; promptDisabled: boolean; message: string; goal?(): void; messages?(): void; stop(): void; stopDisabled: boolean;
+  box?: BoxView; boxEntry?(entry: BoxMenuEntry['id']): void;
+  /** Show or Hide box health, while the box has health to hide. */
+  health?: { shown: boolean; toggle(): void };
+  /** Show or Hide box setup agent, while the box has one. */
+  setupAgent?: { label: string; run(): void };
 }) {
   const trigger = useRef<HTMLButtonElement>(null), menu = useRef<HTMLDivElement>(null);
   const close = (focus = false) => { setOpen(false); if (focus) trigger.current?.focus(); };
@@ -138,10 +155,16 @@ function SessionMenu({ open, setOpen, resume, resumeDisabled, prompt, promptDisa
         }
       }}>
       <button role="menuitem" disabled={resumeDisabled || !resume} onClick={() => { close(true); resume?.(); }}>Resume / reconnect</button>
+      {goal && <button role="menuitem" onClick={() => { close(); goal(); }}>Goal…</button>}
+      {messages && <button role="menuitem" onClick={() => { close(); messages(); }}>Queued messages…</button>}
       <button role="menuitem" disabled={promptDisabled} aria-describedby="agent-prompt-explanation" onClick={() => { close(true); prompt(); }}>Add system prompt</button>
       <p id="agent-prompt-explanation">{message}</p>
+      {box && boxEntry && <><hr /><BoxMenuItems box={box} part="changes" choose={entry => { close(true); boxEntry(entry); }} /></>}
+      {health && <button role="menuitem" onClick={() => { close(true); health.toggle(); }}>{health.shown ? 'Hide box health' : 'Show box health'}</button>}
+      {setupAgent && <button role="menuitem" onClick={() => { close(true); setupAgent.run(); }}>{setupAgent.label}</button>}
       <hr />
       <button role="menuitem" className="session-stop" disabled={stopDisabled} onClick={() => { close(true); stop(); }}>Stop session</button>
+      {box && boxEntry && <BoxMenuItems box={box} part="irreversible" choose={entry => { close(true); boxEntry(entry); }} />}
     </div>, document.body)}
   </>;
 }
@@ -181,10 +204,23 @@ function NativeTerminal({ sessionId, active, options }: { sessionId: string; act
   const [launchLabel, setLaunchLabel] = useState(options.launchLabel);
   const terminalContent = useRef<HTMLDivElement>(null);
   useEffect(() => options.observeLaunchLabel?.(setLaunchLabel), [options.observeLaunchLabel]);
+  const [goal, setGoal] = useState<AgentGoalView>(), [goalOpen, setGoalOpen] = useState(false), [goalRevision, refreshGoal] = useState(0);
+  const { box, refresh: refreshBox } = useBox(options.boxId), [boxForm, setBoxForm] = useState<BoxFormKind>();
+  const [messagesOpen, setMessagesOpen] = useState(false), [messageDraft, setMessageDraft] = useState(''), messagesButton = useRef<HTMLButtonElement>(null);
+  const agentMessages = useAgentMessages(options.messages, active, messagesOpen);
+  useNoticesAside(Boolean(options.messages) && active, messagesOpen, messagesButton);
+  const closeMessages = () => { setMessagesOpen(false); messagesButton.current?.focus(); };
+  const onBox = Boolean(options.boxId);
+  const [healthShown, setHealthShown] = useBoxHealthShown(options.boxId);
+  const boxEntry = (entry: BoxMenuEntry['id']) => {
+    if (!box) return;
+    if (entry === 'start' || entry === 'stop') { void action(async () => { await runBoxes({ operation: entry, boxId: box.id }); refreshBox(); }); return; }
+    setBoxForm(entry);
+  };
   const metadata = useRef(''), opening = useRef(true);
   const channel = useMemo(() => new NativeChannel(sessionId, setError), [sessionId]);
   useEffect(() => () => channel.dispose(), [channel]);
-  useEffect(() => { if (!active) setMenuOpen(false); else opening.current = true; }, [active]);
+  useEffect(() => { if (!active) { setMenuOpen(false); setMessagesOpen(false); } else opening.current = true; }, [active]);
   useEffect(() => {
     if (!active || !options.prompt || (!menuOpen && promptStatus?.state !== 'queued')) return;
     let cancelled = false, timer: ReturnType<typeof setTimeout>;
@@ -200,6 +236,18 @@ function NativeTerminal({ sessionId, active, options }: { sessionId: string; act
     };
     void read(); return () => { cancelled = true; clearTimeout(timer); };
   }, [active, menuOpen, options.prompt, promptStatus?.state]);
+  // A running goal is read again while the view is open; an ended one, or none, only when the view opens or changes it.
+  useEffect(() => {
+    if (!active || !options.goal) return;
+    let cancelled = false, timer: ReturnType<typeof setTimeout>;
+    const read = async () => {
+      const next = await options.goal!.read().catch(() => undefined);
+      if (cancelled) return;
+      setGoal(next);
+      if (isGoalRunning(next)) timer = setTimeout(() => { void read(); }, 5000);
+    };
+    void read(); return () => { cancelled = true; clearTimeout(timer); };
+  }, [active, options.goal, goalRevision]);
   useEffect(() => {
     let cancelled = false;
     const deleted = window.craftingTable.onRecordingDeleted(id => {
@@ -224,7 +272,7 @@ function NativeTerminal({ sessionId, active, options }: { sessionId: string; act
       reading = true;
       let more = false;
       try {
-        const snapshot = await readSession(sessionId, channel.sequence).catch(error => {
+        const snapshot = await readSession(sessionId, channel.sequence, onBox).catch(error => {
           if (opening.current && options.startWhenStopped && (error as { code?: string }).code === 'SESSION_NOT_FOUND') return undefined;
           throw error;
         });
@@ -242,7 +290,7 @@ function NativeTerminal({ sessionId, active, options }: { sessionId: string; act
         if (snapshot.replayFrom) { setSkipped(true); if (!repainted) { repainted = true; setTimeout(() => channel.repaint(), 300); } }
         idleReads = snapshot.chunks.length ? 0 : idleReads + 1;
         if (behind !== undefined) behind += snapshot.chunks.reduce((total, chunk) => total + chunk.data.length, 0);
-        if (behind !== undefined && snapshot.hasMore && behind > replayTail()) { behind = undefined; await channel.restart(); more = true; }
+        if (behind !== undefined && snapshot.hasMore && behind > replayTail(onBox)) { behind = undefined; await channel.restart(); more = true; }
         else {
           if (!snapshot.hasMore) behind = undefined;
           // Replaying bounded pages also recovers bytes missed while the view was closed.
@@ -282,6 +330,7 @@ function NativeTerminal({ sessionId, active, options }: { sessionId: string; act
   const stopDisabled = busy || !session || !['starting', 'running'].includes(session.state) || !!session.stopRequestedAt;
   const toolbar = <div className="terminal-status">
       <span className="view-chip terminal-state" data-tone={state.tone}>{state.label}</span>
+      {box?.costEstimate && <small className="terminal-cost" title={costDetail(box.costEstimate)}>{costLine(box.costEstimate)}</small>}
       {launchLabel && <small className="terminal-launch" title={options.observeLaunchLabel ? 'Provider, model and effort this session runs on now' : 'Launch provider and model; the native session may change its model'}>{launchLabel}</small>}
       <span className="terminal-directory" title={session?.cwd}>{session?.cwd}</span>
       {truncated && <small title="This older session only retained its last output">Partial recording</small>}
@@ -294,7 +343,11 @@ function NativeTerminal({ sessionId, active, options }: { sessionId: string; act
           prompt={() => { void action(async () => setPromptStatus(await options.prompt!('queue'))); }}
           promptDisabled={busy || !options.prompt || session?.state !== 'running' || !!session.stopRequestedAt || promptStatus?.state === 'queued' || promptStatus?.state === 'unavailable'}
           message={options.prompt ? promptStatus?.message ?? 'Adds the workbench guide and current project context with your next prompt. Claude’s own system instructions stay intact.' : 'Adding context to a running session is available for Claude and Codex.'}
-          stop={() => { void requestStop(); }} stopDisabled={stopDisabled} />
+          goal={options.goal && (() => setGoalOpen(true))}
+          messages={options.messages && (() => setMessagesOpen(true))}
+          stop={() => { void requestStop(); }} stopDisabled={stopDisabled} box={box} boxEntry={boxEntry}
+          health={box && boxHealthToggle(box) ? { shown: healthShown, toggle: () => setHealthShown(!healthShown) } : undefined}
+          setupAgent={box && setupAgentControl(box) ? { label: setupAgentControl(box)!.label, run: () => { void action(async () => { await runBoxes({ operation: setupAgentControl(box)!.operation, boxId: box.id }); refreshBox(); }); } } : undefined} />
       </> : <>
         {options.resume && <button disabled={busy || (options.resumeWhenStopped && (!session || ['running', 'starting'].includes(session.state)))} onClick={() => { void action(options.resume!); }}>{options.resumeLabel ?? 'Resume / reconnect'}</button>}
         <span className="terminal-stop-divider" aria-hidden="true" />
@@ -304,7 +357,7 @@ function NativeTerminal({ sessionId, active, options }: { sessionId: string; act
         disabled={session?.state !== 'running' || !!session.stopRequestedAt || !!session.readOnly || session.displayThroughSequence !== undefined}
         send={key => { channel.write(key); terminalContent.current?.querySelector('textarea')?.focus({ preventScroll: true }); }} />}
     </div>;
-  return <div className="native-terminal" data-session-state={session?.state ?? 'connecting'}>
+  return <div className="native-terminal" data-session-state={session?.state ?? 'connecting'} data-agent-messages={options.messages ? true : undefined}>
     {options.toolbar ? active && createPortal(toolbar, options.toolbar) : toolbar}
     {confirmStop && session?.state === 'running' && !session.stopRequestedAt && <div className="terminal-stop-confirm">
       <InlineConfirm confirmLabel="Stop" keepLabel="Keep running" busy={busy} cancel={() => setConfirmStop(false)} confirm={stop}
@@ -312,14 +365,34 @@ function NativeTerminal({ sessionId, active, options }: { sessionId: string; act
     </div>}
     {(error || readError || promptError) && <div className="terminal-error" role="alert">{error || readError || promptError}</div>}
     {promptStatus && ['queued', 'acknowledged'].includes(promptStatus.state) && <div className="terminal-prompt-status" role="status">{promptStatus.message}</div>}
+    {box && <BoxProgress box={box} healthShown={healthShown} start={() => { void action(async () => { await runBoxes({ operation: 'start', boxId: box.id }); refreshBox(); }); }} />}
+    {box && boxForm && <BoxForm box={box} kind={boxForm} close={() => setBoxForm(undefined)} done={() => { setBoxForm(undefined); refreshBox(); }} />}
+    {goal && <GoalStatus goal={goal} onBox={Boolean(options.boxId)} />}
+    {goalOpen && options.goal && <GoalForm goal={goal} busy={busy} onBox={Boolean(options.boxId)} cancel={() => setGoalOpen(false)}
+      start={input => { void action(async () => { await options.goal!.set(input); setGoalOpen(false); refreshGoal(revision => revision + 1); }); }}
+      confirm={() => { void action(async () => { await options.goal!.confirm(); setGoalOpen(false); refreshGoal(revision => revision + 1); }); }}
+      resume={() => { void action(async () => { await options.goal!.resume(); setGoalOpen(false); refreshGoal(revision => revision + 1); }); }}
+      stop={() => { void action(async () => { await options.goal!.stop(); setGoalOpen(false); refreshGoal(revision => revision + 1); }); }} />}
     <div ref={terminalContent} className="terminal-content" aria-busy={replaying || undefined}><TerminalSurface channel={channel} active={active} nativeShiftEnter={options.agentMenu} nativePaste={options.nativePaste} selectionCut={options.selectionCut} readOnly={Boolean(session?.readOnly) || session?.state !== 'running'} /></div>
+    {options.messages && <div className="agent-messages-gutter">
+      <AgentMessagesButton view={agentMessages.view} open={messagesOpen} button={messagesButton} name={options.agentName ?? 'the agent'} toggle={() => { if (messagesOpen) closeMessages(); else setMessagesOpen(true); }} />
+    </div>}
+    {options.messages && active && messagesOpen && <AgentMessagesEditor view={agentMessages.view} run={agentMessages.run} error={agentMessages.error} name={options.agentName ?? 'the agent'}
+      close={closeMessages} draft={messageDraft} setDraft={setMessageDraft} />}
   </div>;
+}
+
+/** A box agent with no session yet shows its box instead of a terminal, until its launch. */
+function TerminalOrBox({ sessionId, active, options }: { sessionId: string; active: boolean; options: TerminalOptions & { toolbar?: HTMLElement } }) {
+  const [awaiting, setAwaiting] = useState(Boolean(options.awaitingBox));
+  useEffect(() => options.observeAwaitingBox?.(setAwaiting), [options.observeAwaitingBox]);
+  return awaiting && options.boxId ? <BoxWaiting boxId={options.boxId} /> : <NativeTerminal sessionId={sessionId} active={active} options={options} />;
 }
 
 export function mountNativeTerminal(sessionId: string, container: HTMLElement, options: TerminalOptions = {}) {
   const toolbar = options.inlineToolbar ? undefined : container.closest('[data-expanded-item-id],[data-item-id]')?.querySelector<HTMLElement>('.session-toolbar-slot') ?? undefined;
   const root = createRoot(container, rootErrorOptions); let active = true;
-  const render = () => root.render(<ErrorBoundary fallback={(error, reset) => <PanelError error={error} retry={reset} />}><NativeTerminal sessionId={sessionId} active={active} options={{ ...options, toolbar }} /></ErrorBoundary>);
+  const render = () => root.render(<ErrorBoundary fallback={(error, reset) => <PanelError error={error} retry={reset} />}><TerminalOrBox sessionId={sessionId} active={active} options={{ ...options, toolbar }} /></ErrorBoundary>);
   render();
   return { setActive(value: boolean) { active = value; render(); }, dispose() { root.unmount(); } };
 }

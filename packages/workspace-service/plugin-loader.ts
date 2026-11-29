@@ -7,7 +7,7 @@ import type { PluginManifest } from '../plugin-sdk/manifest.ts';
 import type { PluginDefinitionsModule, ServiceModule } from '../plugin-sdk/host.ts';
 import { MANIFEST_FILE, verifyRelease } from '../plugin-sdk/integrity.ts';
 import { PluginPackageRegistry } from '../../src/resource-plugins/packages.ts';
-import { bundledPackages } from '../../src/resource-plugins/bundled/packages.generated.ts';
+import { bundledPackages } from '../../src/resource-plugins/bundled/packages.ts';
 import { pluginFailure, withTimeout } from '../../src/resource-plugins/plugin-guard.ts';
 import type { InstalledPlugin } from './plugin-lock.ts';
 import type { PluginStore } from './plugin-store.ts';

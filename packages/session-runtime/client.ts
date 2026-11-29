@@ -1,11 +1,15 @@
 import { LocalRpcClient, connectSocket } from '../workspace-service/local-rpc.ts';
 import { readWorkspaceSecret, workspacePaths } from '../workspace-service/paths.ts';
 import { ensureLocalService } from '../workspace-service/launcher.ts';
+import { SUPERVISOR_PROTOCOL } from './protocol.ts';
 
 export interface RuntimeOptions { directory: string; executable: string; entrypoint: string; electronRuntime: boolean }
+/** A supervisor that is already running and listens at `socket`, such as one on another machine whose socket is forwarded here.
+ * Connecting never starts it. */
+export interface SupervisorAddress { socket: string; token: string }
 
 export class SupervisorConnection {
-  private options: RuntimeOptions;
+  private options: RuntimeOptions | SupervisorAddress;
   private client?: LocalRpcClient;
   private connecting?: Promise<LocalRpcClient>;
   private closed = false;
@@ -13,13 +17,14 @@ export class SupervisorConnection {
   private initialize?: (client: LocalRpcClient) => Promise<unknown>;
   private notified = new Set<(notification: { event: string; data: unknown }) => void>();
   private connected = new Set<() => void>();
-  constructor(options: RuntimeOptions, initialize?: (client: LocalRpcClient) => Promise<unknown>) { this.options = options; this.initialize = initialize; }
+  constructor(options: RuntimeOptions | SupervisorAddress, initialize?: (client: LocalRpcClient) => Promise<unknown>) { this.options = options; this.initialize = initialize; }
   async connect() {
     if (this.closed) throw new Error('Supervisor connection closed');
     if (this.client) return this.client;
     if (!this.connecting) {
       const options = this.options;
-      this.connecting = ensureLocalService(options.directory, options.executable, options.entrypoint, options.electronRuntime, connectSupervisor, this.lifetime.signal)
+      this.connecting = ('socket' in options ? connectSupervisorAt(options, this.lifetime.signal)
+        : ensureLocalService(options.directory, options.executable, options.entrypoint, options.electronRuntime, connectSupervisor, this.lifetime.signal))
         .then(async client => {
           if (this.closed) { client.close(); throw new Error('Supervisor connection closed'); }
           let disconnected = false;
@@ -48,11 +53,16 @@ export class SupervisorConnection {
 
 export async function connectSupervisor(directory: string, signal?: AbortSignal) {
   signal?.throwIfAborted();
-  const paths = workspacePaths(directory), secret = readWorkspaceSecret(paths.token);
-  const client = new LocalRpcClient(await connectSocket(paths.socket, signal), secret);
+  const paths = workspacePaths(directory);
+  return connectSupervisorAt({ socket: paths.socket, token: readWorkspaceSecret(paths.token) }, signal);
+}
+
+export async function connectSupervisorAt(address: SupervisorAddress, signal?: AbortSignal) {
+  signal?.throwIfAborted();
+  const client = new LocalRpcClient(await connectSocket(address.socket, signal), address.token);
   try {
     const hello = await client.call<{ protocol: number; service: string }>('hello');
-    if (hello.protocol !== 1 || hello.service !== 'sessions') throw new Error('Incompatible session supervisor');
+    if (hello.protocol !== SUPERVISOR_PROTOCOL || hello.service !== 'sessions') throw new Error('Incompatible session supervisor');
     return client;
   } catch (error) { client.close(); throw error; }
 }

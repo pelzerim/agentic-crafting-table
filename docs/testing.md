@@ -935,6 +935,8 @@ In the same way it defaults `ACT_TEST_NEIGHBORHOOD_STYLE=plain`: test launches d
 plain neighborhoods whatever the setting says, so the baselines of unrelated
 journeys do not depend on the ground. The setting is still saved and shown.
 `tests/e2e/biomes.spec.ts` launches with the variable empty so the setting decides.
+Test launches show no Advent calendar (ADVENT-02) unless `ACT_TEST_ADVENT_DATE=YYYY-MM-DD` pins its day, so no
+baseline depends on the month it runs in; `tests/e2e/advent-calendar.spec.ts` pins 2 and 3 December.
 Test launches are also dark whatever the machine's appearance: on the default System
 setting main sets `nativeTheme.themeSource` to dark unless `ACT_TEST_APPEARANCE=light`
 says otherwise, so no baseline follows the runner's macOS setting. An explicit Light or

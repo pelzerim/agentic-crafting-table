@@ -37,11 +37,14 @@ import { pluginSettingsPages } from './plugin-settings.tsx';
 import { SessionManager } from './session-manager.tsx';
 import { RecordingStorage } from './recording-storage.tsx';
 import { PluginsPage } from './plugin-manager.tsx';
+import { SecretsSettings } from './secrets-settings.tsx';
+import { RemoteBoxesSettings } from './remote-boxes-settings.tsx';
 import type { PluginInstallRequest } from './plugin-manager.tsx';
 import { LocalDiagnostics, SupportReport } from './local-diagnostics.tsx';
 import { DEFAULT_NEIGHBORHOOD_APPEARANCE } from '../../../src/graph/neighborhood-fill.ts';
 import { DASHBOARD_ZOOM_RANGE, DEFAULT_MAP_DASHBOARDS } from '../../../src/graph/project-dashboard.ts';
 import type { DashboardSections } from '../../../src/graph/project-dashboard.ts';
+import { AdventCalendarSettings, adventSettingsPages } from './advent/advent-settings.tsx';
 
 const SUMMARY_DEFAULTS = settingsSchema.parse({}).summaries, TERMINAL_DEFAULTS = settingsSchema.parse({}).terminal;
 function ScrollbackSelect({ value, change }: { value: AppSettings['terminal']['scrollback']; change(value: AppSettings['terminal']['scrollback']): void }) {
@@ -95,7 +98,7 @@ export function Settings({ startGuide, close, providers, plugins, openArchive, c
   const updateRow = appUpdateRow({ app: updates?.app, checkout: Boolean(appInfo?.updateRestart), packaged: Boolean(appInfo?.packaged), failure: restartError ? { at: Infinity, message: restartError } : appInfo?.updateFailure });
   const updateAndRestart = () => { setRestartError(undefined); window.craftingTable.updatesRestart().catch(error => setRestartError(error.message)); };
   useEffect(() => { let mounted = true; window.craftingTable.appInfo().then(info => { if (mounted) setAppInfo(info); }).catch(error => { if (mounted) setInfoError(String(error)); }); return () => { mounted = false; }; }, []);
-  const sections = ['Connections', 'Items', 'Agents', 'Map', 'Notifications', 'AI features', 'General', 'Plugins', 'Data & diagnostics'] as const;
+  const sections = ['Connections', 'Items', 'Agents', 'Secrets', 'Remote boxes', 'Map', 'Notifications', 'AI features', 'General', ...adventSettingsPages(), 'Plugins', 'Data & diagnostics'] as const;
   const [section, setSection] = useState<string>(() => installRequest ? 'Plugins' : initialSessionView ? 'Data & diagnostics' : initialSection
     ?? (([...sections] as string[]).includes(lastSection) || plugins.flatMap(itemViewProfiles).some(profile => profile.key === lastSection) ? lastSection : 'Connections'));
   useEffect(() => { lastSection = section; }, [section]);
@@ -134,7 +137,8 @@ export function Settings({ startGuide, close, providers, plugins, openArchive, c
   const [conversation, setConversation] = useState<AppSettings['pullRequestConversation']>({ comments: true, threads: true, reviewBodies: true, bots: false, activity: false }), [cardLabels, setCardLabels] = useState(false);
   const [agentProviders, setAgentProviders] = useState<AppSettings['agentProviders']>({ ...DEFAULT_AGENT_PROVIDERS });
   const [agentThinking, setAgentThinking] = useState<AppSettings['agentThinking']>('collapsed');
-  const [warnBeforeClosing, setWarnBeforeClosing] = useState(true), [agentsActForPerson, setAgentsActForPerson] = useState(true), [doubleClickOpensWeb, setDoubleClickOpensWeb] = useState(false), [snapToGrid, setSnapToGrid] = useState(false), [groundRightClickRing, setGroundRightClickRing] = useState(false), [offscreenAttention, setOffscreenAttention] = useState(false), [reviewOpenCounts, setReviewOpenCounts] = useState(false), [sessionCracks, setSessionCracks] = useState(false), [mapCorner, setMapCorner] = useState<AppSettings['mapCorner']>('projects'), [mapCollisions, setMapCollisions] = useState<AppSettings['mapCollisions']>('shove'), [appearance, setAppearance] = useState<AppSettings['appearance']>('system'), [itemDelete, setItemDelete] = useState(false), [autoReview, setAutoReview] = useState<AppSettings['autoReview']>({ enabled: false, agents: ['claude'] }), [mapPlots, setMapPlots] = useState(true), [hideImpliedLinks, setHideImpliedLinks] = useState(true);
+  const [warnBeforeClosing, setWarnBeforeClosing] = useState(true), [agentsActForPerson, setAgentsActForPerson] = useState(true), [doubleClickOpensWeb, setDoubleClickOpensWeb] = useState(false), [snapToGrid, setSnapToGrid] = useState(false), [groundRightClickRing, setGroundRightClickRing] = useState(false), [offscreenAttention, setOffscreenAttention] = useState(false), [reviewOpenCounts, setReviewOpenCounts] = useState(false), [sessionCracks, setSessionCracks] = useState(false), [agentMessagesOnCards, setAgentMessagesOnCards] = useState(false), [boxClouds, setBoxClouds] = useState(true), [mapCorner, setMapCorner] = useState<AppSettings['mapCorner']>('projects'), [mapCollisions, setMapCollisions] = useState<AppSettings['mapCollisions']>('shove'), [appearance, setAppearance] = useState<AppSettings['appearance']>('system'), [itemDelete, setItemDelete] = useState(false), [autoReview, setAutoReview] = useState<AppSettings['autoReview']>({ enabled: false, agents: ['claude'] }), [mapPlots, setMapPlots] = useState(true), [hideImpliedLinks, setHideImpliedLinks] = useState(true);
+  const [advent, setAdvent] = useState<AppSettings['advent']>({ enabled: true, opened: {}, switchedOff: [], giftOptions: {} });
   const [itemViews, setItemViews] = useState<AppSettings['itemViews']>({});
   const [pluginSettings, setPluginSettings] = useState<AppSettings['plugins']>({}), pluginPages = useMemo(() => pluginSettingsPages(plugins), [plugins]);
   const [quickIds, setQuickIds] = useState<string[]>([]), [menus, setMenus] = useState<AppSettings['menus']>({ order: {}, layout: {}, hidden: {} });
@@ -151,7 +155,7 @@ export function Settings({ startGuide, close, providers, plugins, openArchive, c
     window.craftingTable.settingsRead().then(snapshot => {
       if (!mounted) return;
       setWarnBeforeClosing(snapshot.value.warnBeforeClosing); setAgentsActForPerson(snapshot.value.agentsActForPerson); setConversation(snapshot.value.pullRequestConversation); setCardLabels(snapshot.value.pullRequestCardLabels); setDiagnostics(snapshot.value.diagnostics); setItemViews(snapshot.value.itemViews); setItemMapSizes(snapshot.value.itemMapSizes); setPluginSettings(snapshot.value.plugins);
-      setNeighborhood(snapshot.value.neighborhoodAppearance); setBelowAnimation(snapshot.value.belowAnimation); setUndermapLayout(snapshot.value.undermapLayout); setWorkingMark(snapshot.value.workingMark); setMapDashboards(snapshot.value.mapDashboards); setMapPlots(snapshot.value.mapPlots); setHideImpliedLinks(snapshot.value.hideImpliedLinks); setDoubleClickOpensWeb(snapshot.value.doubleClickOpensWeb); setSnapToGrid(snapshot.value.snapToGrid); setGroundRightClickRing(snapshot.value.groundRightClickRing); setOffscreenAttention(snapshot.value.offscreenAttention); setReviewOpenCounts(snapshot.value.reviewOpenCounts); setSessionCracks(snapshot.value.sessionCracks); setMapCorner(snapshot.value.mapCorner); setMapCollisions(snapshot.value.mapCollisions); setAppearance(snapshot.value.appearance); setItemDelete(snapshot.value.itemDelete); setAutoReview(snapshot.value.autoReview); setTerminal(snapshot.value.terminal);
+      setNeighborhood(snapshot.value.neighborhoodAppearance); setBelowAnimation(snapshot.value.belowAnimation); setUndermapLayout(snapshot.value.undermapLayout); setWorkingMark(snapshot.value.workingMark); setMapDashboards(snapshot.value.mapDashboards); setMapPlots(snapshot.value.mapPlots); setHideImpliedLinks(snapshot.value.hideImpliedLinks); setDoubleClickOpensWeb(snapshot.value.doubleClickOpensWeb); setSnapToGrid(snapshot.value.snapToGrid); setGroundRightClickRing(snapshot.value.groundRightClickRing); setOffscreenAttention(snapshot.value.offscreenAttention); setReviewOpenCounts(snapshot.value.reviewOpenCounts); setSessionCracks(snapshot.value.sessionCracks); setAgentMessagesOnCards(snapshot.value.agentMessagesOnCards); setBoxClouds(snapshot.value.boxClouds); setMapCorner(snapshot.value.mapCorner); setMapCollisions(snapshot.value.mapCollisions); setAppearance(snapshot.value.appearance); setItemDelete(snapshot.value.itemDelete); setAutoReview(snapshot.value.autoReview); setTerminal(snapshot.value.terminal); setAdvent(snapshot.value.advent);
       setAgentProviders(snapshot.value.agentProviders); setAgentThinking(snapshot.value.agentThinking); setAutoMode(snapshot.value.claude.autoMode); setNotifications(snapshot.value.notifications);
       setQuickIds(snapshot.value.quickItemTypes); setMenus(snapshot.value.menus); setDefaultDirectory(snapshot.value.defaultWorkingDirectory); setSummaries(snapshot.value.summaries); setPadding(String(snapshot.value.neighborhoodPadding)); setSaved(snapshot); setRemote(snapshot.value.claude.remoteControl); setAwake(snapshot.value.keepAwake); setWorkAwake(snapshot.value.keepAwakeWhileWorking); setUpdateCheck(snapshot.value.updates.check); setArgumentsText(snapshot.value.claude.arguments.join('\n'));
     }).catch(error => { if (mounted) setError(error.message); });
@@ -160,7 +164,7 @@ export function Settings({ startGuide, close, providers, plugins, openArchive, c
   const limited = Boolean(summaries && (summaries.enabled || summaries.agentTitles || summaries.attachTitles || summaries.plotNames || summaries.projectSummaries || (STANDUP_ENABLED && summaries.standupDigests)));
   const claude = { remoteControl: remote, autoMode, arguments: argumentsText.split(/\r?\n/).map(value => value.trim()).filter(Boolean) };
   const permission = claudePermissionSettings(claude);
-  const draft = saved && { ...saved.value, notifications, warnBeforeClosing, agentsActForPerson, pullRequestConversation: conversation, pullRequestCardLabels: cardLabels, itemViews, itemMapSizes, menus, plugins: pluginSettings, diagnostics: diagnostics!, quickItemTypes: quickIds, defaultWorkingDirectory: defaultDirectory.trim(), summaries: summaries!, neighborhoodPadding: Number(padding), neighborhoodAppearance: neighborhood, belowAnimation, undermapLayout, workingMark, mapDashboards, mapPlots, hideImpliedLinks, doubleClickOpensWeb, snapToGrid, groundRightClickRing, offscreenAttention, reviewOpenCounts, sessionCracks, mapCorner, mapCollisions, appearance, itemDelete, autoReview, terminal, keepAwake: awake, keepAwakeWhileWorking: workAwake, claude, agentProviders, agentThinking, updates: { check: updateCheck } };
+  const draft = saved && { ...saved.value, notifications, warnBeforeClosing, agentsActForPerson, pullRequestConversation: conversation, pullRequestCardLabels: cardLabels, itemViews, itemMapSizes, menus, plugins: pluginSettings, diagnostics: diagnostics!, quickItemTypes: quickIds, defaultWorkingDirectory: defaultDirectory.trim(), summaries: summaries!, neighborhoodPadding: Number(padding), neighborhoodAppearance: neighborhood, belowAnimation, undermapLayout, workingMark, mapDashboards, mapPlots, hideImpliedLinks, doubleClickOpensWeb, snapToGrid, groundRightClickRing, offscreenAttention, reviewOpenCounts, sessionCracks, agentMessagesOnCards, boxClouds, mapCorner, mapCollisions, appearance, itemDelete, autoReview, terminal, keepAwake: awake, keepAwakeWhileWorking: workAwake, claude, agentProviders, agentThinking, advent, updates: { check: updateCheck } };
   const changes = useMemo(() => saved ? draftChanges(saved.value, draft!, pluginPages) : [], [saved, JSON.stringify(draft)]);
   const dirty = changes.length > 0, [discarding, setDiscarding] = useState(false);
   const requestClose = () => { if (dirty) setDiscarding(true); else close(); };
@@ -286,8 +290,12 @@ export function Settings({ startGuide, close, providers, plugins, openArchive, c
         <SettingsSection label="Needs me">
           <SettingRow label="Circles for items outside the view" description="When an item that needs you is outside the view, a solid circle on the edge of the map shows which way it lies. Click a circle to slide to the item." meta="Off by default"><Switch checked={offscreenAttention} change={setOffscreenAttention} /></SettingRow>
         </SettingsSection>
+        <SettingsSection label="Item cards">
+          <SettingRow label="Show queued messages on agent cards" description="Adds the queue mark and count to an agent's card while you have messages queued for it. An armed message shows in the pending tone." meta="Off by default"><Switch checked={agentMessagesOnCards} change={setAgentMessagesOnCards} /></SettingRow>
+        </SettingsSection>
         <SettingsSection label="Agent sessions">
           <SettingRow label="Cracks on quiet sessions" description="A session card that has done nothing for a week gets a small crack in from its edge, with more at two weeks and again at four. A session that works again loses its cracks, and nothing cracks in the Undermap." meta="Off by default"><Switch checked={sessionCracks} change={setSessionCracks} /></SettingRow>
+          <SettingRow label="Clouds at agents that run on a box" description="Three small clouds around the card of an agent that runs on a box: thinner while the box is stopped, a dashed outline while it is interrupted. At far zoom one small cloud marks it." meta="On by default"><Switch checked={boxClouds} change={setBoxClouds} /></SettingRow>
         </SettingsSection>
         <SettingsSection label="Code reviews">
           <SettingRow label="Open findings on review cards" description="A review's map card shows one number per severity in its colour, counting the findings not yet sent to an agent or ignored. Once all are dealt with, a quiet check takes their place." meta="Off by default"><Switch checked={reviewOpenCounts} change={setReviewOpenCounts} /></SettingRow>
@@ -460,6 +468,9 @@ export function Settings({ startGuide, close, providers, plugins, openArchive, c
           <SettingRow label="Map canvas" description="Built with React Flow by xyflow, used under the MIT licence." />
         </SettingsSection>
       </SettingsPage>
+      <SecretsSettings hidden={section !== 'Secrets'} />
+      <RemoteBoxesSettings hidden={section !== 'Remote boxes'} openSecrets={() => selectSection('Secrets')} />
+      {sections.includes('Advent Calendar') && <AdventCalendarSettings hidden={section !== 'Advent Calendar'} advent={advent} change={setAdvent} />}
       <PluginsPage hidden={section !== 'Plugins'} installRequest={installRequest} />
       <SettingsPage id="Data & diagnostics" title="Data & diagnostics" description="Local sessions, recordings and logs. Support reports never include titles, paths, prompts or output." hidden={section !== 'Data & diagnostics'}
         meta={infoError ? <span role="alert">{infoError}</span> : appInfo && `ACT v${appInfo.version}`}>

@@ -6,7 +6,7 @@ import { isAbsolute, join, sep, win32 } from 'node:path';
 import { parsePluginManifest } from '../plugin-sdk/manifest.ts';
 import type { PluginManifest } from '../plugin-sdk/manifest.ts';
 import { INTEGRITY_FILE, MANIFEST_FILE, RELEASE_DIRECTORY, readIntegrity, verifyRelease } from '../plugin-sdk/integrity.ts';
-import { bundledPackages } from '../../src/resource-plugins/bundled/packages.generated.ts';
+import { bundledPackages } from '../../src/resource-plugins/bundled/packages.ts';
 import { GitError, nativeGit } from './plugin-git.ts';
 import type { GitRunner } from './plugin-git.ts';
 import { isCommit, parseGitSource, shortCommit } from './plugin-source.ts';

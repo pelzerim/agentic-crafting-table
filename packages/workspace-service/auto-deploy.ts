@@ -139,8 +139,17 @@ export class AutoDeploys {
     const fresh = pull ? armRecord({ id: args.requestId, pullResourceId: pull.resourceId!, pullNodeId: pull.id, now: this.now(), takeover })
       : armRecord({ id: args.requestId, rolloutResourceId: resource.id, rolloutNodeId: node.id, now: this.now(), takeover });
     const owned = this.read(recordKey(fresh));
-    if (owned?.state === 'armed') throw new Error(`Auto deploy is already armed on #${Number(findById(state.resources, owned.pullResourceId)?.data.number)}. Stop it there first.`);
+    if (owned?.state === 'armed') return this.rolloutStatus(state, node, await this.join(owned, node.id, takeover.catchUp, facts));
     return this.rolloutStatus(state, node, await this.arm(fresh, [facts]));
+  }
+  /** One pull request has one auto deploy however many rollouts its merge started: a rollout it does not follow yet is
+   * added to it, caught up the way the person chose for this rollout. What it already follows and decided stays. */
+  private async join(owned: AutoDeployRecord, rolloutNodeId: string, catchUp: CatchUp, facts: RolloutFacts) {
+    const named = owned.takeover?.rolloutNodeIds;
+    if (!owned.takeover || !named || named.includes(rolloutNodeId)) return owned;
+    const seeded = seedCatchUp({ ...owned, takeover: { ...owned.takeover, catchUp, rolloutNodeIds: [...named, rolloutNodeId] } }, [facts], this.now());
+    const counts = [...new Set([...owned.takeover.counts ?? [], ...seeded.takeover?.counts ?? []])];
+    return this.arm({ ...seeded, takeover: { ...seeded.takeover!, catchUp: owned.takeover.catchUp, ...(counts.length ? { counts } : {}) }, updatedAt: this.now() }, []);
   }
 
   private async arm(record: AutoDeployRecord, rollouts: readonly RolloutFacts[]) {

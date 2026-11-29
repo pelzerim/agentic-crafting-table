@@ -394,6 +394,15 @@ test('a plain rollout is current at its held gate, else its running phase, else 
   assert.equal(phaseTrack(undefined, plainExample({ autoValidate: true })).autoValidate, true);
 });
 
+test('a phase spelled "phase 1" in its deploy jobs and "phase-1" in its validation jobs is one phase', () => {
+  const runners = rollout({ gates: [gate(7, 'app-production')], run: { id: 101, attempt: 1, status: 'waiting', conclusion: null, headSha: 'c'.repeat(40) }, jobs: [
+    job(1, 'prod-build / build-worker-arm / Build app:worker-arm'), job(2, 'Staging - region-1 AWS / deploy'),
+    job(3, 'prod-agentic-validate-phase-1 / rollout validation'), job(4, 'Prod phase 1 - region-3 AWS / deploy'), job(5, 'prod-agentic-validate-phase-1 / auto-approval'),
+    job(6, 'prod-agentic-validate-phase-2 / rollout validation', 'waiting', null), job(7, 'Prod phase 2 - region-4 AWS / deploy', 'waiting', null), job(8, 'Prod phase 2 - region-5 AWS / deploy', 'waiting', null)] });
+  const track = phaseTrack(undefined, runners);
+  assert.deepEqual(track.phases.map(phase => [phase.name, phase.jobs.total]), [['build', 1], ['staging', 1], ['production · phase-1', 3], ['production · phase-2', 3]]);
+});
+
 test('a plain rollout whose parallel jobs interleave groups them by stage: per-stage builds are build, dev is a stage, a labelled gated phase is named', () => {
   const runners = rollout({ gates: [gate(7, 'app-production')], run: { id: 101, attempt: 1, status: 'waiting', conclusion: null, headSha: 'c'.repeat(40) }, jobs: [
     job(1, 'staging-build / build-worker-arm / Build app:worker-arm'), job(2, 'prod-build / build-tooling / Build app:tooling'), job(3, 'runtime-version'),

@@ -7,7 +7,7 @@ import type { GraphNode } from '../../src/graph/graph.ts';
 import { plotMapOrder } from '../../src/graph/project-column.ts';
 
 export type MenuScope = 'board' | 'neighborhood' | 'item' | 'project' | 'link';
-export type MenuActionId = 'open' | 'connect' | 'new-item' | 'new-project' | 'archive-browser' | 'edit' | 'complete' | 'reopen' | 'archive' | 'below' | 'surface' | 'remove-link' | 'make-blocking' | 'make-normal' | 'reverse-link' | 'open-web' | 'copy-url' | 'add-todo' | 'remove-todo' | 'auto-title' | 'move-plot' | 'plot-new' | 'plot-unpin' | `plot-pin:${string}` | 'plot-select' | 'plot-rename' | 'plot-auto' | 'plot-color' | 'plot-color-auto' | 'plot-hide' | 'plot-leave' | 'plot-below' | 'plot-lock' | `plot-merge:${string}` | 'project-into' | `project-into:${string}` | 'delete' | 'delete-cancel' | 'delete-confirm' | 'plots-toggle' | 'plots-unhide' | 'send-project' | 'context-show' | 'context-hide' | 'context-add' | 'context-clear' | 'archive-stale' | 'mute' | 'unmute' | 'settings' | 'size-default' | 'standup-report' | 'tidy' | 'show-hidden' | 'hide-item' | `send:${string}` | `convert:${string}` | `plugin:${string}` | `field:${string}`;
+export type MenuActionId = 'open' | 'connect' | 'new-item' | 'new-project' | 'archive-browser' | 'edit' | 'complete' | 'reopen' | 'archive' | 'below' | 'surface' | 'remove-link' | 'make-blocking' | 'make-normal' | 'reverse-link' | 'open-web' | 'copy-url' | 'add-todo' | 'remove-todo' | 'auto-title' | 'move-plot' | 'plot-new' | 'plot-unpin' | `plot-pin:${string}` | 'plot-select' | 'plot-rename' | 'plot-auto' | 'plot-color' | 'plot-color-auto' | 'plot-hide' | 'plot-leave' | 'plot-below' | 'plot-lock' | `plot-merge:${string}` | 'project-into' | `project-into:${string}` | 'delete' | 'delete-cancel' | 'delete-confirm' | 'plots-toggle' | 'plots-unhide' | 'send-project' | 'context-show' | 'context-hide' | 'context-add' | 'context-clear' | 'archive-stale' | 'mute' | 'unmute' | 'settings' | 'size-default' | 'standup-report' | 'tidy' | 'show-hidden' | 'hide-item' | 'advent-menu' | 'advent-open' | `advent:${string}` | `send:${string}` | `convert:${string}` | `plugin:${string}` | `field:${string}`;
 /** One choice of a row: `swatch` is the colour it is drawn in. */
 export interface MenuRowChoice { value: string; label: string; swatch?: string; checked: boolean }
 /** `remote` marks actions that write to a provider (drawn with a remote glyph). An action with a `row` is a labelled
@@ -191,6 +191,12 @@ export function contextMenuActions(scope: MenuScope, completed = false, editLabe
   return menu;
 }
 
+/** A type that names its own way off the map (`archiveLabel`, such as Remove sled) gets it as the menu's last entry; it
+ * archives the item. A menu that offers Archive already is left as it is. */
+export function withArchiveEntry(actions: MenuAction[], label: string | undefined): MenuAction[] {
+  return label && !actions.some(action => action.id === 'archive') ? [...actions, { id: 'archive', label, divider: true }] : actions;
+}
+
 /** An item's fields that have a `menu`: a submenu of their options or a row of swatches, the shown value checked. `shown`
  * names the value an item shows when that differs from its data, such as a note that became a badge on its own. */
 export function fieldMenuActions(fields: ResourceFields = {}, data: JsonObject = {}, shown: Readonly<Record<string, string>> = {}): MenuAction[] {
@@ -266,16 +272,18 @@ export function enabledMenuGroups(groups: readonly ResourceMenuGroup[] = [], set
 /** A plot's signpost menu (MAP-24). Name automatically needs Name plots on. With the plot's colors it offers
  * the six swatches of its project's neighborhood, the shown one checked, and Automatic, checked while no color is chosen. */
 /** A sign's menu. With `targets` (from `moveTargets` for its members) the whole plot can move to another project or to none, or go to Undermap.
- * With `plot`, Lock plot is checked while it is locked, and Move plot to first lists the project's other plots to merge into. */
-export function plotMenuActions(naming = true, colors?: { color: PlotColor; chosenColor?: PlotColor | string }, neighborhoodColor?: string, targets?: readonly ProjectTarget[], plot?: { locked: boolean; others: readonly Pick<PlotView, 'id' | 'name' | 'hidden'>[] }): MenuAction[] {
-  const shown = colors && (colors.chosenColor ?? colors.color), palette = plotPalette(neighborhoodColor);
+ * With `plot`, Lock plot is checked while it is locked, and Move plot to first lists the project's other plots to merge into.
+ * With `christmas` (the Christmas plot colour in effect, Advent Day 5) the colour row ends in Christmas, checked while the plot is. */
+export function plotMenuActions(naming = true, colors?: { color: PlotColor; chosenColor?: PlotColor | string }, neighborhoodColor?: string, targets?: readonly ProjectTarget[], plot?: { locked: boolean; others: readonly Pick<PlotView, 'id' | 'name' | 'hidden'>[] }, christmas?: { checked: boolean }): MenuAction[] {
+  const shown = colors && (christmas?.checked ? 'christmas' : colors.chosenColor ?? colors.color), palette = plotPalette(neighborhoodColor);
   return [
     { id: 'plot-select', label: 'Select items' },
     { id: 'plot-rename', label: 'Rename plot…' },
     { id: 'plot-auto', label: 'Name automatically', ...(naming ? {} : { disabled: true, description: 'Turn on Name plots in Settings → AI features' }) },
     ...colors ? [
-      { id: 'plot-color' as const, label: 'Color', divider: true, row: palette.map(({ slot, name, color }) => ({ value: slot, label: name, swatch: color, checked: slot === shown })), customColor: { shown: isPlotColor(shown) ? undefined : shown } },
-      { id: 'plot-color-auto' as const, label: `Automatic · ${palette.find(swatch => swatch.slot === colors.color)!.name}`, checked: !colors.chosenColor },
+      { id: 'plot-color' as const, label: 'Color', divider: true, row: [...palette.map(({ slot, name, color }) => ({ value: slot, label: name, swatch: color, checked: slot === shown })),
+        ...christmas ? [{ value: 'christmas', label: 'Christmas', swatch: 'var(--act-advent-red)', checked: christmas.checked }] : []], customColor: { shown: isPlotColor(shown) || shown === 'christmas' ? undefined : shown } },
+      { id: 'plot-color-auto' as const, label: `Automatic · ${palette.find(swatch => swatch.slot === colors.color)!.name}`, checked: !colors.chosenColor && !christmas?.checked },
     ] : [],
     ...plot ? [{ id: 'plot-lock' as const, label: 'Lock plot', divider: true, checked: plot.locked, description: 'Keeps its items; nearby items and plots never join it' }] : [],
     ...targets ? [

@@ -62,6 +62,11 @@ export class ResourceViewRegistry {
   identity(resource: ResourceRecord) {
     return `${resource.id}:${resource.pluginId}:${resource.schemaVersion}:${this.views.get(resource.pluginId)?.identity?.(resource) ?? JSON.stringify(resource)}`;
   }
+  /** What a map face (`mountNode`) is drawn from: its identity and, for a view whose own identity leaves the data out, the data
+   * too, so a face is drawn again only when what it shows changed. */
+  faceIdentity(resource: ResourceRecord) {
+    return this.views.get(resource.pluginId)?.identity ? `${this.identity(resource)}\n${JSON.stringify(resource.data)}` : this.identity(resource);
+  }
 
   async runContextAction(resource: ResourceRecord, actionId: string, services: Pick<ResourceViewServices, 'runAction'>, signal: AbortSignal) {
     const resolved = this.definitions.resolve(resource), view = this.views.get(resource.pluginId);

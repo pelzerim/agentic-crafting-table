@@ -91,12 +91,17 @@ export function rolloutStatus(value: RolloutObservation) {
 export function approvableGates(value: RolloutObservation) {
   return value.run && active.has(value.run.status) ? value.gates.filter(gate => gate.current_user_can_approve) : [];
 }
+/** The run a person can still cancel: the observed one, while GitHub has not finished it. */
+export function cancellableRun(value: RolloutObservation) {
+  return value.run && active.has(value.run.status) ? value.run : undefined;
+}
 export interface RolloutApproval { runId: number; attempt: number; environmentIds: number[] }
+export interface RolloutCancellation { runId: number; attempt: number }
 /** GitHub answers with the deployments it created; `environment` is only a name there. */
 const approvedDeployments = z.array(z.object({ id })).max(100);
 const sortedIds = (ids: number[]) => [...ids].sort((a, b) => a - b).join(',');
 
-/** Actions observer. Its only write approves the gates the user confirmed. */
+/** Actions observer. Its writes approve the gates, or cancel the run, the user confirmed. */
 export class GitHubRolloutClient {
   private transport: GitHubTransport;
   private now: () => number;
@@ -125,6 +130,22 @@ export class GitHubRolloutClient {
     if ([403, 404, 422].includes(response.status) && response.headers.get('x-ratelimit-remaining') !== '0' && !response.headers.get('retry-after')) throw new GitHubError('GITHUB_REJECTED', 'GitHub declined the approval. Refresh the rollout to see who can approve its current gates.');
     if (response.status >= 400 && response.status < 500) checkedGitHubResponse(response, this.now());
     if (response.status !== 200 || !approvedDeployments.safeParse(response.body).success) throw uncertain();
+  }
+  /** Re-reads the rollout and cancels only if it is still the run and attempt the
+   * user confirmed and GitHub has not finished it. */
+  async cancel(data: JsonObject, expected: RolloutCancellation, signal: AbortSignal) {
+    if (!this.transport.cancelRun) throw new GitHubError('GITHUB_FORBIDDEN', 'Cancelling a rollout is unavailable for this connection.');
+    const current = await this.observe(data, signal);
+    if (!current.run || current.run.id !== expected.runId || current.run.run_attempt !== expected.attempt) throw new GitHubError('GITHUB_CHANGED', 'This rollout moved to another run or attempt. Review it again before cancelling.');
+    if (!cancellableRun(current)) throw new GitHubError('GITHUB_CHANGED', 'This rollout already finished; there is nothing to cancel.');
+    const uncertain = () => Object.assign(new Error('GitHub may have cancelled this rollout. Refresh it before cancelling again.'), { outcomeUnknown: true });
+    let response;
+    try { response = await this.transport.cancelRun({ owner: String(data.owner), repo: String(data.repo), runId: current.run.id }, signal); }
+    catch (error) { if ((error as GitHubError).code === 'GITHUB_POST_UNCERTAIN') throw uncertain(); throw error; }
+    if (response.status === 409) throw new GitHubError('GITHUB_REJECTED', 'GitHub could not cancel this run: it already finished or cannot be cancelled now. Refresh the rollout.');
+    if ([403, 404].includes(response.status) && response.headers.get('x-ratelimit-remaining') !== '0' && !response.headers.get('retry-after')) throw new GitHubError('GITHUB_REJECTED', 'GitHub declined to cancel this run. Your account may not have write access to its repository.');
+    if (response.status >= 400 && response.status < 500) checkedGitHubResponse(response, this.now());
+    if (response.status !== 202) throw uncertain();
   }
   async observe(data: JsonObject, signal: AbortSignal): Promise<RolloutObservation> {
     if (!githubRollout.validateData(data)) throw new GitHubError('GITHUB_INVALID_PATH', 'Invalid rollout identity.');

@@ -1,11 +1,13 @@
 import { selectionMoves } from '../../../src/graph/selection.ts';
+import { boxClouds, cellsPath, cloudCells, cloudLookCells } from '../../../src/resource-plugins/items/remote-box/clouds.ts';
+import type { CloudLook } from '../../../src/resource-plugins/items/remote-box/clouds.ts';
 import { useItemResize } from './item-resize.ts';
 import { itemResizeLimits, resolveMapSize } from '../../../packages/core/item-map-sizes.ts';
 import type { ItemMapSizes } from '../../../packages/core/item-map-sizes.ts';
 import { agentSaid } from '../../../packages/core/last-line.ts';
 import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Background, Handle, MarkerType, Position, ReactFlow, ReactFlowProvider, ViewportPortal, useReactFlow, useViewport } from '@xyflow/react';
+import { Background, EdgeLabelRenderer, Handle, MarkerType, Position, ReactFlow, ReactFlowProvider, ViewportPortal, useReactFlow, useViewport } from '@xyflow/react';
 import type { Node, Viewport } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { impliedLinks, shownLinks } from '../../../src/graph/graph.ts';
@@ -35,8 +37,14 @@ import type { WaitingBox } from './offscreen-attention.tsx';
 import type { Badge } from '../../../src/graph/badges.ts';
 import { startMarkClock } from './mark-clock.ts';
 import { WorkingAnimalContext, WorkingMark, workingMarkStyle } from './working-mark.tsx';
+import { adventMarkStyle, useAdventWear } from './advent/outfits-mark.tsx';
+import { SnowCap } from './advent/snow-cap.tsx';
+import { useAdventMayDraw } from './advent/advent-gifts.tsx';
+import { FrameGarland } from './advent/christmas-chrome.tsx';
+import { CHRISTMAS_FIELD, CHRISTMAS_PLOT_STYLE, CHRISTMAS_TITLE, ChristmasEdges, useChristmasColours } from './advent/christmas-colours.tsx';
 import type { WorkingMarkSettings } from '../../../packages/core/settings.ts';
 import { leadPose, markLabel } from './grazing.ts';
+import { queuedMarkLabel } from './agent-messages-view.ts';
 import { fitIndicators } from './card-indicators.ts';
 import { fitTitle, releaseTitle } from './title-fit.ts';
 import { edgeTypes } from './direct-edge.tsx';
@@ -86,7 +94,7 @@ import { neighborhoodContours } from '../../../src/graph/neighborhood.ts';
 import type { Point } from '../../../src/graph/neighborhood.ts';
 import { plotFill } from '../../../src/graph/plot-fill.ts';
 import { placePlotSigns, plotSignPosition, plotSignSize, PLOT_NAME_LENGTH } from '../../../src/graph/plot-signs.ts';
-import { PLOT_MIN_LINKED, plotColor, plotPatches } from '../../../src/graph/plots.ts';
+import { PLOT_MIN_LINKED, plotColor, plotPatches, plotSpan } from '../../../src/graph/plots.ts';
 import { plotStyle } from './plot-style.ts';
 import { plotJoinIds } from './plot-join.ts';
 import { paperPaint } from './paper-color.ts';
@@ -213,6 +221,8 @@ export interface ProjectMapProps {
   dashboards?: MapDashboards;
   /** The animal on working cards' edges (Settings → Map → Working animal); a sheep without it. */
   workingMark?: WorkingMarkSettings;
+  /** Gift layers drawn in the map's viewport over the links and under the cards (Advent calendar). */
+  underCards?: ReactNode;
   /** Plots to draw (MAP-24); the host leaves out hidden ones. */
   plots?: readonly PlotView[];
   /** Every item some plot holds, hidden plots included. */
@@ -243,8 +253,17 @@ export interface ProjectMapProps {
   offscreenAttention?: boolean;
   /** Draws the open counts a map size declares with `counts` (Settings → Map → Code reviews). */
   reviewOpenCounts?: boolean;
+  /** Per agent item with queued messages: how many and how many are armed, while Settings shows them on cards (QUEUE-13). */
+  agentMessageMarks?: Readonly<Record<string, { count: number; armed: number }>>;
   /** Cracks on agent session cards quiet for a week or more (MAP-33, Settings → Map → Agent sessions); never below, where everything is old. */
   sessionCracks?: boolean;
+  /** Agent items that run on a box (BOX-MAP-01), and the line each one's box puts on its card (BOX-MAP-03). */
+  onBox?: ReadonlySet<string>;
+  /** The clouds at each box agent's card, by its box's look (BOX-MAP-06); none when the setting is off. */
+  boxClouds?: ReadonlyMap<string, CloudLook>;
+  boxLines?: ReadonlyMap<string, string>;
+  /** The line an opened box agent shows: where it runs and the round trip (BOX-LINK-05). */
+  boxDetails?: ReadonlyMap<string, string>;
   /** Chips a type's map preset reads from its data, such as GitHub labels on pull requests (Settings → Items → Pull request); off shows none. */
   cardTags?: boolean;
   /** Mute or unmute a project (MAP-25). Without it no project is drawn covered. */
@@ -268,7 +287,31 @@ const dataAt = (path: string, data: Record<string, unknown>) => path.split('.').
 /** Paper tiles keep their size at mid zoom and become a paper square only when far. */
 const PAPER_FAR_ZOOM = .35;
 type HeaderData = { needsMe: number; working: number; muted?: true } & Pick<AttentionCounts, AttentionTier>;
-type CardData = { /** Where an open item lives, for its header breadcrumb. */ location?: ItemPlace; /** Badges from short notes connected to this item, and their font size in map pixels. */ badges?: readonly Badge[]; badgeSize?: number; far: boolean; /** The card stands at its full map size, so its title may take the lines the card leaves it. */ titleFill?: boolean; /** A far-zoom icon under 16px on screen: the tier shape replaces the icon and frames are dropped. */ takeover: boolean; needsMe?: boolean; /** Close and keep in Needs me is offered at this tier. */ keep?: AttentionTier; header?: HeaderData; projectColor?: string; pips?: MapPip[]; /** The count line after pips a type's presentation drew. */ pipsLabel?: string; /** Coloured numbers in the cue row; empty draws a quiet check. */ counts?: MapCount[]; /** An agent session that cracks with age (MAP-33). */ cracks?: boolean; /** Coloured chips the type's map size reads from its data, such as GitHub labels. */ tags?: CardTag[]; frameTitle?: string; /** The short reference the type declares, shown as the card's tag when the title has none. */ reference?: string; viewSurface?: boolean; viewOpen?: boolean; mapSize?: ReturnType<typeof resolveMapSize>; mapFields: string; tiny: boolean; iconOpens: boolean; completionToggle: boolean; undermapWhenComplete?: boolean; resizable: boolean; resizing: boolean; morph?: BubbleBounds; editableTitle: boolean; /** The open view's title is edited in place. */ editableViewTitle: boolean; showFullTitle: boolean; paper?: string; paperText?: string; paperMode?: PaperMode; paperWriter?: string; paperWrittenAt?: string; item: MapItem; icon: string; brand?: string; tint?: boolean; typeName: string; tone: string; width: number; height: number; compact: boolean; expanded: boolean; visited: boolean; scale: number; projectLabel: boolean; labelOverOutline: boolean; attentionSize: number; projectNeedsMe: number; status?: string; dragging: boolean; blocked?: Blocked; linkEnd?: boolean; selected?: boolean; /** Under a closed cover: drawn as an empty box of the card's size. */ covered?: boolean };
+/** The quiet mark of an agent that runs on a box, beside its type or title (BOX-MAP-01). */
+/** The clouds of every box agent on the map, on one layer under every card, so a cloud that reaches a neighbour slips under
+ * it; drawn from each card's cached cells, so a pan or a drag only moves them. Decoration only: it takes no pointer. */
+const cloudPaths = new Map<string, { fill: string; edge: string }>();
+function cloudPathsFor(id: string, width: number, height: number, look: CloudLook) {
+  const key = `${id} ${width} ${height} ${look}`;
+  let paths = cloudPaths.get(key);
+  if (!paths) {
+    const cells = boxClouds(id).map(cloud => cloudLookCells(cloudCells(cloud, width, height), look));
+    paths = { fill: cellsPath(cells.flatMap(entry => entry.fill)), edge: cellsPath(cells.flatMap(entry => entry.edge)) };
+    if (cloudPaths.size > 2000) cloudPaths.clear();
+    cloudPaths.set(key, paths);
+  }
+  return paths;
+}
+const BoxCloudLayer = memo(function BoxCloudLayer({ nodes, looks }: { nodes: readonly CardNode[]; looks: ReadonlyMap<string, CloudLook> }) {
+  const drawn = nodes.filter(node => looks.has(node.id) && !node.hidden && node.className !== COVERED && !node.data.projectLabel && node.width && node.height);
+  return <svg className="box-clouds" aria-label="Clouds at agents on boxes" shapeRendering="crispEdges">{drawn.map(node => {
+    const width = Math.round(node.width!), height = Math.round(node.height!), look = looks.get(node.id)!, paths = cloudPathsFor(node.id, width, height, look);
+    return <g key={node.id} data-cloud-item={node.id} data-cloud-look={look} transform={`translate(${Math.round(node.position.x - width / 2)} ${Math.round(node.position.y - height / 2)})`}>
+      {paths.fill && <path className="box-cloud-fill" d={paths.fill} />}{paths.edge && <path className="box-cloud-edge" d={paths.edge} />}</g>;
+  })}</svg>;
+});
+function OnBoxMark() { return <span className="card-on-box" role="img" aria-label="Runs on a box" title="Runs on a box"><ItemIcon icon="on-box" size={8} /></span>; }
+type CardData = { /** Where an open item lives, for its header breadcrumb. */ location?: ItemPlace; /** Badges from short notes connected to this item, and their font size in map pixels. */ badges?: readonly Badge[]; badgeSize?: number; far: boolean; /** The card stands at its full map size, so its title may take the lines the card leaves it. */ titleFill?: boolean; /** A far-zoom icon under 16px on screen: the tier shape replaces the icon and frames are dropped. */ takeover: boolean; needsMe?: boolean; /** Close and keep in Needs me is offered at this tier. */ keep?: AttentionTier; header?: HeaderData; projectColor?: string; pips?: MapPip[]; /** The count line after pips a type's presentation drew. */ pipsLabel?: string; /** Coloured numbers in the cue row; empty draws a quiet check. */ counts?: MapCount[]; /** Queued messages of an agent, while Settings shows them (QUEUE-13). */ queued?: { count: number; armed: number }; /** An agent session that cracks with age (MAP-33). */ cracks?: boolean; /** Coloured chips the type's map size reads from its data, such as GitHub labels. */ tags?: CardTag[]; frameTitle?: string; /** The short reference the type declares, shown as the card's tag when the title has none. */ reference?: string; viewSurface?: boolean; viewOpen?: boolean; mapSize?: ReturnType<typeof resolveMapSize>; mapFields: string; tiny: boolean; iconOpens: boolean; completionToggle: boolean; undermapWhenComplete?: boolean; resizable: boolean; resizing: boolean; morph?: BubbleBounds; editableTitle: boolean; /** The open view's title is edited in place. */ editableViewTitle: boolean; showFullTitle: boolean; paper?: string; paperText?: string; paperMode?: PaperMode; paperWriter?: string; paperWrittenAt?: string; item: MapItem; icon: string; brand?: string; tint?: boolean; typeName: string; tone: string; width: number; height: number; compact: boolean; expanded: boolean; visited: boolean; scale: number; projectLabel: boolean; labelOverOutline: boolean; attentionSize: number; projectNeedsMe: number; status?: string; /** The agent runs on a box. */ onBox?: boolean; /** Its far-zoom mark carries a tiny cloud (BOX-MAP-06). */ cloudMark?: boolean; boxDetail?: string; dragging: boolean; blocked?: Blocked; linkEnd?: boolean; selected?: boolean; /** Under a closed cover: drawn as an empty box of the card's size. */ covered?: boolean; /** The type draws itself on no card face (`appearance.sprite`): its data, so that a change redraws it. */ sprite?: JsonObject };
 type Blocked = { text: string; blockers: { id: string; name: string }[] };
 type ItemPlace = { project?: { id: string; title: string; color: string }; plot?: { id: string; name: string } };
 type CardNode = Node<CardData, 'card'>;
@@ -319,7 +362,7 @@ const Card = memo(function Card({ data }: { data: CardData }) {
 function CardFace({ data }: { data: CardData }) {
   performanceMetrics.record('map.card-render', 1);
   const { renderDetail, renderNode, onRename, markSeen, keep, sendBelow, middleClick, open, back, settled, menu, startLink, connect, resize, resizeKey, reveal, paperWrite, paperDiscard, select, paperOpenUrl, toggleDone, unmute, badgeNote } = useContext(DetailContext);
-  const { item, expanded, compact } = data;
+  const { item, expanded, compact } = data, snowCap = useAdventMayDraw('snow-settles');
   // A done card drops the grass and the sheep but its summary still says Working.
   const done = Boolean(item.completedAt) && !expanded, running = item.activity === 'working' && !expanded, working = running && !done;
   const surface = useRef<HTMLElement>(null);
@@ -358,6 +401,15 @@ function CardFace({ data }: { data: CardData }) {
       {muted ? <button type="button" className="project-muted nodrag" aria-label={`Unmute ${item.title}`} title="Unmute project" onClick={event => { event.stopPropagation(); unmute(item.id); }} onDoubleClick={event => event.stopPropagation()}>
         <PixelGlyph name="moon" /><span className="project-muted-state">Muted</span><span className="project-muted-action">Unmute</span></button> : <ProjectHeader header={data.header} />}</div>
   </article>;
+  // A type that draws itself stands on the map as its own map view, with the card's handles and marks but no face.
+  // Small and outside a project a card would turn compact; a sprite stays itself until the far zoom's icon tiles.
+  if (data.sprite && !expanded && !data.far && renderNode) return <article ref={surface} className={`map-card sprite-card ${working ? 'working-card' : ''}`} aria-label={item.title} title={item.title}
+    data-item-id={item.id} data-world-x={item.position.x} data-world-y={item.position.y} data-dragging={data.dragging} data-selected={data.selected || undefined} data-link-end={data.linkEnd || undefined} data-tier={need ? need.tier : undefined}
+    style={{ width: data.width, height: data.height, transform: `scale(${data.scale})`, transformOrigin: 'top left' }}>
+    <div className="card-sprite">{renderNode(item)}</div>
+    {mark}
+    <button className="connect-handle nodrag nopan" aria-label={`Connect ${item.title}`} title="Drag to connect or create; press Enter to choose an item" onPointerDown={event => startLink(event, item.id)} onClick={event => { event.stopPropagation(); if (event.detail === 0) connect(event, item.id); }}>+</button><Handle type="target" position={Position.Left} /><Handle type="source" position={Position.Right} />
+  </article>;
   const paper = data.paper !== undefined && !expanded, paperColor = paper ? paperPaint(data.paper) : undefined;
   return <><article ref={surface} className={`map-card tone-${data.tone} ${paper ? 'paper-card' : ''} ${working ? 'working-card' : ''} ${data.tiny && !expanded ? 'tiny-card' : ''} ${data.showFullTitle ? 'full-title-card' : ''} ${data.mapSize && data.mapSize.height > 48 ? 'map-profile-card' : ''} ${expanded ? 'expanded' : ''} ${item.completedAt && !expanded ? 'done-card' : ''} ${compact ? 'compact' : data.height < 65 ? 'small-card' : ''}`}
     role={data.viewSurface ? "region" : undefined} aria-label={paper ? `${data.typeName}: ${item.title}` : `${item.title}${quiet ? `, ${quiet.toLowerCase()}` : ''}${data.badges?.length ? `, badges ${data.badges.map(entry => entry.text).join(', ')}` : ''}`} title={marked && markTitle !== 'Working' ? markTitle : quiet} data-paper={paper ? data.paper : undefined} data-paper-tone={paperColor?.dark ? 'dark' : undefined} data-writer={paper && data.paperWriter ? 'agent' : undefined} data-item-id={data.viewSurface ? undefined : item.id} data-expanded-item-id={data.viewSurface ? item.id : undefined} data-view-open={data.viewOpen || undefined} data-world-x={item.position.x} data-world-y={item.position.y}
@@ -371,13 +423,13 @@ function CardFace({ data }: { data: CardData }) {
     }}
     style={{ width: data.width, height: !paper || compact ? data.height : paperHeight ?? (paperOpen ? Math.max(data.height, expandedPaperHeight(data.paperText!, data.width)) : data.height), transform: `scale(${data.scale})`, transformOrigin: 'top left', ...paperColor ? { '--paper': paperColor.color } : {} }}>
     {cracks > 0 && <CardCracks level={cracks} width={data.width} height={data.height} />}
-    {marked && !compact && !data.viewSurface && <WorkingMark width={data.width} height={data.height} tiny={data.tiny} state={markState} moment={item.moment} />}
+    {marked && !compact && !data.viewSurface && <WorkingMark width={data.width} height={data.height} tiny={data.tiny} state={markState} moment={item.moment} itemId={item.id} />}
     {data.blocked && !expanded && <span className="blocked-badge" role="img" aria-label={data.blocked.text} title={data.blocked.text} style={{ fontSize: data.attentionSize * .75 }}><i aria-hidden="true" /></span>}
     {mark}
     {done && !attention && !compact && <span className="done-check" role="img" aria-label="Done" title="Done" style={{ width: data.attentionSize, height: data.attentionSize }}>
       <svg viewBox="0 0 8 8" aria-hidden="true" shapeRendering="crispEdges"><path fill="currentColor" d="M6 1h1v2H6v1H5v1H4v1H3V5H2V4H1V3h1v1h1v1h1V4h1V3h1Z" /></svg></span>}
     {badge ? <span className="status-badge" role="img" style={{ fontSize: data.attentionSize * 1.25 }} data-indicator={badge.id} data-tone={badge.tone} title={badge.label} aria-label={badge.label}><StatusGlyph icon={badge.icon} tone={badge.tone} /></span>
-      : !expanded && (item.indicators?.length || ticket || data.counts) ? <CardIndicators cues={item.indicators ?? []} counts={data.counts} icons={cueIcons} width={data.width - (data.height < 65 ? 54 : 28)} reference={ticket?.reference} reason={reason} reasonLength={need ? need.details[0].length + (age ? age.length + 3 : 0) : 0} /> : null}
+      : !expanded && (item.indicators?.length || ticket || data.counts || data.queued) ? <CardIndicators cues={item.indicators ?? []} counts={data.counts} queued={data.queued} icons={cueIcons} width={data.width - (data.height < 65 ? 54 : 28)} reference={ticket?.reference} reason={reason} reasonLength={need ? need.details[0].length + (age ? age.length + 3 : 0) : 0} /> : null}
     {paper ? compact ? <span className="paper-fold" aria-hidden="true" /> : <PaperFace title={item.title} text={data.paperText!} width={data.width} height={data.height} grow={data.mapSize?.growLines} mode={data.paperMode!} paper={data.paper!} writer={data.paperWriter ? { name: data.paperWriter, at: data.paperWrittenAt ?? '' } : undefined} expanded={paperOpen} expand={setPaperOpen} onHeight={setPaperHeight}
       actions={{ write: (patch, base) => paperWrite(item.id, patch, base), discard: () => paperDiscard(item.id),
         done: () => { surface.current?.closest<HTMLElement>('.react-flow__node')?.focus({ preventScroll: true }); select(item.id); }, openUrl: url => paperOpenUrl(url) }} />
@@ -385,11 +437,13 @@ function CardFace({ data }: { data: CardData }) {
       {data.completionToggle && !expanded && !compact ? <CompletionToggle done={done} toggle={() => toggleDone(item.id, !done)}><ItemIcon icon={data.icon} brand={data.brand} tint={data.tint} className="item-glyph" /></CompletionToggle>
         : data.iconOpens && !expanded ? <button className="item-open-icon nodrag nopan" aria-label={`Open ${data.typeName.toLowerCase()}`} onClick={event => { event.stopPropagation(); open(item.id); }}><ItemIcon icon={data.icon} brand={data.brand} tint={data.tint} className="item-glyph" /></button> : <ItemIcon icon={data.icon} brand={data.brand} tint={data.tint} className="item-glyph" />}
       {expanded ? <div className="frame-title">
-        {!compact && <div className="card-label">{!data.frameTitle && <small>{data.typeName}</small>}{data.editableViewTitle ? <InlineTitle title={item.title} save={title => onRename!(item.id, title)} /> : <strong>{item.title}</strong>}</div>}
+        {!compact && <div className="card-label">{!data.frameTitle && <small>{data.typeName}</small>}{data.editableViewTitle ? <InlineTitle title={item.title} save={title => onRename!(item.id, title)} /> : <strong>{item.title}</strong>}{data.boxDetail && <small className="frame-box-line"><OnBoxMark />{data.boxDetail}</small>}</div>}
         {data.blocked && <div className="blocked-chips nodrag" role="group" aria-label={data.blocked.text}><span>Blocked by</span>{data.blocked.blockers.map(blocker => <button key={blocker.id} type="button" title={`Go to ${blocker.name}`} onClick={event => { event.stopPropagation(); reveal(blocker.id); }}>{blocker.name}</button>)}
           <button type="button" className="blocked-summary" title={`${data.blocked.text} · go to ${data.blocked.blockers[0].name}`} onClick={event => { event.stopPropagation(); reveal(data.blocked!.blockers[0].id); }}>Blocked · {data.blocked.blockers.length}</button></div>}
       </div>
-      : !compact && <div className="card-label">{data.mapSize?.showType && data.height >= 80 && !data.editableTitle && <small>{data.typeName}</small>}{data.editableTitle ? <InlineTitle title={item.title} save={title => onRename!(item.id, title)} /> : <strong title={ticket ? item.title : undefined}>{ticket ? ticket.rest : item.title}</strong>}</div>}
+      : !compact && <div className="card-label">{data.mapSize?.showType && data.height >= 80 && !data.editableTitle && <small>{data.typeName}{data.onBox && <OnBoxMark />}</small>}{data.editableTitle ? <InlineTitle title={item.title} save={title => onRename!(item.id, title)} /> : <strong title={ticket ? item.title : undefined}>{ticket ? ticket.rest : item.title}</strong>}</div>}
+      {data.onBox && !expanded && !compact && !(data.mapSize?.showType && data.height >= 80 && !data.editableTitle) && <OnBoxMark />}
+      {data.onBox && data.cloudMark && data.far && compact && !expanded && <span className="card-box-cloud" role="img" aria-label="Runs on a box" title="Runs on a box"><ItemIcon icon="box-cloud" size={8} /></span>}
       <div className="item-frame-slot" hidden={!expanded} />
       <div className="session-toolbar-slot" hidden={!expanded} />
       {expanded && data.needsMe && need && <span className="item-needs" data-tier={need.tier} title={attentionLabel(need.tier, need.detail)}><TierMark tier={need.tier} /><b>{attentionTierInfo[need.tier].name}</b><span> · {need.details[0]}</span></span>}
@@ -412,6 +466,7 @@ function CardFace({ data }: { data: CardData }) {
         <PixelGlyph name="close" size={12} className="" />
       </button>}
     </div>
+    {expanded && <FrameGarland />}
     {!compact && !expanded && data.pips && data.mapSize && data.mapSize.summaryLines > 0 && <div className="card-pips" aria-hidden={data.pipsLabel ? undefined : true} aria-label={data.pipsLabel} role={data.pipsLabel ? "img" : undefined}>{data.pips.map((pip, index) => <i key={index} data-tone={pip.tone} data-style={pip.style} />)}{data.pipsLabel && <span className="card-pips-count">{data.pipsLabel}</span>}</div>}
     {!compact && !expanded && !item.indicators?.length && (!data.mapSize || data.mapSize.summaryLines > 0) && (running || line || reason) && <p className={`card-summary${data.pips ? ' pip-summary' : ''}`} data-said={!data.status && said ? true : undefined} style={data.mapSize ? { WebkitLineClamp: data.mapSize.summaryLines } : undefined}>{reason}{reason && line && <span className="card-reason-gap"> · </span>}{!reason && running && <span className="working-label">Working{line && ' · '}</span>}{line}</p>}
     {!compact && !expanded && data.mapSize?.fieldLines && data.mapFields ? <p className="map-size-fields" style={{ WebkitLineClamp: data.mapSize.fieldLines }}>{data.mapFields}</p> : null}
@@ -421,7 +476,7 @@ function CardFace({ data }: { data: CardData }) {
     {data.resizable && <button className="item-resize-handle nodrag nopan" aria-label={`Resize ${item.title}`} title="Drag to resize; arrow keys adjust size" onPointerDown={event => resize(event, item.id)} onKeyDown={event => resizeKey(event, item.id)} onClick={event => { event.preventDefault(); event.stopPropagation(); }}>
       <svg viewBox="0 0 12 12" aria-hidden="true" shapeRendering="crispEdges"><path fill="currentColor" d="M8 2h2v8H2V8h2V6h2V4h2Z" /></svg>
     </button>}
-  </article>{data.badges?.length && !expanded && !data.viewSurface ? <span className="card-badges" data-far={data.far || compact || undefined} style={{ fontSize: data.badgeSize }}>
+  </article>{snowCap && !expanded && !data.viewSurface && !data.far && <SnowCap id={item.id} width={data.width} scale={data.scale} />}{data.badges?.length && !expanded && !data.viewSurface ? <span className="card-badges" data-far={data.far || compact || undefined} style={{ fontSize: data.badgeSize }}>
     {data.badges.slice(0, 3).map(entry => <button key={entry.noteId} type="button" className="card-badge nodrag nopan" data-paper={entry.paper} data-paper-tone={paperPaint(entry.paper).dark ? 'dark' : undefined} style={{ '--badge-paper': paperPaint(entry.paper).color } as React.CSSProperties} aria-label={`Badge ${entry.text} on ${item.title}`} title={entry.text}
       onPointerDown={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()} onClick={event => badgeNote(event, entry.noteId, false)} onContextMenu={event => badgeNote(event, entry.noteId, true)}>{data.far || compact ? null : entry.text}</button>)}
     {data.badges.length > 3 && <span className="card-badge-more" title={data.badges.slice(3).map(entry => entry.text).join(', ')}>+{data.badges.length - 3}</span>}
@@ -448,13 +503,18 @@ function CompletionToggle({ done, toggle, children }: { done: boolean; toggle():
 }
 /** In priority order, when the row runs out of width, count labels shrink to icon plus number and other labels truncate.
  * While the card needs me the row leads with the `reason` in words; the cues follow in whatever form still fits. */
-function CardIndicators({ cues, counts, icons, width, reference, reason, reasonLength = 0 }: { cues: NonNullable<MapItem['indicators']>; counts?: MapCount[]; icons: boolean; width: number; reference?: string; reason?: React.ReactNode; reasonLength?: number }) {
+function CardIndicators({ cues, counts, queued, icons, width, reference, reason, reasonLength = 0 }: { cues: NonNullable<MapItem['indicators']>; counts?: MapCount[]; queued?: { count: number; armed: number }; icons: boolean; width: number; reference?: string; reason?: React.ReactNode; reasonLength?: number }) {
   const lead = icons ? undefined : reason, tag = icons ? undefined : reference;
   // The reference is never shortened: the cue labels give way first.
-  const room = width - (tag ? tag.length * REFERENCE_CHAR + 7 : 0) - (lead ? reasonLength * REASON_CHAR + 7 : 0) - (counts ? countsWidth(counts) + 7 : 0);
+  const room = width - (tag ? tag.length * REFERENCE_CHAR + 7 : 0) - (lead ? reasonLength * REASON_CHAR + 7 : 0) - (counts ? countsWidth(counts) + 7 : 0) - (queued ? String(queued.count).length * 6 + 18 : 0);
   const forms = icons ? undefined : fitIndicators(cues.map(cue => cue.label), Math.max(0, room));
   return <div className={`item-indicators ${icons ? 'indicator-icons' : 'indicator-labels'}${lead ? ' card-reason-row' : ''}`} aria-label="Item status">{tag && <span className="card-reference">{tag}</span>}{lead}{cues.map((cue, index) => <span key={cue.id} role="img" data-indicator={cue.id} data-tone={cue.tone} data-short={forms?.[index].short ? forms[index].text === cue.label ? 'truncated' : 'count' : undefined} title={cue.label} aria-label={cue.label}>
-    <ItemIcon icon={cue.icon} size={8} />{forms?.[index].text !== '' && <span>{forms ? forms[index].text : cue.label}</span>}</span>)}{counts && <OpenCounts counts={counts} />}</div>;
+    <ItemIcon icon={cue.icon} size={8} />{forms?.[index].text !== '' && <span>{forms ? forms[index].text : cue.label}</span>}</span>)}{counts && <OpenCounts counts={counts} />}{queued && <QueuedMark queued={queued} />}</div>;
+}
+/** An agent's queued messages: the queue mark and their count, in the pending tone while one is armed (QUEUE-13). */
+function QueuedMark({ queued }: { queued: { count: number; armed: number } }) {
+  const label = queuedMarkLabel(queued);
+  return <span className="card-agent-messages" role="img" data-armed={queued.armed ? true : undefined} aria-label={label} title={label}><ItemIcon icon="queue" size={8} /><span>{queued.count}</span></span>;
 }
 /** Layout pixels the open counts take in the cue row. */
 const countsWidth = (counts: MapCount[]) => counts.length ? counts.reduce((sum, entry) => sum + String(entry.count).length * 6 + 6, 4) : 16;
@@ -498,11 +558,11 @@ function PlotRename({ name, save, cancel }: { name: string; save(name: string): 
     onBlur={event => { const value = event.currentTarget.value; finish(() => save(value)); }} />;
 }
 /** Signs are world-anchored; only a zoom change re-renders them, never a pan. */
-const PlotSigns = memo(function PlotSigns({ signs, zoom, hovered, renaming, stats, neighborhoods, actions }: { signs: readonly PlotSign[]; zoom: number; hovered?: string; renaming?: string; stats: ReadonlyMap<string, PlotStats>; neighborhoods: ReadonlyMap<string, string>; actions: PlotSignActions }) {
+const PlotSigns = memo(function PlotSigns({ signs, zoom, hovered, renaming, stats, neighborhoods, christmas, actions }: { christmas: ReadonlySet<string>; signs: readonly PlotSign[]; zoom: number; hovered?: string; renaming?: string; stats: ReadonlyMap<string, PlotStats>; neighborhoods: ReadonlyMap<string, string>; actions: PlotSignActions }) {
   return <div className="plot-signs">{signs.map(sign => {
     const { id, name, memberIds } = sign.plot, stat = stats.get(id), tip = `plot-tip-${id}`, pinned = sign.plot.pinnedMemberIds.length > 0;
     return <div key={id} className="plot-sign" data-plot-sign={id} data-plot-color={plotColor(sign.plot)} data-spot={sign.spot} data-source={sign.plot.source} data-pinned={pinned || undefined} data-hover={hovered === id || undefined}
-      style={{ ...plotStyle(neighborhoods.get(sign.plot.projectId), plotColor(sign.plot)), left: sign.x, top: sign.y, transform: `scale(${1 / zoom})` }}>
+      style={{ ...christmas.has(id) ? CHRISTMAS_PLOT_STYLE : plotStyle(neighborhoods.get(sign.plot.projectId), plotColor(sign.plot)), left: sign.x, top: sign.y, transform: `scale(${1 / zoom})` }}>
       {renaming === id ? <PlotRename name={name} save={value => actions.save(id, value)} cancel={actions.cancel} />
         : <button type="button" className="plot-sign-button nodrag nopan" aria-label={`Plot: ${name}, ${pinned ? 'pinned, ' : ''}${memberIds.length} items`} aria-describedby={hovered === id ? tip : undefined}
           onPointerEnter={event => { if (!event.buttons) actions.hover(id); }} onPointerLeave={() => actions.hover(undefined)} onFocus={() => actions.hover(id)} onBlur={() => actions.hover(undefined)}
@@ -756,7 +816,7 @@ function MapCanvas(props: ProjectMapProps) {
     const paperType = record && (props.registry ?? registry).get(record.pluginId), spec = paperType?.appearance?.paper;
     const paper = spec && record ? { color: String(record.data[spec.paperField ?? ''] ?? '') || 'mint', text: String(record.data[spec.textField] ?? '') } : undefined;
     const writer = paperType?.authorship && record?.data[paperType.authorship.field] as { name?: unknown; at?: unknown } | undefined;
-    return { item, record, presentation: view, paper: paper?.color, paperText: paper?.text, paperWriter: typeof writer?.name === 'string' ? writer.name : undefined, paperWrittenAt: typeof writer?.at === 'string' ? writer.at : undefined, mapSize, mapFields, pips: pips?.length ? pips : undefined, pipsLabel: presented?.label, counts, tags: tags.length ? tags : undefined, frameTitle: view?.frameTitle, reference: view?.reference, view: view?.view, tiny: Boolean(mapSize && mapSize.height <= 36 && !mapSize.iconOnly), iconOpens: view?.appearance.openFromIcon === true, completionToggle: view?.appearance.completionToggle === true, undermapWhenComplete: view?.appearance.undermapWhenComplete === true, showFullTitle: view?.appearance.showFullTitle === true, editableTitle: view?.appearance.editableTitle === true, editableViewTitle: view?.appearance.editableViewTitle === true, width, height, x: item.position.x, y: item.position.y, icon: presentationIcon(view, Boolean(item.completedAt)), brand: view?.brand, tint: view?.appearance.brandTint === true, tone: view?.appearance.tone ?? 'mint', typeName: paper ? paperType!.name : view?.typeName ?? 'Project' };
+    return { item, record, presentation: view, sprite: view?.appearance.sprite === true ? record?.data : undefined, paper: paper?.color, paperText: paper?.text, paperWriter: typeof writer?.name === 'string' ? writer.name : undefined, paperWrittenAt: typeof writer?.at === 'string' ? writer.at : undefined, mapSize, mapFields, pips: pips?.length ? pips : undefined, pipsLabel: presented?.label, counts, tags: tags.length ? tags : undefined, frameTitle: view?.frameTitle, reference: view?.reference, view: view?.view, tiny: Boolean(mapSize && mapSize.height <= 36 && !mapSize.iconOnly), iconOpens: view?.appearance.openFromIcon === true, completionToggle: view?.appearance.completionToggle === true, undermapWhenComplete: view?.appearance.undermapWhenComplete === true, showFullTitle: view?.appearance.showFullTitle === true, editableTitle: view?.appearance.editableTitle === true, editableViewTitle: view?.appearance.editableViewTitle === true, width, height, x: item.position.x, y: item.position.y, icon: presentationIcon(view, Boolean(item.completedAt)), brand: view?.brand, tint: view?.appearance.brandTint === true, tone: view?.appearance.tone ?? 'mint', typeName: paper ? paperType!.name : view?.typeName ?? 'Project' };
   };
   // Items a drag preview leaves in place keep their box, so their cards do not re-render per frame.
   const measured = useRef<{ inputs: unknown[]; boxes: WeakMap<MapItem, ReturnType<typeof measureBox>> }>(undefined);
@@ -799,15 +859,15 @@ function MapCanvas(props: ProjectMapProps) {
   const mutedProjects = useMemo(() => mutedKey ? new Set(mutedKey.split('\n')) : NOT_MUTED, [mutedKey]);
   const mute = useMutePeek(mutedProjects), peek = mute.peek;
   // A preset colour is a biome on the map (BIOME-01). Muted and custom-coloured fields and the Undermap stay one plain colour.
-  const fieldAppearance = props.neighborhoodAppearance ?? DEFAULT_NEIGHBORHOOD_APPEARANCE;
+  const fieldAppearance = props.neighborhoodAppearance ?? DEFAULT_NEIGHBORHOOD_APPEARANCE, christmas = useChristmasColours();
   const grounds = useMemo(() => {
     const byId = new Map(props.nodes.map(node => [node.id, node])), tint = props.neighborhoodColor ?? ((color: string) => color);
     const biomes = fieldAppearance.style === 'biome' && props.layer !== 'below' && !props.neighborhoodColor;
     return projects.map(project => {
-      const muted = mutedProjects.has(project.id), color = projectColor(byId.get(project.id));
-      return { project, color: muted ? 'var(--act-mute-hull)' : tint(color), biome: biomes && !muted ? biomeFor(color) : undefined, items: neighborhoodCache.current.get(project.id)?.footprints ?? NO_FOOTPRINTS };
+      const muted = mutedProjects.has(project.id), festive = !muted && christmas.projects.has(project.id), color = projectColor(byId.get(project.id));
+      return { project, color: muted ? 'var(--act-mute-hull)' : festive ? CHRISTMAS_FIELD : tint(color), biome: biomes && !muted && !festive ? biomeFor(color) : undefined, items: neighborhoodCache.current.get(project.id)?.footprints ?? NO_FOOTPRINTS };
     });
-  }, [projects, props.nodes, props.neighborhoodColor, props.layer, mutedProjects, fieldAppearance.style]);
+  }, [projects, props.nodes, props.neighborhoodColor, props.layer, mutedProjects, fieldAppearance.style, christmas.projects]);
   const flatGround = !biomeDetailVisible(fieldAppearance.pixelSize, viewport.zoom, devicePixelRatio);
   useEffect(() => mute.focus(keyboardFocused && mutedProjects.has(keyboardFocused) ? keyboardFocused : undefined), [keyboardFocused, mutedProjects]);
   const coverPress = useRef<{ x: number; y: number }>(undefined);
@@ -833,8 +893,9 @@ function MapCanvas(props: ProjectMapProps) {
       if (cached && cached.key === key && cached.field === field) { next.set(plot.id, cached); return [cached.shape]; }
       computed = true;
       const parts = plotPatches(members.map(box => ({ id: box.item.id, projectId: plot.projectId, x: box.x, y: box.y, width: box.width, height: box.height })));
-      const outlines = parts.map(part => neighborhoodContours(part, PLOT_PADDING, PLOT_CELL)[0]), paths = ['', ''];
-      for (const outline of outlines) plotFill(outline, field, PLOT_CELL).paths.forEach((path, shade) => { paths[shade] += path; });
+      const outlines = parts.map(part => neighborhoodContours(part, PLOT_PADDING, PLOT_CELL)[0]);
+      // Members far apart: the whole area they span is the plot's ground, with each patch's rounded outline at its edge.
+      const { paths } = plotFill(parts.length > 1 ? [...outlines, plotSpan(parts.flat(), PLOT_PADDING)] : outlines, field, PLOT_CELL);
       const xs = outlines[0].map(point => point.x), ys = outlines[0].map(point => point.y);
       const bounds = { left: Math.min(...xs), top: Math.min(...ys), right: Math.max(...xs), bottom: Math.max(...ys) };
       const shape = { plot, parts: parts.length, paths, outlines, bounds, center: { x: (bounds.left + bounds.right) / 2, y: (bounds.top + bounds.bottom) / 2 } };
@@ -929,7 +990,7 @@ function MapCanvas(props: ProjectMapProps) {
       // A card never pans the map, even while it cannot be dragged (Undermap, a save, a resize).
       className: quiet ? peek?.id === box.item.projectId ? PEEKED : COVERED : projectLabel ? 'nopan project-title-node' : 'nopan',
       zIndex: quiet ? -2 : itemResize.preview?.id === box.item.id ? 5 : projectLabel ? 0 : 1,
-      data: { badges: projectLabel ? undefined : props.badges?.get(box.item.id), badgeSize: Math.min(20, Math.max(11, 11 / viewport.zoom)), far: !projectLabel && level === 'overview', titleFill: !projectLabel && (fullSize || detail >= 1), takeover: !projectLabel && !fullSize && attentionTakesOver(width, viewport.zoom), header: header?.header, projectColor: projectLabel ? (props.neighborhoodColor ?? (color => color))(projectColor(box.item)) : undefined, pips: box.pips, pipsLabel: box.pipsLabel, counts: props.reviewOpenCounts ? box.counts : undefined, cracks: props.sessionCracks && props.layer !== 'below' && box.record?.pluginId === 'agent.session' || undefined, tags: projectLabel ? undefined : box.tags, frameTitle: box.frameTitle, reference: box.reference, mapSize: box.mapSize, mapFields: box.mapFields, tiny: box.tiny, iconOpens: box.iconOpens, completionToggle: box.completionToggle && Boolean(props.onComplete), undermapWhenComplete: box.undermapWhenComplete, resizable: Boolean(props.onResize && !mirror && !focus && !projectLabel && !quiet && detail >= .35), resizing: itemResize.preview?.id === box.item.id, viewOpen: box.item.id === focus, showFullTitle: box.showFullTitle, editableTitle: box.editableTitle && Boolean(props.onRename), editableViewTitle: box.editableViewTitle && Boolean(props.onRename), paper: box.paper, paperText: box.paperText, paperMode, paperWriter: box.paperWriter, paperWrittenAt: box.paperWrittenAt, item: box.item, icon: box.icon, brand: box.brand, tint: box.tint, typeName: box.typeName, tone: box.tone, width, height, compact: box.mapSize?.iconOnly || !project && (paperMode ? paperMode === 'far' : detail < .35), expanded: false, visited: false, scale, projectLabel, labelOverOutline: projectLabel, projectNeedsMe: rollups.get(box.item.id)?.needsMe ?? 0, attentionSize: projectLabel ? 14 : Math.max(14, 8 / viewport.zoom), dragging: drag?.id === box.item.id, blocked: projectLabel ? undefined : blocking.blocked.get(box.item.id), linkEnd: inspectedBlock && (inspectedBlock.sourceId === box.item.id || inspectedBlock.targetId === box.item.id), selected: !projectLabel && selection.has(box.item.id), covered } });
+      data: { badges: projectLabel ? undefined : props.badges?.get(box.item.id), badgeSize: Math.min(20, Math.max(11, 11 / viewport.zoom)), far: !projectLabel && level === 'overview', titleFill: !projectLabel && (fullSize || detail >= 1), takeover: !projectLabel && !fullSize && attentionTakesOver(width, viewport.zoom), header: header?.header, projectColor: projectLabel ? christmas.projects.has(box.item.id) ? CHRISTMAS_TITLE : (props.neighborhoodColor ?? (color => color))(projectColor(box.item)) : undefined, pips: box.pips, pipsLabel: box.pipsLabel, counts: props.reviewOpenCounts ? box.counts : undefined, queued: projectLabel ? undefined : props.agentMessageMarks?.[box.item.id], cracks: props.sessionCracks && props.layer !== 'below' && box.record?.pluginId === 'agent.session' || undefined, onBox: props.onBox?.has(box.item.id) || undefined, cloudMark: props.boxClouds?.has(box.item.id) || undefined, status: props.boxLines?.get(box.item.id), boxDetail: props.boxDetails?.get(box.item.id), tags: projectLabel ? undefined : box.tags, frameTitle: box.frameTitle, reference: box.reference, mapSize: box.mapSize, mapFields: box.mapFields, tiny: box.tiny, iconOpens: box.iconOpens, completionToggle: box.completionToggle && Boolean(props.onComplete), undermapWhenComplete: box.undermapWhenComplete, resizable: Boolean(props.onResize && !mirror && !focus && !projectLabel && !quiet && detail >= .35), resizing: itemResize.preview?.id === box.item.id, viewOpen: box.item.id === focus, showFullTitle: box.showFullTitle, editableTitle: box.editableTitle && Boolean(props.onRename), editableViewTitle: box.editableViewTitle && Boolean(props.onRename), paper: box.paper, sprite: box.sprite, paperText: box.paperText, paperMode, paperWriter: box.paperWriter, paperWrittenAt: box.paperWrittenAt, item: box.item, icon: box.icon, brand: box.brand, tint: box.tint, typeName: box.typeName, tone: box.tone, width, height, compact: box.mapSize?.iconOnly || !project && (paperMode ? paperMode === 'far' : detail < .35), expanded: false, visited: false, scale, projectLabel, labelOverOutline: projectLabel, projectNeedsMe: rollups.get(box.item.id)?.needsMe ?? 0, attentionSize: projectLabel ? 14 : Math.max(14, 8 / viewport.zoom), dragging: drag?.id === box.item.id, blocked: projectLabel ? undefined : blocking.blocked.get(box.item.id), linkEnd: inspectedBlock && (inspectedBlock.sourceId === box.item.id || inspectedBlock.targetId === box.item.id), selected: !projectLabel && selection.has(box.item.id), covered } });
   });
   const nodes = projected.length === previousNodes.current.length && projected.every((node, index) => node === previousNodes.current[index]) ? previousNodes.current : projected;
   // Detail surfaces are screen-space siblings, never graph nodes or edge endpoints.
@@ -1370,8 +1431,9 @@ function MapCanvas(props: ProjectMapProps) {
     else if (action.id === 'plot-rename') setRenamingPlot(plot.id);
     else if (action.id === 'plot-hide') void props.onPlot?.(plot.projectId, { operation: 'hide', plotId: plot.id, hidden: true });
     else if (action.id === 'plot-auto') void props.onPlot?.(plot.projectId, { operation: 'auto', plotId: plot.id });
-    else if (action.id === 'plot-color' && action.value) void props.onPlot?.(plot.projectId, { operation: 'color', plotId: plot.id, color: action.value });
-    else if (action.id === 'plot-color-auto') void props.onPlot?.(plot.projectId, { operation: 'color', plotId: plot.id, color: null });
+    else if (action.id === 'plot-color' && action.value === 'christmas') christmas.setPlot(plot.id, true);
+    else if (action.id === 'plot-color' && action.value) { if (christmas.plots.has(plot.id)) christmas.setPlot(plot.id, false); void props.onPlot?.(plot.projectId, { operation: 'color', plotId: plot.id, color: action.value }); }
+    else if (action.id === 'plot-color-auto') { if (christmas.plots.has(plot.id)) christmas.setPlot(plot.id, false); void props.onPlot?.(plot.projectId, { operation: 'color', plotId: plot.id, color: null }); }
     else if (action.id === 'plot-lock') void props.onPlot?.(plot.projectId, { operation: 'lock', plotId: plot.id, locked: !plot.locked });
     else if (action.id.startsWith('plot-merge:')) void props.onPlot?.(plot.projectId, { operation: 'merge', plotId: plot.id, into: action.id.slice('plot-merge:'.length) });
     else if (action.id === 'plot-leave') props.onMoveItems?.(plot.memberIds, null);
@@ -1563,9 +1625,9 @@ function MapCanvas(props: ProjectMapProps) {
     return () => window.removeEventListener('paste', paste);
   });
   const animal = props.workingMark?.animal ?? 'sheep', kits = props.workingMark?.helpers !== 'same';
-  const workingAnimal = useMemo(() => ({ animal, kits }), [animal, kits]);
+  const wear = useAdventWear(), workingAnimal = useMemo(() => ({ animal, kits, wear }), [animal, kits, wear]);
   const nativeDropTarget = (target: EventTarget) => (target as Element).closest('input,textarea,select,[contenteditable]:not([contenteditable="false"]),.terminal-host');
-  return <DetailContext.Provider value={detailContext}><WorkingAnimalContext.Provider value={workingAnimal}><div ref={container} className="map-area" style={{ '--map-zoom': viewport.zoom, ...workingMarkStyle } as React.CSSProperties} data-layer={props.layer ?? 'map'} data-undermap-layout={props.layer === 'below' ? mirror ? 'mirror' : 'classic' : undefined} data-dashboards={dashboards || undefined} data-todo-drag={props.todoDrag ? true : undefined} onPointerLeave={() => { setHovered(undefined); setHoveredEdge(undefined); }} data-zoom={viewport.zoom} data-level={level} data-resizing={Boolean(itemResize.preview)} data-focus={focus ?? ''} data-overview={overview} data-corner={props.mapCorner ?? 'projects'}
+  return <DetailContext.Provider value={detailContext}><WorkingAnimalContext.Provider value={workingAnimal}><div ref={container} className="map-area" style={{ '--map-zoom': viewport.zoom, ...workingMarkStyle, ...adventMarkStyle } as React.CSSProperties} data-layer={props.layer ?? 'map'} data-zoom-level={level} data-undermap-layout={props.layer === 'below' ? mirror ? 'mirror' : 'classic' : undefined} data-dashboards={dashboards || undefined} data-todo-drag={props.todoDrag ? true : undefined} onPointerLeave={() => { setHovered(undefined); setHoveredEdge(undefined); }} data-zoom={viewport.zoom} data-level={level} data-resizing={Boolean(itemResize.preview)} data-focus={focus ?? ''} data-overview={overview} data-corner={props.mapCorner ?? 'projects'}
     onDragOver={event => {
       // A to-do row lands on the map even over an item's text; only other drops may belong to a field.
       const todo = !focus && props.onTodoDrop && event.dataTransfer.types.includes('application/x-crafting-todo-map');
@@ -1692,11 +1754,15 @@ function MapCanvas(props: ProjectMapProps) {
       selectionKeyCode={null} multiSelectionKeyCode={null} elementsSelectable={false} nodesConnectable={false} deleteKeyCode={null} onlyRenderVisibleElements={false}
       panOnDrag={!itemResize.preview && !viewInteracting} zoomOnScroll={!itemResize.preview && !viewInteracting} zoomOnPinch={!itemResize.preview && !viewInteracting}>
       <Background color={props.layer === 'below' ? ink.belowDots : ink.dots} gap={24} size={1} />
+      <EdgeLabelRenderer>{props.underCards}</EdgeLabelRenderer>
       <ViewportPortal>{grounds.some(ground => ground.biome) && <div className="neighborhood-biomes" data-flat={flatGround || undefined} aria-hidden="true" style={{ opacity: fieldAppearance.brightness / 100 }}>{grounds.map(({ project, biome, items }) => biome && <BiomeGround key={project.id} id={project.id} points={project.points} appearance={fieldAppearance} biome={biome} items={items} flat={flatGround} attaching={attachingTo === project.id || ghostProject === project.id} dragging={Boolean(drag || itemResize.preview || todoGhost)} />)}</div>}
         <svg className="neighborhoods" aria-label="Project neighborhoods" opacity=".24" shapeRendering="crispEdges">{grounds.map(({ project, color, biome }) => <NeighborhoodField key={project.id} id={project.id} points={project.points} appearance={props.neighborhoodAppearance} attaching={attachingTo === project.id || ghostProject === project.id} dragging={Boolean(drag || itemResize.preview || todoGhost)} color={color} biome={biome?.id} />)}
-          {!dashboards && plotShapes.map(shape => <g key={shape.plot.id} className="plot-patch" data-plot-patch={shape.plot.id} data-plot-color={plotColor(shape.plot)} style={plotStyle(plotNeighborhoods.get(shape.plot.projectId), plotColor(shape.plot))} data-parts={shape.parts} data-hover={hoveredPlot === shape.plot.id || undefined} aria-hidden="true">{shape.paths.map((path, shade) => <path key={shade} data-shade={shade} d={path} />)}</g>)}</svg>
+          {!dashboards && plotShapes.map(shape => <g key={shape.plot.id} className="plot-patch" data-plot-patch={shape.plot.id} data-plot-color={plotColor(shape.plot)} style={christmas.plots.has(shape.plot.id) ? CHRISTMAS_PLOT_STYLE : plotStyle(plotNeighborhoods.get(shape.plot.projectId), plotColor(shape.plot))} data-parts={shape.parts} data-hover={hoveredPlot === shape.plot.id || undefined} aria-hidden="true">{shape.paths.map((path, shade) => <path key={shade} data-shade={shade} d={path} />)}</g>)}</svg>
+        <ChristmasEdges cell={PLOT_CELL} plots={dashboards ? [] : plotShapes.filter(shape => christmas.plots.has(shape.plot.id)).map(shape => ({ id: shape.plot.id, outline: shape.outlines[0] }))}
+          projects={grounds.filter(ground => ground.color === CHRISTMAS_FIELD).map(ground => ({ id: ground.project.id, outline: ground.project.points }))} />
+        {props.boxClouds && props.boxClouds.size > 0 && props.layer !== 'below' && level !== 'overview' && !dashboards && <BoxCloudLayer nodes={nodes} looks={props.boxClouds} />}
         {coverShapes.length > 0 && <MuteCovers shapes={coverShapes} appearance={props.neighborhoodAppearance} peek={peek} attaching={attachingTo ?? ghostProject} handlers={coverHandlers} />}
-        {!dashboards && plotSigns.length > 0 && <PlotSigns signs={plotSigns} zoom={viewport.zoom} hovered={hoveredPlot} renaming={renamingPlot} stats={plotStats} neighborhoods={plotNeighborhoods} actions={plotActions} />}
+        {!dashboards && plotSigns.length > 0 && <PlotSigns signs={plotSigns} christmas={christmas.plots} zoom={viewport.zoom} hovered={hoveredPlot} renaming={renamingPlot} stats={plotStats} neighborhoods={plotNeighborhoods} actions={plotActions} />}
         {mirror && !dashboards && <UndermapMonths areas={mirror.areas} toggle={mirror.toggle} />}
         {mirror && dashboards && <UndermapPlates areas={mirror.areas} zoom={viewport.zoom} color={undermapActions.color} open={undermapActions.open} menu={undermapActions.menu} />}
         {dashboardViews.length > 0 && <div className="project-dashboards">{dashboardViews.map(view => <div key={view.board.id} className="project-dashboard-anchor nopan" data-mode={view.layout.mode} data-dragging={drag?.id === view.board.id || undefined} onContextMenu={event => context(event, view.board.id)} onPointerDown={event => dashboardDrag.grab(event, view.board.id)}
@@ -1737,7 +1803,7 @@ function MapCanvas(props: ProjectMapProps) {
     {focus && <nav className="map-trail" aria-label="Map location"><span>{place?.project?.title ?? 'Floating item'}</span>{place?.plot && <><span>/</span><span>{place.plot.name}</span></>}<span>/</span><span>{props.nodes.find(node => node.id === focus)?.title}</span>
       {connected.length > 0 && <div className="connected-items" role="group" aria-label="Connected items">{connected.map(box => <button key={box.item.id} aria-label={`Open connected item: ${box.item.title}`} title={box.item.title} onClick={() => open(box.item.id)}><ItemIcon icon={box.icon} brand={box.brand} tint={box.tint} /></button>)}</div>}
     </nav>}
-    {plotMenu && <CanvasMenu screen={plotMenu.screen} actions={plotMenuActions(props.plotNaming ?? true, plotOf(plotMenu.id), plotNeighborhoods.get(plotOf(plotMenu.id)?.projectId ?? ''), props.plotTargets && props.onMoveItems && plotOf(plotMenu.id) ? props.plotTargets(plotOf(plotMenu.id)!.memberIds) : undefined, plotOf(plotMenu.id) && plotMenuPlot(plotOf(plotMenu.id)!))} act={plotMenuAct} close={() => setPlotMenu(undefined)} />}
+    {plotMenu && <CanvasMenu screen={plotMenu.screen} actions={plotMenuActions(props.plotNaming ?? true, plotOf(plotMenu.id), plotNeighborhoods.get(plotOf(plotMenu.id)?.projectId ?? ''), props.plotTargets && props.onMoveItems && plotOf(plotMenu.id) ? props.plotTargets(plotOf(plotMenu.id)!.memberIds) : undefined, plotOf(plotMenu.id) && plotMenuPlot(plotOf(plotMenu.id)!), christmas.offerPlot ? { checked: christmas.plots.has(plotMenu.id) } : undefined)} act={plotMenuAct} close={() => setPlotMenu(undefined)} />}
     <ZoomBar zoom={viewport.zoom} dashboards={dashboardSetting} zoomTo={zoom => void zoomTo(zoom)} />
     {!focus && props.offscreenAttention && <OffscreenAttention boxes={waiting} camera={viewport} screen={size} go={box => { clearInspection(); void setCenter(box.x, box.y, { zoom: viewport.zoom, duration: duration() }); }} />}
   </div></WorkingAnimalContext.Provider></DetailContext.Provider>;

@@ -11,7 +11,10 @@ const UI_GLYPHS: Record<string, GlyphName<12>> = {
   workflow: 'workflow', bookmark: 'bookmark', video: 'video', circle: 'circle', 'circle-dashed': 'circle-dashed', 'circle-dot': 'circle-dot', open: 'open',
   external: 'external', copy: 'copy', refresh: 'refresh', undermap: 'undermap', archive: 'archive', plus: 'plus', minus: 'minus',
   inbox: 'inbox', 'chevron-left': 'chevron-left', rocket: 'rocket', box: 'box', remote: 'remote', clock: 'clock',
-  bell: 'bell', x: 'close', 'alert-triangle': 'alert', bang: 'bang',
+  bell: 'bell', x: 'close', 'alert-triangle': 'alert', bang: 'bang', queue: 'queue', gift: 'gift', tree: 'tree', snowman: 'snowman', poem: 'poem', cup: 'cup', 'tic-tac-toe': 'tic-tac-toe',
+  mitten: 'mitten', 'fortune-cookie': 'fortune-cookie', 'memory-cards': 'memory-cards', star: 'star', bauble: 'bauble', snowflake: 'snowflake',
+  candle: 'candle', sled: 'sled',
+  'cup-steam': 'cup-steam', raccoon: 'raccoon',
 };
 
 /** Status and small-control names drawn from the 8×8 glyphs: one distinct shape per indicator so state reads in greyscale. */
@@ -19,8 +22,8 @@ const STATUS_GLYPHS: Record<string, GlyphName> = {
   check: 'check', seen: 'check', x: 'close', clock: 'clock', 'alert-triangle': 'alert', 'git-merge': 'git-merge',
   'git-pull-request': 'git-pull-request', 'message-square': 'message', working: 'working', plus: 'plus', minus: 'minus',
   review: 'search', unlink: 'unlink', archive: 'archive', 'chevron-left': 'chevron-left', 'tier-board': 'tier-board',
-  'tier-icon': 'tier-icon', 'tier-card': 'tier-card', open: 'open', external: 'external', remote: 'remote',
-  undermap: 'undermap', refresh: 'refresh', inbox: 'inbox',
+  'tier-icon': 'tier-icon', 'tier-card': 'tier-card', open: 'open', external: 'external', remote: 'remote', 'on-box': 'on-box', 'box-cloud': 'box-cloud',
+  undermap: 'undermap', refresh: 'refresh', inbox: 'inbox', lock: 'lock', queue: 'queue-mark', 'send-next': 'send-next', gift: 'gift-small', snowflake: 'snowflake-small',
 };
 const VIEW_BOX: Record<GlyphSize, string> = { 8: '-.5 -.5 9 9', 12: '0 0 12 12' };
 

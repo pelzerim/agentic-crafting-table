@@ -3,14 +3,33 @@
 Releases are Git tags (`vX.Y.Z`); `npm run update` moves a checkout to the newest one. Entries contributed by others name
 their pull request and author.
 
-## Unreleased
+## 0.26.0 — 2026-11-29
 
 ### Agents
+- **Agents on remote boxes**: a new Claude agent can run on a machine in your own cloud account instead of on this computer. **Runs on** in the start form picks this computer, a new box or a free one. The app creates the box, installs what the agent needs and starts the agent there; its item shows the same terminal, status, Needs me and history as a local agent. A box nobody uses stops itself, and a stopped box starts again when you open its agent. Settings → Remote boxes holds the account, the defaults for new boxes, what is copied to a box, the limits for agents, every box with its cost estimate, and a reminder for boxes stopped for a long time. One cloud provider is built so far; `docs/remote-boxes.md` names it and says what the account needs.
+- **Goals**: **Goal…** in an agent's Session menu gives the agent a check command and limits. It keeps working until the check passes or a limit is reached, on a box also with this computer closed. The goal's line in the agent's view says where it stands.
+- **Secrets**: Settings → Secrets keeps secrets read from the keychain or a command and grants them to agents or projects by name. A granted secret reaches the agent at launch, on this computer or on a box; an agent can ask for one it misses.
+- **Queued messages**: the button in the bottom left corner of an agent's view opens a list of messages for that agent. Send one now, or arm it to go when the agent finishes its turn; **Send in order** works through the list. **Queued messages…** in the Session menu opens the same list. A mark on agent cards is behind Settings → Map → Item cards, off by default.
+- **A box agent can put a link on the map**: an agent on a box may add a pull request, issue, ticket, page or web link it worked on to the map, linked to its own item. It reaches nothing else on the map.
 - **Find in an agent session with Ctrl+F**: on Linux and Windows Ctrl+F opens the find bar in a Claude, Codex or other agent session, and Ctrl+Shift+F does in any terminal; a shell keeps Ctrl+F. In the bar ↓ and ↑ step to the next and previous match as Enter and Shift+Enter do, and F3, ⌘G and Ctrl+G go to the next match, with Shift to the previous one. The terminal scrolls to each match, so a long conversation can be searched back through its scrollback. (#48, @timohuovinen)
 - **Thinking details**: open native thinking controls from the agent session header. Pick the default for new and resumed Claude and Gemini sessions in Settings → Agents. (#49, @timohuovinen)
 
 ### Map
+- **A plot is one ground**: a plot's colour covers the whole area its members span, and far parts of a plot are joined along their links.
 - **Ctrl+F finds on the map and the Undermap on Linux and Windows**: the key opens the map's find bar, or focuses the Undermap's find field while below, as ⌘F does on macOS. The Super key still works. (#48, @timohuovinen)
+
+### Rollouts
+- **Cancel a running rollout** from its right-click menu.
+- **Validation before approval**: a gated workflow is validated before its first gate, and an approval is asked for only after the validation due before it is final. A second rollout of a pull request joins its armed auto deploy, and a phase spelled differently in two jobs is one phase.
+
+### Terminal
+- **A session on a box opens at once**: opening it replays only the last part of its output instead of everything it ever printed.
+
+### Performance
+- **Smaller updates to the window**: the window is sent what changed in the workspace, not the whole workspace, on every change.
+
+### Seasonal
+- **Something for December**: a small surprise waits on the map from 1 December. It can be switched off where it appears and in Settings, and it is gone on 1 January.
 
 ## 0.25.0 — 2026-11-25
 

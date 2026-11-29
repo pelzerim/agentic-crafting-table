@@ -1,0 +1,14 @@
+{
+  "SpotInstanceRequests": [
+    {
+      "SpotInstanceRequestId": "sir-aaaaaaa1",
+      "State": "active",
+      "Status": { "Code": "fulfilled", "Message": "Your spot request is fulfilled." },
+      "Type": "persistent",
+      "InstanceInterruptionBehavior": "stop",
+      "InstanceId": "i-0aaaaaaaaaaaaaaa1",
+      "Tags": [ { "Key": "act:box", "Value": "0b6c2f7e-1d1e-4c55-9a6b-3f1a2b3c4d5e" } ]
+    },
+    { "SpotInstanceRequestId": "sir-aaaaaaa2", "State": "disabled", "Status": { "Code": "instance-stopped-no-capacity" }, "Type": "persistent" }
+  ]
+}

@@ -124,6 +124,16 @@ const menuLists = (max: number) => z.record(z.string().min(1).max(200), z.array(
  * separators could be placed (entry ids only); it is still read and is replaced by a layout when that type's menu is
  * next changed. An absent type uses the default menu; ids the menu does not have are kept and ignored. */
 export const menuSettingsSchema = z.object({ order: menuLists(200), layout: menuLists(400), hidden: menuLists(200) }).default({ order: {}, layout: {}, hidden: {} });
+const adventGiftIds = z.array(z.string().min(1).max(100)).max(100);
+/** The Advent calendar (ADVENT-05): on by default, because the person asked for it to appear by itself; the doors opened in
+ * each season, keyed by the year of its December; and the gifts switched off. Ids this build does not know are kept. */
+export const adventSettingsSchema = z.object({
+  enabled: z.boolean().default(true),
+  opened: z.record(z.string().regex(/^\d{4}$/), adventGiftIds).default({}),
+  switchedOff: adventGiftIds.default([]),
+  /** Further choices a gift keeps for itself, by gift id, such as whether the tree's lights twinkle. */
+  giftOptions: z.record(z.string().min(1).max(100), z.record(z.string().min(1).max(100), z.json())).default({}),
+}).default({ enabled: true, opened: {}, switchedOff: [], giftOptions: {} });
 /** Agent CLIs the start form offers (AGENT-01b). Claude and Codex are on by default; the others are off until turned on in Settings. */
 export const AGENT_PROVIDER_IDS = ['claude', 'codex', 'opencode', 'pi', 'gemini', 'grok'] as const;
 export type AgentProviderId = typeof AGENT_PROVIDER_IDS[number];
@@ -170,6 +180,10 @@ export const settingsSchema = z.object({
   offscreenAttention: z.boolean().default(false),
   reviewOpenCounts: z.boolean().default(false),
   sessionCracks: z.boolean().default(false),
+  /** The queue mark and count on an agent's card while it has queued messages (QUEUE-13); off by default. */
+  agentMessagesOnCards: z.boolean().default(false),
+  /** Three clouds at an agent that runs on a box (BOX-MAP-06); on by default, the person asked for this look. */
+  boxClouds: z.boolean().default(true),
   /** GitHub labels as chips on pull request cards on the map; the open view always lists them. */
   pullRequestCardLabels: z.boolean().default(false),
   /** Agents may run, through MCP, the operations and item actions declared `actsForPerson`: merging, approving a
@@ -209,6 +223,7 @@ export const settingsSchema = z.object({
   /** Your colours: the custom colours a person chose last in any colour picker, newest first. */
   recentColors: z.array(z.string().regex(HEX_COLOR_PATTERN)).max(64)
     .transform(colors => [...new Set(colors.map(color => color.toLowerCase()))].slice(0, RECENT_COLORS_MAX)).default([]),
+  advent: adventSettingsSchema,
   /** A daily look at the app's and installed packs' release tags (UPDATE-01). Nothing is downloaded or installed by it. */
   updates: z.object({ check: z.boolean().default(true) }).default({ check: true }),
 });

@@ -93,6 +93,8 @@ export class ResourcePluginRegistry {
       const field = plugin.fields?.[plugin.generatedTitle.field];
       if (!field || field.kind !== 'text' || !field.required) throw new Error('Generated titles need a required text field');
     }
+    if (plugin.advent !== undefined && (typeof plugin.advent?.gift !== 'string' || !plugin.advent.gift.trim() || plugin.advent.gift.length > 100)) throw new Error('Name the Advent gift that brings this type');
+    if (plugin.archiveLabel !== undefined && (typeof plugin.archiveLabel !== 'string' || !plugin.archiveLabel.trim() || plugin.archiveLabel.length > 40)) throw new Error('An archive label is a short text');
     const cardinality = plugin.relationships?.cardinality ?? 'many';
     if (!['one', 'many'].includes(cardinality)) throw new Error('Relationship cardinality must be one or many');
     const sources = new Set<number>();

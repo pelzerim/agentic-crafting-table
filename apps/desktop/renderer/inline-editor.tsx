@@ -26,11 +26,16 @@ import type { BubbleBounds } from './bubble-motion.ts';
 import { DEFAULT_PROJECT_COLOR, PROJECT_COLORS, projectColor } from '../../../src/graph/project-colors.ts';
 import { ColorPicker } from './ui/color-picker.tsx';
 import { useRecentColors } from './recent-colors.ts';
+import { useChristmasColours } from './advent/christmas-colours.tsx';
 import { PixelGlyph } from './ui/pixel-glyph.tsx';
 import { DirectoryField, useDirectoryChoices } from './ui/directory-field.tsx';
 import type { DirectoryChoices } from './ui/directory-field.tsx';
 import { FileField } from './ui/file-field.tsx';
 import { defaultDirectory } from '../../../packages/core/working-directories.ts';
+import { RunsOnField } from './runs-on-field.tsx';
+import { runBoxes } from './use-boxes.ts';
+import { THIS_COMPUTER, boxStartInput, newBoxDefaults } from '../../../src/resource-plugins/items/remote-box/start-form.ts';
+import type { NewBox } from '../../../src/resource-plugins/items/remote-box/start-form.ts';
 
 type Editor = { mode: 'menu' | 'create' | 'edit'; initialType?: string; initialUrl?: string; initialData?: JsonObject; connectedFromId?: string; nodeId?: string; projectId?: string; position: { x: number; y: number }; screen: { x: number; y: number } };
 export function SelectField({ pluginId, name, field, values, change, searchable }: { pluginId?: string; name: string; field: ResourceField; values: JsonObject; change(key: string, value: string): void; searchable?: boolean }) {
@@ -110,6 +115,8 @@ export function InlineEditor({ editor, state, plugins, quickIds, capabilities, s
   const [summary, setSummary] = useState(editor.mode === 'edit' ? target?.summary ?? '' : '');
   const [workingDirectory, setWorkingDirectory] = useState(editor.mode === 'edit' ? target?.workingDirectory ?? '' : '');
   const [color, setColor] = useState(editor.mode === 'edit' ? projectColor(target) : DEFAULT_PROJECT_COLOR);
+  const christmas = useChristmasColours(), [festive, setFestive] = useState(editor.mode === 'edit' && target ? christmas.projectChosen(target.id) : false);
+  const saveFestive = (id: string) => { if (christmas.offerProject && festive !== (editor.mode === 'edit' && christmas.projectChosen(id))) christmas.setProject(id, festive); };
   const [membership, setMembership] = useState(target?.projectId ?? '');
   const originalMembership = useRef(target?.projectId ?? '');
   const directories = useDirectoryChoices();
@@ -126,6 +133,7 @@ export function InlineEditor({ editor, state, plugins, quickIds, capabilities, s
   const [ids] = useState(() => ({ nodeId: crypto.randomUUID(), resourceId: crypto.randomUUID(), linkId: crypto.randomUUID() }));
   const [resume, setResume] = useState<SavedSessionOption>();
   const [sessionMode, setSessionMode] = useState<'new' | 'continue'>('new');
+  const [runsOn, setRunsOn] = useState(THIS_COMPUTER), [newBox, setNewBox] = useState<NewBox>();
   const pickerSize = ground ? WIDE_PICKER_SIZE : PICKER_SIZE, pickerPosition = { x: editor.screen.x - pickerSize.width / 2, y: editor.screen.y - pickerSize.height / 2 };
   const formPosition = { x: editor.screen.x - 150, y: editor.screen.y - 24 };
   const { panel, position, dragging, handle, moveTo } = useMovablePanel(type ? formPosition : pickerPosition, type === RUN_SKILL);
@@ -156,6 +164,8 @@ export function InlineEditor({ editor, state, plugins, quickIds, capabilities, s
   const createLabel = type === 'project' ? 'Create project' : labelVariant?.labels[String(data[labelVariant.field] ?? '')] ?? plugin?.creation?.label ?? 'Add item';
   const locked = Boolean(submitted.current) && plugin?.creation?.action !== 'resource.attach';
   const continuing = plugin?.creation?.resume && editor.mode !== 'edit' && sessionMode === 'continue';
+  // Only a new Claude agent may run on a box; the person chooses it here (BOX-MAP-02).
+  const boxChoice = plugin?.id === 'agent.session' && editor.mode !== 'edit' && !continuing && String(data.provider ?? 'claude') === 'claude';
   const unavailable = editor.mode === 'edit' ? '' : plugin?.creation?.requires === 'runtime' && !capabilities.includes(plugin.creation.action ?? '') ? 'The native runtime is unavailable. Reconnect and try again.'
     : plugin?.creation?.action === 'resource.attach' && !capabilities.includes(`resource.attach:${plugin.id}`) ? 'This provider is not connected yet.' : '';
   const select = (id: string) => {
@@ -202,14 +212,17 @@ export function InlineEditor({ editor, state, plugins, quickIds, capabilities, s
           : [{ type: 'node.update', id: target.id, title: name, ...(!resource ? { summary, workingDirectory, color } : {}) }, ...(resource && plugin?.creation?.requires !== 'runtime' ? [{ type: 'item.update' as const, id: target.id, data }] : [])];
         if (resource && membership !== originalMembership.current) commands.push({ type: 'node.attach', id: target.id, projectId: membership || null });
         if (commands.length) await save(commands);
+        if (!resource) saveFestive(target.id);
       } else if (plugin?.creation?.action) {
         submitted.current ??= { requestId: crypto.randomUUID(), nodeId: ids.nodeId, resourceId: ids.resourceId, connection, pluginId: plugin.id, expectedRevision: state.revision, title: resume?.title ?? name, data: resume ? { provider: data.provider ?? 'claude', resumeNativeSessionId: resume.id } : fromUrl ? { url: String(data.url).trim() } : data, projectId: editor.projectId, position: editor.position };
-        await window.craftingTable.resourceCreate(submitted.current);
+        const onBox = boxChoice ? boxStartInput(runsOn, newBox ?? newBoxDefaults(undefined), { ...submitted.current, position: submitted.current.position ?? editor.position }) : undefined;
+        if (onBox) await runBoxes(onBox); else await window.craftingTable.resourceCreate(submitted.current);
       } else {
         const id = ids.nodeId;
         const commands: WorkspaceCommand[] = type === 'project' ? [{ type: 'project.create', id, title: name, summary, workingDirectory, color, position: editor.position }]
           : [{ type: 'item.add', id, resourceId: ids.resourceId, pluginId: type, title: name, data, projectId: editor.projectId, position: editor.position }];
         await save([...commands, ...creationConnections(connection, id)]);
+        if (type === 'project') saveFestive(id);
       }
       close();
     } catch (error) {
@@ -247,9 +260,10 @@ export function InlineEditor({ editor, state, plugins, quickIds, capabilities, s
           <small>Title comes from the linked item.</small>{unavailable && <p role="alert">{unavailable}</p>}</> : <>
           {unavailable ? <p>{unavailable}</p> : <>
             {editor.mode !== 'edit' && <Fields pluginId={plugin?.id} fields={Object.fromEntries(Object.entries(fields ?? {}).filter(([key]) => variantKeys.has(key)))} values={data} change={changeField} directories={directories} projectDirectory={project?.workingDirectory} error={setError} />}
+            {boxChoice && <RunsOnField value={runsOn} change={value => { submitted.current = undefined; setRunsOn(value); }} newBox={newBox} changeNewBox={next => { submitted.current = undefined; setNewBox(next); }} />}
             {plugin?.creation?.resume && editor.mode !== 'edit' && <SessionPicker provider={String(data.provider ?? 'claude')}  pluginId={plugin.id} mode={sessionMode} changeMode={mode => { setSessionMode(mode); setResume(undefined); }} selected={resume} choose={setResume} />}
             {!continuing && <>{!plugin?.generatedTitle && !(editor.mode === 'edit' && providerTitle) && (editor.mode === 'edit' || plugin?.creation?.action !== 'resource.attach') && <label>{fallbackTitle ? 'Name (optional)' : 'Name'}<input aria-label="Title" autoFocus required={!fallbackTitle} maxLength={500} placeholder={fallbackTitle ?? ''} value={title} onChange={event => setTitle(event.target.value)} /></label>}
-              {type === 'project' ? <><label>Project summary<textarea aria-label="Project summary" rows={2} maxLength={4000} placeholder="What are we building?" value={summary} onChange={event => setSummary(event.target.value)} /></label><ProjectColorPicker value={color} change={setColor} /><Fields fields={{ workingDirectory: { kind: 'directory', label: 'Project working directory', description: 'Optional default for new agents, terminals and other items with a working directory.' } }} values={{ workingDirectory }} change={(_key, value) => setWorkingDirectory(String(value))} directories={directories} error={setError} /></>
+              {type === 'project' ? <><label>Project summary<textarea aria-label="Project summary" rows={2} maxLength={4000} placeholder="What are we building?" value={summary} onChange={event => setSummary(event.target.value)} /></label><ProjectColorPicker value={color} change={setColor} christmas={christmas.offerProject ? { on: festive, set: setFestive } : undefined} /><Fields fields={{ workingDirectory: { kind: 'directory', label: 'Project working directory', description: 'Optional default for new agents, terminals and other items with a working directory.' } }} values={{ workingDirectory }} change={(_key, value) => setWorkingDirectory(String(value))} directories={directories} error={setError} /></>
                 : <Fields focusField={plugin?.generatedTitle?.field} pluginId={plugin?.id} fields={Object.fromEntries(Object.entries(fields ?? {}).filter(([key, field]) => !variantKeys.has(key) && !(field.kind === 'select' && field.options?.length === 1)))} values={data} change={changeField} directories={directories} projectDirectory={project?.workingDirectory} error={setError} />}</>}
           </>}
         </>}
@@ -262,10 +276,18 @@ export function InlineEditor({ editor, state, plugins, quickIds, capabilities, s
 }
 
 
-function ProjectColorPicker({ value, change }: { value: string; change(color: string): void }) {
+/** With `christmas` (the Christmas project colour in effect, Advent Day 7) the choices end in Christmas; picking it keeps the
+ * project's own colour for when the gift is out of effect. */
+function ProjectColorPicker({ value, change, christmas }: { value: string; change(color: string): void; christmas?: { on: boolean; set(on: boolean): void } }) {
   const preset = PROJECT_COLORS.find(option => option.color === value), { recent, remember } = useRecentColors();
-  return <fieldset className="project-color-picker"><legend>Neighborhood color <small>{preset?.label ?? value}</small></legend>
-    <ColorPicker label="Neighborhood color" presets={PROJECT_COLORS} value={value} recent={recent} onRecent={remember}
-      onChange={next => change('custom' in next ? next.custom : PROJECT_COLORS.find(option => option.id === next.id)!.color)} />
+  const presets = christmas ? [...PROJECT_COLORS, CHRISTMAS_PROJECT_CHOICE] : PROJECT_COLORS, festive = Boolean(christmas?.on);
+  return <fieldset className="project-color-picker"><legend>Neighborhood color <small>{festive ? CHRISTMAS_PROJECT_CHOICE.label : preset?.label ?? value}</small></legend>
+    <ColorPicker label="Neighborhood color" presets={presets} value={festive ? CHRISTMAS_PROJECT_CHOICE.id : value} recent={recent} onRecent={remember}
+      onChange={next => {
+        if (!('custom' in next) && next.id === CHRISTMAS_PROJECT_CHOICE.id) { christmas?.set(true); return; }
+        christmas?.set(false);
+        change('custom' in next ? next.custom : PROJECT_COLORS.find(option => option.id === next.id)!.color);
+      }} />
   </fieldset>;
 }
+const CHRISTMAS_PROJECT_CHOICE = { id: 'christmas', label: 'Christmas', color: 'var(--act-advent-green)' };

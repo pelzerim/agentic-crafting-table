@@ -13,6 +13,8 @@ import note from '../items/note/service.ts';
 import textFile from '../items/text-file/service.ts';
 import githubIssue from '../items/github-issue/service.ts';
 import video from '../items/video/service.ts';
+import remoteBox from '../items/remote-box/service.ts';
+import advent from '../items/advent/service.ts';
 
 export const bundledServiceModules: Readonly<Record<string, ServiceModule>> = {
   'github.pull-request': githubPullRequest,
@@ -28,4 +30,6 @@ export const bundledServiceModules: Readonly<Record<string, ServiceModule>> = {
   'workspace.text': textFile,
   'github.issue': githubIssue,
   'workspace.video': video,
+  'box': remoteBox,
+  'advent': advent,
 };

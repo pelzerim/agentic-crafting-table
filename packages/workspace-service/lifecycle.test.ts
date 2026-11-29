@@ -276,3 +276,13 @@ test('startup does not resume an agent whose project is muted; unmuting later do
   restarted.recover(); await settled(restarted);
   assert.deepEqual(resumed.map(entry => entry.nodeId), ['waiting']);
 }));
+
+test('an agent launched not to be resumed at startup is stopped at close and never selected for recovery', () => fixture(async ({ open, control, sessions, resumed }) => {
+  const working = sessions.find(session => session.nodeId === 'working')!, resource = (await control.read()).resources.find(entry => entry.id === 'working-resource')!;
+  await control.apply({ type: 'item.update', id: 'working', data: { ...resource.data, resumeAtStartup: false } }, (await control.read()).revision);
+  const lifecycle = open(); await lifecycle.close();
+  assert.equal(working.state, 'exited');
+  assert.equal(lifecycle.status().entries.some(entry => entry.nodeId === 'working'), false);
+  lifecycle.recover(false, randomUUID()); await settled(lifecycle);
+  assert.deepEqual(resumed.map(entry => entry.nodeId), ['waiting']);
+}));

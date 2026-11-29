@@ -5,7 +5,7 @@ import { agentActionRefusal, agentBlockerOverrideMessage, agentsMayNotActMessage
 import { settingsSchema } from './settings.ts';
 import { createPluginPackageRegistry } from '../../src/resource-plugins/builtins.ts';
 
-const previouslyExposed = ['linear.ticket.pulls', 'github.issue.pulls', 'agent.start', 'agent.resume', 'agent.reply', 'agent.context', 'agent.context.ack', 'agent.context.inject', 'agent.title', 'terminal.start', 'terminal.startup', 'terminal.input', 'session.read', 'skill.run', 'pr.comments', 'pr.review.options', 'pr.review.status', 'review.result', 'review.retry', 'review.findings', 'rollout.validation', 'pr.review.codex', 'pr.review.claude', 'pr.review.workflow', 'pr.architecture', 'resource.read', 'resource.actions', 'resource.action', 'resource.content', 'resource.context', 'resource.viewed', 'resource.opened', 'notion.page.comments', 'plot', 'map.undo', 'map.tidy', 'video.notes', 'github.rollout.autoDeploy', 'review.loop'];
+const previouslyExposed = ['linear.ticket.pulls', 'github.issue.pulls', 'agent.start', 'agent.resume', 'agent.reply', 'agent.context', 'agent.context.ack', 'agent.context.inject', 'agent.title', 'agent.messages', 'agent.goal', 'secrets', 'agent.secrets', 'terminal.start', 'terminal.startup', 'terminal.input', 'session.read', 'skill.run', 'pr.comments', 'pr.review.options', 'pr.review.status', 'review.result', 'review.retry', 'review.findings', 'rollout.validation', 'pr.review.codex', 'pr.review.claude', 'pr.review.workflow', 'pr.architecture', 'resource.read', 'resource.actions', 'resource.action', 'resource.content', 'resource.context', 'resource.viewed', 'resource.opened', 'notion.page.comments', 'plot', 'map.undo', 'map.tidy', 'video.notes', 'github.rollout.autoDeploy', 'review.loop', 'box.boxes'];
 
 test('the runtime vocabulary keeps every operation id agents and the renderer already use', () => {
   const ids = runtimeOperationDeclarations().map(declaration => declaration.id);
@@ -16,7 +16,17 @@ test('the runtime vocabulary keeps every operation id agents and the renderer al
 
 test('rollout validation is declared by the github.rollout package, not the host', () => {
   assert.equal(hostRuntimeOperations.some(operation => operation.id === 'rollout.validation'), false);
-  assert.deepEqual(createPluginPackageRegistry().runtimeOperations().map(operation => [operation.owner, operation.id]), [['github.rollout', 'rollout.validation'], ['github.rollout', 'github.rollout.autoDeploy'], ['linear.ticket', 'linear.ticket.pulls'], ['notion.page', 'notion.page.comments'], ['github.issue', 'github.issue.pulls']]);
+  assert.deepEqual(createPluginPackageRegistry().runtimeOperations().map(operation => [operation.owner, operation.id]), [['github.rollout', 'rollout.validation'], ['github.rollout', 'github.rollout.autoDeploy'], ['linear.ticket', 'linear.ticket.pulls'], ['notion.page', 'notion.page.comments'], ['github.issue', 'github.issue.pulls'], ['box', 'box.boxes']]);
+});
+
+test('an agent never runs the Settings secrets operation, and reads or asks for its own secrets only through their tools', () => {
+  assert.equal(agentRuntimeRefusal({ action: 'secrets', arguments: { operation: 'list' } }), humanOnlyMessage);
+  assert.match(agentRuntimeRefusal({ action: 'agent.secrets', arguments: { operation: 'list' } }) ?? '', /secrets_list/);
+});
+
+test('an agent reads boxes and never changes one', () => {
+  for (const operation of ['list', 'status', 'configuration']) assert.equal(agentRuntimeRefusal({ action: 'box.boxes', arguments: { operation } }), undefined);
+  for (const operation of ['create', 'resize', 'grow', 'terminate', 'configure']) assert.equal(agentRuntimeRefusal({ action: 'box.boxes', arguments: { operation } }), humanOnlyMessage);
 });
 
 test('agent policies come from declarations: allow, human only, or a redirect per operation', () => {
@@ -82,4 +92,10 @@ test('a new package operation needs no host branch for its schema or agent polic
 test('only a person in the app records opening a provider page; agents may read unread counts', () => {
   assert.equal(agentRuntimeRefusal({ action: 'resource.opened', arguments: {} }), humanOnlyMessage);
   assert.equal(agentRuntimeRefusal({ action: 'notion.page.comments', arguments: {} }), undefined);
+});
+
+test('QUEUE-12: queued messages are the person’s list: an agent may neither read nor change them, whatever it asks', () => {
+  assert.ok(hostRuntimeOperations.some(declaration => declaration.id === 'agent.messages'));
+  for (const operation of ['list', 'add', 'edit', 'move', 'remove', 'arm', 'disarm', 'wait', 'order', 'send'])
+    for (const actsForPerson of [true, false]) assert.equal(agentRuntimeRefusal({ action: 'agent.messages', arguments: { operation } }, undefined, actsForPerson), humanOnlyMessage, operation);
 });

@@ -13,14 +13,14 @@ test('the core agent guide names no item package; packages append their own guid
 
 const binding = { projectId: '00000000-0000-4000-8000-000000000014', agentNodeId: '00000000-0000-4000-8000-000000000015', workspaceId: 'billing-dev-01' };
 
-test('the guide without package snippets stays within 3,100 characters', () => {
+test('the guide without package snippets stays within 3,200 characters', () => {
   const length = buildAgentToolContext(binding, []).prompt.length;
-  assert.ok(length <= 3100, `${length} characters`);
+  assert.ok(length <= 3200, `${length} characters`);
 });
 
-test('the guide that explains acting for the user carries its own version, so resumed sessions receive it', () => {
-  assert.equal(AGENT_TOOL_CONTEXT_VERSION, '2026-11-12.1');
-  assert.ok(buildAgentToolContext(binding, []).prompt.startsWith('Agentic Crafting Table · workspace guide v2026-11-12.1\n'));
+test('the guide that tells agents not to print secrets carries its own version, so resumed sessions receive it', () => {
+  assert.equal(AGENT_TOOL_CONTEXT_VERSION, '2026-11-29.2');
+  assert.ok(buildAgentToolContext(binding, []).prompt.startsWith('Agentic Crafting Table · workspace guide v2026-11-29.2\n'));
 });
 
 test('the compact guide keeps every behavioural rule', () => {
@@ -42,6 +42,7 @@ test('the compact guide keeps every behavioural rule', () => {
     'archive-only deletion': [/archive-only/i, /node\.archive/],
     'authorization': [/launch/i, /comments/, /external writes/],
     'acting for the user': [/actsForPerson actions/, /unless user-authorized for that step/],
+    'secrets': [/secrets_list/, /secrets_request/, /Never print, log or commit a value/],
     'skills': [/workspace_skills/, /authorized/],
     'honest sync': [/sync limitation/, /never claim/i],
     'map placement': [/node\.attach/, /node\.move/, /node\.update/],

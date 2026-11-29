@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { ANIMALS, BACK, BITE, DOWN, FENCE, FLOWER, FRONT, GRAZE_ROOM, LYING, SHEEP, SHORN, TRASH_CAN, TUFTS, ZED, animalRows, biteRows, flockSize, grazeSteps, leadPose, markLabel, meadow, millRows, paddockPixels, pixelMask, sheepRows, tallGrass, workingVariant } from './grazing.ts';
 
 const mirrored = (row: string) => [...row].reverse().join('');

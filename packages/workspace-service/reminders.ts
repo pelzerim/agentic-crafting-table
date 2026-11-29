@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { CATCH_UP_MS, REMINDER_DAYS_KEPT, REMINDER_TICK_MS, localDate, reminderListSchema, reminderSlot, reminderToday } from '../core/reminders.ts';
+import { CATCH_UP_MS, REMINDER_DAYS_KEPT, REMINDER_TICK_MS, changeReminder, localDate, reminderChangeSchema, reminderListSchema, reminderSlot, reminderToday } from '../core/reminders.ts';
 import type { ReminderDay, ReminderDue, RemindersSnapshot } from '../core/reminders.ts';
 import type { SqliteStore } from './sqlite-store.ts';
 
@@ -38,6 +38,10 @@ export class Reminders extends EventEmitter<{ due: [ReminderDue] }> {
     }
     this.revision++;
     return this.snapshot();
+  }
+  /** Adds or switches one reminder at the newest list, so an edit saved meanwhile is kept. */
+  change(input: unknown) {
+    return this.save(changeReminder(this.store.reminders(), reminderChangeSchema.parse(input).change));
   }
   done(id: string) {
     const { day, now } = this.today(id);

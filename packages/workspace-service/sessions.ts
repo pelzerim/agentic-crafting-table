@@ -1,3 +1,4 @@
+import { boxValues } from '../remote-boxes/box-text.ts';
 import { isArchived, isBelow, isOffMap } from '../../src/graph/archive.ts';
 import * as z from 'zod/v4';
 import { creationConnectionSchema, creationConnections, creationNear } from '../core/resource-creation.ts';
@@ -8,8 +9,13 @@ import { completionAttention } from '../core/completion-attention.ts';
 import { canonical } from '../core/control.ts';
 import { defaultShell, terminalShellArgs } from '../platform/shell.ts';
 import { SupervisorConnection } from '../session-runtime/client.ts';
-import type { RuntimeOptions } from '../session-runtime/client.ts';
-import type { ConversationSwitch, LaunchRequest, NativeAgentState, SessionRecord, SessionSnapshot } from '../session-runtime/protocol.ts';
+import type { RuntimeOptions, SupervisorAddress } from '../session-runtime/client.ts';
+import { LOCAL_SUPERVISOR, SupervisorRouter } from '../session-runtime/supervisors.ts';
+import { JournaledHookReader } from './journaled-hooks.ts';
+import { GoalReader } from './goals.ts';
+import type { SecretResolution } from './secrets.ts';
+import type { BoxPlacements } from './box-placements.ts';
+import type { ConversationSwitch, GoalRecord, LaunchRequest, NativeAgentState, SessionRecord, SessionSnapshot } from '../session-runtime/protocol.ts';
 import type { WorkspaceControl, WorkspaceCommand } from '../core/control.ts';
 import type { SqliteStore } from './sqlite-store.ts';
 import { fieldDefaults } from '../../src/resource-plugins/define.ts';
@@ -24,8 +30,9 @@ export const terminalCreateSchema = z.object({
   cwd: z.string().min(1).max(4096).optional(), connection: creationConnectionSchema.optional(),
 });
 export type TerminalCreate = z.infer<typeof terminalCreateSchema>;
-/** Without `expectedRevision` the plan's commands are applied to the newest workspace when it launches. */
-export interface PreparedSession { requestId: string; expectedRevision?: number; nodeId: string; commands: WorkspaceCommand[]; launch: LaunchRequest; action: 'terminal.create' | 'terminal.resume' | 'agent.create' | 'agent.resume' | 'review.create' | 'review.resume'; source?: unknown }
+/** Without `expectedRevision` the plan's commands are applied to the newest workspace when it launches. Without
+ * `supervisorId` the session runs on the local supervisor. */
+export interface PreparedSession { requestId: string; expectedRevision?: number; nodeId: string; commands: WorkspaceCommand[]; launch: LaunchRequest; action: 'terminal.create' | 'terminal.resume' | 'agent.create' | 'agent.resume' | 'review.create' | 'review.resume'; source?: unknown; supervisorId?: string }
 
 /** The short Needs me reason for a native agent status that needs the user. */
 export function nativeAttentionNote(native: Pick<NativeAgentState, 'status' | 'input'>, disconnected = true) {
@@ -33,12 +40,56 @@ export function nativeAttentionNote(native: Pick<NativeAgentState, 'status' | 'i
     : native.input === 'approval' ? 'Agent needs permission' : native.input === 'question' ? 'Agent asked a question' : 'Agent waiting';
 }
 
+/** Why a supervisor refused a set, in its own words: the first line of its message, which a supervisor already makes one
+ * plain sentence of a validation error, with any value of the set cut out. */
+export function refusalReason(error: unknown, values: string[]) {
+  let reason = (error instanceof Error ? error.message : String(error)).split('\n')[0];
+  for (const value of values) if (value) reason = reason.split(value).join('[value]');
+  return reason.slice(0, 500) || 'no reason given';
+}
+/** How soon a session whose secrets could not be sent is tried again. */
+const SECRETS_RETRY_MS = 30_000;
+/** Where each session launched on another supervisor runs, by session id. */
+const SESSION_SUPERVISORS = 'host.session-supervisors';
 export class SessionCoordinator {
-  readonly runtime: SupervisorConnection;
+  /** Every supervisor's connection; a call about a session goes to the supervisor it was launched on. */
+  readonly runtime: SupervisorRouter;
   /** Told when a running native CLI has moved to another conversation. */
   onConversationSwitch?: (nodeId: string, sessionId: string, switched: ConversationSwitch) => void;
+  /** Handles a hook event journaled by another supervisor, as local hooks are handled; without it those events stay journaled. */
+  onHook?: (event: Record<string, unknown>) => Promise<unknown>;
+  private hookReaders = new Map<string, JournaledHookReader>();
+  private goalReaders = new Map<string, GoalReader>();
+  private goalApply?: (supervisorId: string, goal: GoalRecord) => Promise<void>;
+  private supervisorAddresses = new Map<string, SupervisorAddress>();
+  /** Told after each look at every supervisor's sessions, with the workspace as that look left it. */
+  onSessionsObserved?: (sessions: SessionRecord[], state: Awaited<ReturnType<WorkspaceControl['read']>>) => Promise<void>;
   /** Told when an agent quit on a Ctrl+C the person typed, until the item holds another process. */
   onCtrlCQuit?: (nodeId: string, sessionId: string) => void;
+  /** The secrets granted to an agent item (SECRET-04): resolved for each of its launches and told what the launch got.
+   * Without it agents start with none. */
+  secrets?: { resolve(nodeId: string): Promise<SecretResolution | undefined>; launched(nodeId: string, sessionId: string, resolution: SecretResolution | undefined): Promise<void>;
+    /** The names granted to an item, never a value. */
+    granted?(nodeId: string): Promise<{ name: string }[]> };
+  /** Which item's grants a session on a box gets; without it a box gets no secrets. */
+  boxSecrets?: Pick<BoxPlacements, 'secretsOwner'>;
+  /** The secrets a session of `nodeId` on `supervisorId` gets. On a box: the grants of the item the person placed there (a
+   * setup agent gets its item's); the grant is the choice, nothing is accepted per box (SECRET-05). */
+  private async resolveFor(nodeId: string, supervisorId: string): Promise<SecretResolution | undefined> {
+    const secrets = this.secrets!;
+    if (supervisorId === LOCAL_SUPERVISOR) return secrets.resolve(nodeId);
+    const owner = this.boxSecrets?.secretsOwner(await this.control.read(), nodeId, supervisorId);
+    const resolution = owner ? await secrets.resolve(owner) : undefined;
+    if (resolution) return resolution;
+    // An item that is not the person's placement there gets none of its grants, and they are reported missing, never dropped quietly.
+    const granted = await secrets.granted?.(nodeId).catch(() => []) ?? [];
+    return { environment: {}, resolved: [], missing: granted.map(({ name }) => ({ name, reason: 'not delivered' as const })) };
+  }
+  private resending: Promise<void> = Promise.resolve();
+  /** Per supervisor, the agent items whose sessions wait for the next pass (`all` for every one); one pass serves every
+   * request made before it starts. */
+  private resendQueued = new Map<string, Set<string> | 'all'>();
+  private resendRetry?: ReturnType<typeof setTimeout>;
   /** The native status last written per running session. */
   private nativeApplied = new Map<string, string>();
   private store: SqliteStore;
@@ -55,7 +106,123 @@ export class SessionCoordinator {
   constructor(store: SqliteStore, control: WorkspaceControl, options: RuntimeOptions, changed: () => Promise<void>) {
     this.store = store; this.control = control; this.changed = changed;
     this.restartDirectory = join(options.directory, 'terminal-launches');
-    this.runtime = new SupervisorConnection(options, client => client.call('diagnostics.configure', store.readSettings().value.diagnostics));
+    this.runtime = new SupervisorRouter(new SupervisorConnection(options, this.configureSupervisor), sessionId => this.savedSupervisorOf(sessionId));
+    this.runtime.onConnect(supervisorId => { void this.resendSecrets(supervisorId); });
+  }
+  /** Gives an agent's session its granted secrets before its process starts, and records what it got. A secret that does
+   * not resolve, or a supervisor that does not take them, never stops the launch (SECRET-08). */
+  private async provideSecrets(action: PreparedSession['action'], launch: LaunchRequest, supervisorId: string) {
+    const secrets = this.secrets;
+    if (!secrets || (action !== 'agent.create' && action !== 'agent.resume')) return;
+    let resolution: SecretResolution | undefined;
+    try { resolution = await this.resolveFor(launch.nodeId, supervisorId); } catch { process.stderr.write(`The secrets of an agent launch could not be resolved; it starts without them.\n`); }
+    if (resolution) {
+      try { await this.runtime.call('secrets.provide', { sessionId: launch.sessionId, environment: resolution.environment }); }
+      catch (error) {
+        process.stderr.write(`The supervisor did not take the secrets of an agent launch (${refusalReason(error, Object.values(resolution.environment))}); it starts without them.\n`);
+        resolution = { environment: {}, resolved: [], missing: [...resolution.resolved.map(name => ({ name, reason: 'not delivered' as const })), ...resolution.missing] };
+      }
+    }
+    await secrets.launched(launch.nodeId, launch.sessionId, resolution).catch(() => {});
+  }
+  /** The sessions of this computer's supervisor only. Quitting the app closes these; a session on a box runs on without
+   * the app, its goal with it, and is never stopped by a quit. */
+  async localSessions() {
+    const local = this.runtime.connection(LOCAL_SUPERVISOR);
+    return local ? local.call<SessionRecord[]>('sessions.list') : [];
+  }
+  /** Gives every starting or running session that was launched with secrets the current set (SECRET-05): after each
+   * connect to its supervisor, and after secrets or grants changed. A changed value replaces the old one and a withdrawn
+   * grant is gone from the supervisor; the running process keeps the environment it started with. */
+  resendSecrets(supervisorId?: string, nodeIds?: readonly string[]) {
+    const secrets = this.secrets;
+    if (!secrets || this.closed || nodeIds?.length === 0) return this.resending;
+    const waiting = this.resendQueued.size > 0;
+    for (const id of supervisorId ? [supervisorId] : this.runtime.supervisorIds()) {
+      const queued = this.resendQueued.get(id);
+      this.resendQueued.set(id, !nodeIds || queued === 'all' ? 'all' : new Set([...queued ?? [], ...nodeIds]));
+    }
+    if (waiting) return this.resending;
+    this.resending = this.resending.then(async () => {
+      const queued = [...this.resendQueued]; this.resendQueued.clear();
+      const failed = new Map<string, Set<string>>();
+      for (const [id, wanted] of queued) {
+        const connection = this.runtime.connection(id);
+        if (!connection || this.closed) continue;
+        let sessions: SessionRecord[];
+        try { sessions = await connection.call<SessionRecord[]>('sessions.list'); } catch { continue; /* The next connect sends them. */ }
+        // Each session on its own: one that fails is tried again shortly and keeps no other from its set.
+        for (const session of sessions) {
+          if (!session.launchedWithSecrets || !['starting', 'running'].includes(session.state) || this.closed || (wanted !== 'all' && !wanted.has(session.nodeId))) continue;
+          try {
+            const resolution = await this.resolveFor(session.nodeId, id);
+            await connection.call('secrets.provide', { sessionId: session.id, environment: resolution?.environment ?? {} });
+          } catch { failed.set(id, new Set([...failed.get(id) ?? [], session.nodeId])); }
+        }
+      }
+      if (failed.size && !this.closed) {
+        clearTimeout(this.resendRetry);
+        this.resendRetry = setTimeout(() => { for (const [id, nodeIds] of failed) void this.resendSecrets(id, [...nodeIds]); }, SECRETS_RETRY_MS);
+        this.resendRetry.unref?.();
+      }
+    });
+    return this.resending;
+  }
+  private configureSupervisor = (client: { call(method: string, input?: unknown): Promise<unknown> }) => client.call('diagnostics.configure', this.store.readSettings().value.diagnostics);
+  /** A supervisor on another machine, reachable here at `address`. Its sessions are listed and routed with the local ones. */
+  addSupervisor(supervisorId: string, address: SupervisorAddress) {
+    if (supervisorId === LOCAL_SUPERVISOR) throw new Error('The local supervisor is always registered');
+    this.runtime.add(supervisorId, new SupervisorConnection(address, this.configureSupervisor));
+    this.supervisorAddresses.set(supervisorId, address);
+    this.readGoals(supervisorId);
+    const handle = this.onHook;
+    if (!handle) return;
+    // A supervisor speaks only for its own sessions: an event about any other session is refused, not handled.
+    const ownEvent = async (event: Record<string, unknown>, entry: { sessionId: string }) => {
+      if (event.processSessionId !== entry.sessionId || await this.runtime.supervisorOf(entry.sessionId) !== supervisorId)
+        throw new Error(`a hook event for a session that does not run there was refused`);
+      // An event that names an item acts only on an item that runs on this supervisor, with this session.
+      if (typeof event.nodeId === 'string') {
+        const state = await this.control.read(), node = findById(state.nodes, event.nodeId), data = findById(state.resources, node?.resourceId)?.data;
+        if (node && (data?.runsOn !== supervisorId || data?.sessionId !== entry.sessionId)) throw new Error(`a hook event for an item that does not run there was refused`);
+      }
+      // A box's hook text is the box's: it enters cut and without control characters.
+      return handle(supervisorId === LOCAL_SUPERVISOR ? event : boxValues(event));
+    };
+    const reader = new JournaledHookReader(new SupervisorConnection(address), ownEvent, {
+      failed: error => { process.stderr.write(`A hook journaled on supervisor ${supervisorId} failed: ${(error as Error).message}\n`); },
+      gap: ({ after, through }) => { process.stderr.write(`Supervisor ${supervisorId} dropped hook events ${after + 1}–${through} before they were read; agent status may be stale until the next hook.\n`); },
+    });
+    this.hookReaders.set(supervisorId, reader); reader.start();
+  }
+  removeSupervisor(supervisorId: string) {
+    this.hookReaders.get(supervisorId)?.stop(); this.hookReaders.delete(supervisorId);
+    this.goalReaders.get(supervisorId)?.stop(); this.goalReaders.delete(supervisorId);
+    this.runtime.remove(supervisorId); this.supervisorAddresses.delete(supervisorId);
+  }
+  /** Reads the goals of every supervisor, also of those added later, and hands each change to `apply`. */
+  watchGoals(apply: (supervisorId: string, goal: GoalRecord) => Promise<void>) {
+    this.goalApply = apply;
+    for (const supervisorId of this.runtime.supervisorIds()) this.readGoals(supervisorId);
+  }
+  unwatchGoals() { for (const reader of this.goalReaders.values()) reader.stop(); this.goalReaders.clear(); this.goalApply = undefined; }
+  private readGoals(supervisorId: string) {
+    const apply = this.goalApply, connection = this.runtime.connection(supervisorId);
+    if (!apply || !connection || this.goalReaders.has(supervisorId)) return;
+    const reader = new GoalReader(connection, goal => apply(supervisorId, goal), {
+      failed: error => { process.stderr.write(`A goal reported by supervisor ${supervisorId} was not applied: ${(error as Error).message}\n`); },
+    });
+    this.goalReaders.set(supervisorId, reader); reader.start();
+  }
+  /** The supervisor a session runs on, with the address of a connected one other than the local supervisor. */
+  async supervisorFor(sessionId: string): Promise<{ supervisorId: string; address?: SupervisorAddress }> {
+    const supervisorId = await this.runtime.supervisorOf(sessionId), address = this.supervisorAddresses.get(supervisorId);
+    return { supervisorId, ...(address ? { address } : {}) };
+  }
+  /** The supervisor a session was launched on, read by the session's key; a session launched on this computer is local. */
+  private savedSupervisorOf(sessionId: string) {
+    const saved = this.store.pluginStorage(SESSION_SUPERVISORS).get('sessions', sessionId)?.value as { supervisorId?: unknown } | undefined;
+    return typeof saved?.supervisorId === 'string' ? saved.supervisorId : LOCAL_SUPERVISOR;
   }
   async create(input: unknown) {
     const request = terminalCreateSchema.parse(input);
@@ -159,10 +326,14 @@ export class SessionCoordinator {
       else await this.control.dispatch({ ...envelope, expectedRevision: request.expectedRevision });
     }
     await this.changed();
-    let job = this.store.enqueueJob(request.requestId, { action: request.action, nodeId: request.nodeId, arguments: { launch, source: request.source } });
+    const remote = request.supervisorId && request.supervisorId !== LOCAL_SUPERVISOR ? request.supervisorId : undefined;
+    this.runtime.bind(launch.sessionId, remote ?? LOCAL_SUPERVISOR);
+    if (remote) this.store.pluginStorage(SESSION_SUPERVISORS).put('sessions', launch.sessionId, { supervisorId: remote });
+    let job = this.store.enqueueJob(request.requestId, { action: request.action, nodeId: request.nodeId, arguments: { launch, source: request.source, ...(remote ? { supervisorId: remote } : {}) } });
     if (job.state === 'succeeded') return this.runtime.call('sessions.read', { sessionId: launch.sessionId });
     if (job.state === 'failed') throw Object.assign(new Error(job.error || 'This session could not start. Create a new launch to try again.'), { code: 'LAUNCH_FAILED' });
     if (job.state === 'queued') job = this.store.transitionJob(job.id, 'queued', 'running');
+    await this.provideSecrets(request.action, launch, remote ?? LOCAL_SUPERVISOR);
     try {
       const result = await this.runtime.call<SessionSnapshot>('sessions.launch', launch);
       if (['failed', 'lost'].includes(result.session.state)) {
@@ -260,6 +431,7 @@ export class SessionCoordinator {
           const sessions = await this.runtime.call<SessionRecord[]>('sessions.list');
           let state = await this.control.read(); await this.stopArchived(sessions, state);
           for (const session of sessions) { if (this.closed) return; if (await this.updateSession(session, state)) state = await this.control.read(); }
+          if (!this.closed) await this.onSessionsObserved?.(sessions, state);
         } catch { /* Reconcile again after reconnect. */ }
       })().finally(() => { this.observing = undefined; this.monitor(); });
     }, 1000);
@@ -292,7 +464,10 @@ export class SessionCoordinator {
           continue;
         }
         const current = job.state === 'queued' ? this.store.transitionJob(job.id, 'queued', 'running') : job;
-        const result = await this.runtime.call<SessionSnapshot>('sessions.launch', job.input.arguments.launch);
+        const launch = job.input.arguments.launch as LaunchRequest, supervisorId = job.input.arguments.supervisorId;
+        this.runtime.bind(launch.sessionId, typeof supervisorId === 'string' ? supervisorId : LOCAL_SUPERVISOR);
+        await this.provideSecrets(job.input.action as PreparedSession['action'], launch, typeof supervisorId === 'string' ? supervisorId : LOCAL_SUPERVISOR);
+        const result = await this.runtime.call<SessionSnapshot>('sessions.launch', launch);
         const failed = ['failed', 'lost'].includes(result.session.state);
         this.store.transitionJob(job.id, current.state, failed ? 'failed' : 'succeeded', { result: { sessionId: result.session.id }, error: failed ? result.session.error : undefined });
         await this.updateSession(result.session);
@@ -305,5 +480,5 @@ export class SessionCoordinator {
     }
     if (this.store.listJobs().some(job => ['terminal.create', 'terminal.resume', 'agent.create', 'agent.resume', 'review.create', 'review.resume'].includes(job.input.action))) this.monitor();
   }
-  async close() { this.closed = true; clearTimeout(this.timer); this.runtime.close(); await Promise.allSettled([...this.inflight.values(), ...this.restarting.values(), ...(this.observing ? [this.observing] : []), ...(this.recovering ? [this.recovering] : [])]); }
+  async close() { this.closed = true; clearTimeout(this.timer); clearTimeout(this.resendRetry); for (const reader of this.hookReaders.values()) reader.stop(); this.hookReaders.clear(); this.unwatchGoals(); this.runtime.close(); await Promise.allSettled([...this.inflight.values(), ...this.restarting.values(), ...(this.observing ? [this.observing] : []), ...(this.recovering ? [this.recovering] : [])]); }
 }
