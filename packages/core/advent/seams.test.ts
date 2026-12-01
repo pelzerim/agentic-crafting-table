@@ -20,7 +20,7 @@ const SEAMS: Readonly<Record<string, number>> = {
   'apps/desktop/renderer/styles.css': 1,
   'apps/desktop/renderer/tokens.css': 112,
   'apps/desktop/renderer/tool-rail.tsx': 1,
-  'apps/desktop/renderer/workspace-map.tsx': 14,
+  'apps/desktop/renderer/workspace-map.tsx': 15,
   'packages/core/box-callers.test.ts': 6,
   'packages/core/context-menu.ts': 6,
   'packages/core/item-size.test.ts': 1,

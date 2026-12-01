@@ -1056,3 +1056,23 @@ test('the time a cached resource read was stored is answered without its fingerp
     assert.equal(store.resourceCacheCheckedAt('pull-r', 'snapshot'), 2000);
   } finally { store.close(); }
 }));
+
+test('validation speed upgrade: a validation stores the speed it was requested with, and rows from before read as Normal', () => fixture(async directory => {
+  const file = join(directory, 'validation-speed.sqlite'), step = migrations.findIndex(migration => migration.includes('rollout_validations.speed'));
+  assert.ok(step > 0);
+  const scope = { runId: 1, attempt: 1, headSha: 'a'.repeat(40) };
+  let store = new SqliteStore(file);
+  store.createRolloutValidation({ id: 'old', rolloutResourceId: 'rollout-r', agentNodeId: 'agent', agent: { title: 'Agent' }, requestId: 'request-old', scope, requestedAt: 1 }); store.close();
+  const old = new DatabaseSync(file); old.exec(`ALTER TABLE rollout_validations DROP COLUMN speed; PRAGMA user_version = ${step};`); old.close();
+  store = new SqliteStore(file);
+  try {
+    assert.ok(store.backupFile?.includes(`backup-v${step}-`));
+    assert.equal(store.rolloutValidations()[0].speed, undefined, 'a row from before speeds existed reads as Normal');
+    const quick = store.createRolloutValidation({ id: 'quick', rolloutResourceId: 'rollout-r', agentNodeId: 'agent', agent: { title: 'Agent' }, requestId: 'request-quick', scope, requestedAt: 2, speed: 'quick' });
+    store.createRolloutValidation({ id: 'critical', rolloutResourceId: 'rollout-r', agentNodeId: 'agent', agent: { title: 'Agent' }, requestId: 'request-critical', scope, requestedAt: 3, speed: 'critical' });
+    store.updateRolloutValidation(quick.id, quick.sequence, { state: 'final', verdict: 'passed', sequence: 1 }, 4);
+  } finally { store.close(); }
+  store = new SqliteStore(file);
+  try { assert.deepEqual(store.rolloutValidations().map(entry => [entry.id, entry.speed, entry.state]), [['old', undefined, 'requested'], ['quick', 'quick', 'final'], ['critical', 'critical', 'requested']]); }
+  finally { store.close(); }
+}));

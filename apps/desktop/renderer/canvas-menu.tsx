@@ -5,10 +5,11 @@ import { canonical } from '../../../packages/core/control.ts';
 import { ColorPicker } from './ui/color-picker.tsx';
 import { useRecentColors } from './recent-colors.ts';
 import { aimsAtSubmenu, MENU_AIM_DELAY_MS } from './menu-aim.ts';
+import { inPlaceStep } from './canvas-menu-place.ts';
 import type { Point } from './menu-aim.ts';
 
 const ICONS: Partial<Record<MenuActionId, string>> = {
-  open: 'open', connect: 'link', 'open-web': 'external', 'copy-url': 'copy', edit: 'settings', settings: 'settings', 'add-todo': 'square-check', 'remove-todo': 'square', 'auto-title': 'sparkles',
+  open: 'open', connect: 'link', 'open-web': 'external', 'copy-url': 'copy', edit: 'settings', settings: 'settings', 'add-todo': 'square-check', 'remove-todo': 'square', 'auto-title': 'sparkles', coffee: 'coffee-steaming', subagents: 'subagent-out',
   complete: 'seen', reopen: 'refresh', below: 'undermap', surface: 'open', archive: 'archive', 'archive-browser': 'archive', 'new-item': 'plus', 'new-project': 'project',
   'remove-link': 'unlink', 'plot-auto': 'sparkles', 'make-blocking': 'link', 'make-normal': 'link', 'reverse-link': 'link', 'send-project': 'project', 'project-into': 'project', 'move-plot': 'sprout', 'plot-unpin': 'minus',
   'context-show': 'message-square', 'context-hide': 'message-square', 'context-add': 'message-square', 'standup-report': 'file-text', tidy: 'grid',
@@ -38,7 +39,15 @@ export function CanvasMenu({ screen, avoid, actions, act, close, loadChoices, on
   const [confirming, setConfirming] = useState<MenuActionId>(), [confirmText, setConfirmText] = useState(''), [confirmPick, setConfirmPick] = useState<string>();
   const { recent, remember } = useRecentColors();
   const children = group?.choices ? loaded?.id === group.id ? [...(irreversible ? [{ id: 'plugin:cancel' as const, label: group.choices.dismissLabel ?? 'Cancel' }] : []), ...loaded.children] : [{ id: 'plugin:loading' as const, label: group.choices.loadingLabel ?? 'Loading statuses…', disabled: true }] : group?.children;
-  useEffect(() => setConfirming(undefined), [submenu]);
+  /** A submenu entry with `inPlace` entries shows them in the submenu's place, behind Back; there is no third level. */
+  const [inPlace, setInPlace] = useState<MenuActionId>();
+  const placed = inPlace ? children?.find(entry => entry.id === inPlace) : undefined;
+  const listed = placed?.inPlace ? [{ id: 'menu-back' as const, label: 'Back' }, ...placed.inPlace] : children;
+  const showInPlace = (id: MenuActionId | undefined) => { setInPlace(id); focusChild.current = true; };
+  /** The entry a pick in the submenu shows in place, `null` for Back, or undefined when the pick is an ordinary one. */
+  const pickStep = (action: MenuAction) => inPlaceStep(inPlace, { pick: { id: action.id, inPlace: Boolean(action.inPlace) } }) as MenuActionId | null | undefined;
+  useEffect(() => { setConfirming(undefined); setInPlace(undefined); }, [submenu]);
+  useLayoutEffect(() => { if (focusChild.current) { child.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus(); focusChild.current = false; } }, [inPlace]);
   useLayoutEffect(() => { setConfirmText(''); setConfirmPick(undefined); if (confirming) child.current?.querySelector<HTMLElement>('[data-confirm-text], [data-confirm-back]')?.focus(); }, [confirming]);
   /** A confirmation's pick: one radio per answer, the first checked, then the picked answer's plan and foot. */
   const pickOf = (pick: NonNullable<NonNullable<MenuAction['confirm']>['pick']>) => {
@@ -126,9 +135,12 @@ export function CanvasMenu({ screen, avoid, actions, act, close, loadChoices, on
       if (!nested) setSubmenu(undefined);
       buttons[event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : (index + direction + buttons.length) % buttons.length]?.focus();
     }
-    if (nested && (event.key === 'ArrowLeft' || event.key === 'Escape')) { event.preventDefault(); event.stopPropagation(); back(); }
+    const focusedEntry = listed?.find(entry => entry.id === buttons[index]?.dataset.action);
+    const step = nested ? inPlaceStep(inPlace, { key: event.key, ...(focusedEntry ? { focused: { id: focusedEntry.id, inPlace: Boolean(focusedEntry.inPlace) } } : {}) }) : undefined;
+    if (step !== undefined) { event.preventDefault(); event.stopPropagation(); showInPlace(step === null ? undefined : step as MenuActionId); }
+    else if (nested && (event.key === 'ArrowLeft' || event.key === 'Escape')) { event.preventDefault(); event.stopPropagation(); back(); }
     else if (event.key === 'ArrowRight' && !nested) {
-      const action = actions[index]; if (action?.children) { event.preventDefault(); event.stopPropagation(); open(action, buttons[index], true); }
+      const focused = buttons[index], action = actions.find(entry => entry.id === focused?.dataset.action); if (action?.children) { event.preventDefault(); event.stopPropagation(); open(action, focused, true); }
     } else if (event.key === 'Escape' || event.key === 'Tab') { event.preventDefault(); event.stopPropagation(); close(); }
   };
   /** A row of colours is the shared picker in its compact form: one Up/Down stop, Left/Right within it. */
@@ -162,13 +174,13 @@ export function CanvasMenu({ screen, avoid, actions, act, close, loadChoices, on
         else if (action.children) open(action, button, false);
       }}
       onPointerLeave={() => onHighlight?.(undefined)} onFocus={() => onHighlight?.(action.highlight)} onBlur={() => onHighlight?.(undefined)}
-      onClick={event => action.children ? open(action, event.currentTarget, true) : action.disabled ? undefined : action.id === 'plugin:cancel' ? close() : nested && (action.confirm || asks && action.mutation) ? setConfirming(action.id) : act(action)}>
+      onClick={event => action.children ? open(action, event.currentTarget, true) : nested && pickStep(action) !== undefined ? showInPlace(pickStep(action) ?? undefined) : action.disabled ? undefined : action.id === 'plugin:cancel' ? close() : nested && (action.confirm || asks && action.mutation) ? setConfirming(action.id) : act(action)}>
       {!nested && <span className="canvas-menu-icon">{icon(action) && <ItemIcon icon={icon(action)} />}</span>}
-      <span className="canvas-menu-label">{action.label}</span>{action.remote && <span className="canvas-menu-remote" title="Writes to the provider"><ItemIcon icon="remote" size={8} /></span>}{action.children && <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path fill="currentColor" d="M3 1h2v2h2v2h2v2H7v2H5v2H3V9h2V7h2V5H5V3H3Z" /></svg>}
+      <span className="canvas-menu-label">{action.label}</span>{action.remote && <span className="canvas-menu-remote" title="Writes to the provider"><ItemIcon icon="remote" size={8} /></span>}{(action.children || action.inPlace) && <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path fill="currentColor" d="M3 1h2v2h2v2h2v2H7v2H5v2H3V9h2V7h2V5H5V3H3Z" /></svg>}
     </button>}
   </div>);
   return <div className="canvas-context" ref={root} style={{ left: screen.x, top: screen.y }}>
     <div ref={menu} className="canvas-menu" role="menu" aria-label={label} onKeyDown={event => keyboard(event, false)} onPointerMove={moved}>{entries(actions)}</div>
-    {group && children && <div ref={child} className="canvas-menu canvas-submenu" role="menu" aria-label={group.label} onKeyDown={event => keyboard(event, true)} onPointerEnter={forget}>{entries(children, true)}</div>}
+    {group && listed && <div ref={child} className="canvas-menu canvas-submenu" role="menu" aria-label={placed?.label ?? group.label} onKeyDown={event => keyboard(event, true)} onPointerEnter={forget}>{entries(listed, true)}</div>}
   </div>;
 }

@@ -1,4 +1,5 @@
 import { BOX_SIZES } from '../../../../packages/remote-boxes/sizes.ts';
+import type { CreateStep, MoveStep } from '../../../../packages/remote-boxes/lifecycle.ts';
 import type { BoxRecord } from './boxes.ts';
 
 /** What the window reads of a box record. */
@@ -35,6 +36,23 @@ export function boxCloudLook(box: BoxView | undefined, itemId: string): CloudLoo
   return box.state === 'stopped' ? 'stopped' : box.state === 'interrupted' ? 'interrupted' : 'running';
 }
 
+/** How a box agent's clouds turn while its box changes (BOX-MAP-08): from one look to another, the new one coming in from
+ * the left of each cloud as far as `fraction`; undefined while the box rests or its wait does not change them. A create
+ * forms them with its finished steps; a start, a stop and a terminate report no steps, so they come in with the time the
+ * operation has run, over a minute, never past .7, in tenths. */
+export interface CloudTurn { from: CloudLook | 'none'; to: CloudLook | 'none'; fraction: number }
+const CLOUD_TURN_MS = 60_000;
+export function boxCloudTurn(box: BoxView, now: number): CloudTurn | undefined {
+  const wait = boxMarkPose(box), look = boxCloudLook(box, box.itemId);
+  if (!wait || !look) return undefined;
+  if (wait.pose === 'creating') return { from: 'none', to: 'running', fraction: (wait.done ?? 0) / (wait.total ?? 1) };
+  const ran = Math.max(0, now - Date.parse(box.operation?.startedAt ?? '')), fraction = Math.min(0.7, Math.floor((Number.isFinite(ran) ? ran : 0) / CLOUD_TURN_MS * 10) / 10);
+  if (wait.pose === 'starting') return { from: look, to: 'running', fraction };
+  if (wait.pose === 'stopping') return { from: 'running', to: 'stopped', fraction };
+  if (wait.pose === 'terminating') return { from: look, to: 'none', fraction };
+  return undefined;
+}
+
 /** The one line a box puts on its agent's card (BOX-MAP-03), or undefined when the agent's own line stands: a connected
  * box whose agent has started. */
 export function boxCardLine(box: BoxView, timeZone?: string): string | undefined {
@@ -52,13 +70,13 @@ export function boxReadText(box: BoxView) { return box.readFailure ? `could not 
 export function fellBackText(box: BoxView, timeZone?: string) {
   return box.fellBackFromSpot && box.market === 'on-demand' ? `Spot had no capacity at ${time(box.fellBackFromSpot.at, timeZone)}, so it runs on demand at the on-demand price` : undefined;
 }
+const operationLine = (box: BoxView, kind: string) => kind === 'resize' ? box.market === 'spot' ? 'Moving to a new machine' : 'Changing size' : OPERATION_LINES[kind] ?? 'Working on the box';
 function boxStateLine(box: BoxView, timeZone?: string): string | undefined {
   if (box.state === 'gone') return 'Box gone';
   if (box.signInExpired) return 'Sign-in expired on the box';
-  if (box.operation && box.state !== 'creating' && box.state !== 'installing')
-    return box.operation.kind === 'resize' ? box.market === 'spot' ? 'Moving to a new machine' : 'Changing size' : OPERATION_LINES[box.operation.kind] ?? 'Working on the box';
+  if (box.operation && box.state !== 'creating' && box.state !== 'installing') return operationLine(box, box.operation.kind);
   if (!box.operation && box.failed && box.error && fixing(box)) return `A setup agent is fixing: ${box.error.split('\n')[0].slice(0, 160)}`;
-  if (box.state === 'creating') return `Creating the box${box.step ? ` · ${box.step}` : ''}`;
+  if (box.state === 'creating') { const words = createStepWords(box.step); return `Creating the box${words ? ` · ${words}` : ''}`; }
   if (box.state === 'installing') return `Installing${box.installLines?.length ? ` · ${box.installLines.at(-1)}` : ''}`;
   if (box.failed && box.error) { const plain = plainFailure(box.error); return `Box ${box.failed.kind} failed${plain ? `: ${plain}` : '; see Settings → Remote boxes'}`; }
   if (box.state === 'interrupted') return `Interrupted by the provider at ${time(box.interruptedAt, timeZone)}`;
@@ -71,6 +89,59 @@ function boxStateLine(box: BoxView, timeZone?: string): string | undefined {
     return 'Setting up the box';
   }
   return undefined;
+}
+
+/** The steps a create reports, in order, and what each waits for in plain words. Pinning the host key and opening the link
+ * come after the last of them and are still waiting for the box to answer. */
+const CREATE_STEPS = ['image', 'network', 'launching', 'starting', 'remote-commands'] as const satisfies readonly CreateStep[];
+const CREATE_WORDS = ['finding the image', 'checking the network', 'launching the machine', 'waiting for it to run', 'waiting for it to answer'] as const;
+const createStepIndex = (step: string | undefined) => step === 'keys' || step === 'link' ? CREATE_STEPS.length - 1 : CREATE_STEPS.indexOf(step as CreateStep);
+const createStepWords = (step: string | undefined) => CREATE_WORDS[createStepIndex(step)];
+/** The steps a disk move reports, in order. */
+/** A move connects again once its last step has ended: every step has finished by then. */
+const moveStepsDone = (step: string | undefined) => step === 'keys' || step === 'link' ? MOVE_STEPS.length : MOVE_STEPS.indexOf(step as MoveStep);
+const MOVE_STEPS = ['stopping', 'launching', 'stopping-replacement', 'removing-replacement-disk', 'retiring', 'waiting-for-disk', 'attaching', 'starting', 'retagging'] as const satisfies readonly MoveStep[];
+/** The posts of the opened agent's strip: one per step of a create, then the install and the setup; one per step of a move. */
+export const CREATE_POSTS = ['Image', 'Network', 'Launch', 'Running', 'Reachable', 'Install', 'Set up'] as const;
+export const MOVE_POSTS = ['Stop', 'New machine', 'Pause it', 'Clear its disk', 'Old one ends', 'Disk free', 'Attach', 'Start', 'Tags'] as const;
+
+/** What a box makes its agent wait for, as the animal on the card's edge shows it (BOX-MAP-08). */
+export type BoxPose = 'creating' | 'installing' | 'starting' | 'stopping' | 'stopped' | 'interrupted' | 'moving' | 'terminating' | 'growing' | 'unlinked';
+/** A wait's pose, its words, and for a create or a move how many of its steps have finished. */
+export interface BoxWait { pose: BoxPose; label: string; done?: number; total?: number }
+const OPERATION_POSES: Partial<Record<string, BoxPose>> = { start: 'starting', stop: 'stopping', terminate: 'terminating', grow: 'growing', connect: 'unlinked', restart: 'unlinked',
+  setup: 'installing', market: 'moving', replace: 'moving', resize: 'moving', create: 'creating' };
+/** The pose of a box that makes its agent wait, or undefined: a box that waits for nothing, is gone, or whose failure or
+ * expired sign-in the card says otherwise. Only a create and a move report true progress. */
+export function boxMarkPose(box: BoxView): BoxWait | undefined {
+  if (box.state === 'gone' || box.signInExpired) return undefined;
+  const kind = box.operation?.kind;
+  if (kind === 'terminate') return { pose: 'terminating', label: operationLine(box, kind) };
+  if (kind && box.state !== 'creating' && box.state !== 'installing') {
+    const pose = OPERATION_POSES[kind], label = operationLine(box, kind), moved = moveStepsDone(box.step);
+    if (!pose) return undefined;
+    if (pose === 'moving' && (kind !== 'resize' || box.market === 'spot' || moved >= 0)) return { pose, label, done: Math.max(0, moved), total: MOVE_STEPS.length };
+    return pose === 'creating' ? { pose, label: 'Creating the box', done: Math.max(0, createStepIndex(box.step)), total: CREATE_STEPS.length } : { pose, label };
+  }
+  if (box.failed) return undefined;
+  if (box.state === 'creating') return { pose: 'creating', label: 'Creating the box', done: Math.max(0, createStepIndex(box.step)), total: CREATE_STEPS.length };
+  if (box.state === 'installing') return { pose: 'installing', label: 'Installing on the box' };
+  if (box.state === 'interrupted') return { pose: 'interrupted', label: 'Interrupted by the provider' };
+  if (box.state === 'stopped') return { pose: 'stopped', label: 'Box stopped' };
+  if (box.state === 'not connected') return { pose: 'unlinked', label: 'Box not connected' };
+  if (box.agent && !box.agent.launchedAt && (box.agent.failedLaunches ?? 0) < 3 && box.setup?.result !== 'stopped') return { pose: 'installing', label: 'Setting up the box' };
+  return undefined;
+}
+/** The opened agent's strip of a wait: its pose and, for a create or a move, the named posts and how many have passed. */
+export interface BoxStrip { pose: BoxPose; posts?: readonly string[]; done?: number }
+const STRIP_POSES: readonly BoxPose[] = ['creating', 'installing', 'starting', 'stopping', 'stopped', 'moving', 'terminating'];
+export function boxStrip(box: BoxView): BoxStrip | undefined {
+  const wait = boxMarkPose(box);
+  if (!wait || !STRIP_POSES.includes(wait.pose)) return undefined;
+  if (wait.pose === 'creating') return { pose: 'creating', posts: CREATE_POSTS, done: wait.done };
+  if (wait.pose === 'installing') return { pose: 'installing', posts: CREATE_POSTS, done: box.state === 'installing' ? CREATE_STEPS.length : CREATE_STEPS.length + 1 };
+  if (wait.pose === 'moving' && wait.total) return { pose: 'moving', posts: MOVE_POSTS, done: wait.done };
+  return { pose: wait.pose };
 }
 
 /** The box setup agent works on the box's last failure (BOX-SETUP-AGENT-08). */

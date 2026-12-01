@@ -148,6 +148,8 @@ export interface ResourcePluginDefinition {
   mapSizes?: MapSizeProfile;
   /** Data keys the provider rewrites on every load, such as labels: left out of the item's identity, so a read or action racing a refresh still matches. */
   providerData?: readonly string[];
+  /** Data keys that hold the person's settings of the item, such as Auto validate: left out of its identity too, so changing one keeps the provider's cached read. */
+  settingsData?: readonly string[];
   /** The pipeline this type is counted in by project headers (e.g. PRs), or the
    * tally that far-zoom dashboards count by state (e.g. tickets). */
   overview?: { pipeline?: { singular: string; plural: string }; tally?: { singular: string; plural: string } };
@@ -373,6 +375,8 @@ export interface NativeTerminalOptions {
   goal?: { read(): Promise<AgentGoalView | undefined>; set(input: AgentGoalInput): Promise<unknown>; confirm(): Promise<unknown>; resume(): Promise<unknown>; stop(): Promise<unknown> };
   /** Runs the item's `agent.messages` operation (QUEUE-01); absent for agents whose turns the table cannot see. */
   messages?: { run(input: JsonObject): Promise<JsonValue | void> };
+  /** Runs the item's `agent.subagents` operation (AGENT-HANDOFF-01); absent for agents whose subagents cannot be moved. */
+  subagents?: { run(input: JsonObject): Promise<JsonValue | void> };
   /** The box the agent runs on: its menu entries, progress and forms join the view (BOX-MAP-03). */
   boxId?: string;
   /** The agent waits for its box (no session yet): the view shows the box's progress and no terminal, until it launches. */
@@ -411,6 +415,8 @@ export interface ResourceViewServices {
   viewState?(): Readonly<Record<string, string | number | boolean>>;
   /** Saves keys of the view state; null removes one. Values are short strings, numbers or booleans. */
   saveViewState?(patch: Record<string, string | number | boolean | null>): void;
+  /** This item's view state each time it is saved, as a request from the map; not called with the current state. */
+  observeViewState?(listener: (state: Readonly<Record<string, string | number | boolean>>) => void): () => void;
   runAction(actionId: string, input?: JsonObject): Promise<JsonValue | void>;
   /** What an agent says it is changing on this item right now (node.rework), with the agent's title; undefined when nothing is. */
   observeRework?(listener: (rework: { note: string; since: string; by?: string } | undefined) => void): () => void;
@@ -485,7 +491,8 @@ export interface ResourceChoices {
   current: string; context: JsonObject;
   /** Optional question shown above the options. */
   prompt?: string;
-  options: { id: string; label: string; description?: string; disabled?: boolean; highlight?: ChoiceHighlight; confirm?: ChoiceConfirm }[];
+  /** `view` opens the item's view with this request instead of applying the option there and then. */
+  options: { id: string; label: string; description?: string; disabled?: boolean; highlight?: ChoiceHighlight; confirm?: ChoiceConfirm; view?: string }[];
   /** Set by the host on a saved answer to a `cacheChoices` action: when it was read (ms). */
   cachedAt?: number;
 }

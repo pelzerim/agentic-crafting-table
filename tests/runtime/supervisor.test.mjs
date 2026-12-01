@@ -382,6 +382,8 @@ test('real shell survives workspace-service death and a slow subscriber cannot b
     slow?.destroy(); workspace.close();
     const client = await connectWorkspace(join(directory, 'workspace')).catch(() => undefined);
     if (client) { await client.call('admin.shutdown'); client.close(); }
+    const own = await connectSupervisor(join(directory, 'workspace', 'runtime')).catch(() => undefined);
+    if (own) { await own.call('admin.shutdown').catch(() => {}); own.close(); }
     await cleanup(service, directory);
   }
 });

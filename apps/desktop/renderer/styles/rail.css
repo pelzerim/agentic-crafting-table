@@ -35,7 +35,8 @@
   box-shadow: inset 2px 2px 0 var(--act-hotbar-slot-shade),inset -2px -2px 0 var(--act-hotbar-slot-light);
 }
 
-.tool-rail-slot[data-active] {
+.tool-rail-slot[data-active],
+.live-workspace:has(.rail-seasonal[data-open=true]) .tool-rail-slot[data-slot=seasonal] {
   border-color: var(--act-hotbar-slot-active);
   box-shadow: inset 2px 2px 0 var(--act-hotbar-slot-shade),inset -2px -2px 0 var(--act-hotbar-slot-light),0 0 0 2px var(--act-hotbar-edge);
 }
@@ -83,7 +84,8 @@
 .live-workspace:has(.todo-overlay[data-open=false] > .rail-panel-toggle:is(:hover,:focus-visible)) .tool-rail-tip[data-slot=todos],
 .live-workspace:has(.reminders-tool[data-open=false] > .rail-panel-toggle:is(:hover,:focus-visible)) .tool-rail-tip[data-slot=reminders],
 .live-workspace:has(.github-inbox[data-open=false] > .rail-panel-toggle:is(:hover,:focus-visible)) .tool-rail-tip[data-slot=inbox],
-.live-workspace:has(.below-portal:is(:hover,:focus-visible)) .tool-rail-tip[data-slot=undermap] {
+.live-workspace:has(.below-portal:is(:hover,:focus-visible)) .tool-rail-tip[data-slot=undermap],
+.live-workspace:has(.rail-seasonal[data-open=false] > .rail-panel-toggle:is(:hover,:focus-visible)) .tool-rail-tip[data-slot=seasonal] {
   opacity: 1;
   visibility: visible;
 }
@@ -91,7 +93,8 @@
 /* Slot badges: what waits behind a closed tool. Only Needs me is amber. */
 .github-inbox-count,
 .needs-me-count,
-.todo-triage-count {
+.todo-triage-count,
+.rail-seasonal-count {
   position: absolute;
   right: 1px;
   bottom: 1px;
@@ -107,7 +110,8 @@
 }
 
 .github-inbox-count,
-.todo-triage-count {
+.todo-triage-count,
+.rail-seasonal-count {
   color: var(--act-deep);
   background: var(--act-ink-soft);
 }

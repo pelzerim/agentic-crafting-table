@@ -549,3 +549,30 @@ test('a type that names its way off the map gets it as the last entry, which arc
   const below = contextMenuActions('item', false, undefined, [], undefined, {});
   assert.equal(withArchiveEntry(below, 'Remove sled'), below, 'where Archive is offered already nothing is added');
 });
+
+test('AGENT-COFFEE-01: a Claude agent’s menu offers Make it go faster among its own actions, disabled with the reason while the agent may not have one', async () => {
+  const { coffeeMenuAction } = await import('./context-menu.ts');
+  const agent = { nodeId: 'a', name: 'Claude', provider: 'claude', activity: 'working' }, now = 1_800_000_000_000;
+  assert.deepEqual(coffeeMenuAction(agent, now), { id: 'coffee', label: 'Make it go faster' });
+  assert.deepEqual(coffeeMenuAction({ ...agent, activity: 'idle' }, now), { id: 'coffee', label: 'Make it go faster', disabled: true, description: 'Claude is not working; it needs no coffee.' });
+  assert.deepEqual(coffeeMenuAction({ ...agent, attention: 'input' }, now), { id: 'coffee', label: 'Make it go faster', disabled: true, description: 'Claude is asking you something; answer it first.' });
+  assert.deepEqual(coffeeMenuAction({ ...agent, moment: { kind: 'coffee', at: now - 1_000 } }, now), { id: 'coffee', label: 'Make it go faster', disabled: true, description: 'Claude had a coffee a moment ago.' });
+  assert.equal(coffeeMenuAction({ ...agent, name: 'Codex', provider: 'codex' }, now), undefined, 'Codex is not served');
+  assert.equal(coffeeMenuAction(undefined, now), undefined);
+  const menu = contextMenuActions('item', false, undefined, [], undefined, undefined, undefined, true, undefined, moveToProjectAction([]), undefined, [], {}, undefined, {}, [], [], coffeeMenuAction(agent, now));
+  assert.deepEqual(menu.map(action => [action.label, Boolean(action.divider)]), [['Open', false], ['Connect to…', false], ['Make it go faster', true], ['Settings', true], ['Move to project', true], ['Auto-name from activity', false], ['Mark done', false], ['Send to Undermap', false]]);
+  const labels = itemMenuEntries({ id: 'agent.session', name: 'Agent session', activityTitle: {} }).filter(row => !row.separator).map(row => row.label);
+  assert.deepEqual(labels, ['Open', 'Connect to…', 'Make it go faster', 'Move a subagent to the map', 'Settings', 'Move to project', 'Move to plot', 'Remove from plot', 'Auto-name from activity', 'Mark done / Reopen', 'Send to Undermap'], 'Settings lists it for agent items');
+  assert.equal(itemMenuEntries({ name: 'Note' }).some(row => row.id === 'coffee'), false);
+});
+
+test('AGENT-HANDOFF-01: a Claude agent with subagents offers Move a subagent to the map after the coffee, one row each; none without subagents', async () => {
+  const { subagentsMenuAction } = await import('./context-menu.ts');
+  assert.equal(subagentsMenuAction([]), undefined);
+  const entry = subagentsMenuAction([{ agentId: 'a1', description: 'Fix the cache', running: true, at: 2, detail: 'running' }, { agentId: 'a2', description: 'Find callers', running: false, at: 1, detail: 'finished 14:05' }]);
+  assert.deepEqual(entry, { id: 'subagents', label: 'Move a subagent to the map', children: [{ id: 'subagent:a1', label: 'Fix the cache · running' },
+    { id: 'subagents-finished', label: 'Finished · 1', inPlace: [{ id: 'subagent:a2', label: 'Find callers · finished 14:05' }] }] }, 'finished ones behind one entry that shows them in place');
+  const menu = contextMenuActions('item', false, undefined, [], undefined, undefined, undefined, true, undefined, moveToProjectAction([]), undefined, [], {}, undefined, {}, [], [], { id: 'coffee', label: 'Make it go faster' }, entry);
+  assert.deepEqual(menu.slice(2, 4).map(action => action.label), ['Make it go faster', 'Move a subagent to the map']);
+  assert.equal(itemMenuEntries({ name: 'Note' }).some(row => row.id === 'subagents'), false);
+});

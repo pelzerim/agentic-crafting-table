@@ -1151,6 +1151,25 @@
   cursor: pointer;
 }
 
+.view-header .pr-validation-speed {
+  margin-right: var(--act-sp-1);
+  padding: 3px;
+  color: var(--act-ink);
+  background: var(--act-sunken);
+  border: 1px solid var(--act-line-control);
+  border-radius: 3px;
+  font: var(--act-fs-ui) system-ui;
+}
+
+/* Where the frame bar is short of room the speed shows its short label at a fixed width; shorter still, it folds into Actions. */
+.view-header .pr-validation-speed[data-compact] {
+  width: calc(var(--act-sp-8) * 2.5);
+}
+
+.view-header .pr-validation-speed[hidden] {
+  display: none;
+}
+
 .pr-desk>.pr-rework {
   color: var(--act-working-ink);
 }

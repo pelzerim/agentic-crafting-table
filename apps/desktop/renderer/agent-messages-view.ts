@@ -7,7 +7,7 @@ type Counts = { count: number; armed: number };
 export function cornerState(view: AgentMessagesView | undefined, name: string): { label: string; count?: number; armed?: { count: number; text: string; held: boolean } } {
   const { count, armed } = view ? agentMessageCounts(view) : { count: 0, armed: 0 };
   if (!count) return { label: 'Queued messages: none' };
-  const held = Boolean(armed && holdOf(view!.condition, name));
+  const held = Boolean(armed && holdOf(view!.condition, name, view!.backgroundWork));
   return { label: `Queued messages: ${count}${armed ? `, ${armed} ${held ? 'held' : 'armed'}` : ''}`, count, ...(armed ? { armed: { count: armed, text: `${armed} ${held ? 'held' : 'next'}`, held } } : {}) };
 }
 
@@ -34,7 +34,7 @@ export function dragOrder(ids: readonly string[], id: string, over: number) {
 
 /** The title of a row's When finished button. */
 export function armButtonTitle(view: AgentMessagesView, message: AgentMessage, name: string) {
-  return view.sendInOrder && !message.armedAt && !message.failure ? 'Send in order arms every message' : `Send when ${name} has finished its turn`;
+  return view.sendInOrder && !message.armedAt && !message.failure ? 'Automatically send arms every message' : `Send when ${name} has finished its turn`;
 }
 
 /** The counts the map's cards show, only while Settings → Map → Item cards shows queued messages (QUEUE-13). */
@@ -56,3 +56,15 @@ export function noticesLeft(rects: readonly { left: number; right: number; top: 
   const covered = rects.filter(rect => rect.left < 20 + 520 && rect.bottom > viewport.height * .4);
   return covered.length ? Math.round(Math.max(...covered.map(rect => rect.right)) + 12) : undefined;
 }
+
+/** The queue button's tooltip (QUEUE-02): what it is, then how many wait and how many go when the agent finishes. */
+export function queueTooltip(view: AgentMessagesView | undefined, name: string) {
+  const { count, armed } = view ? agentMessageCounts(view) : { count: 0, armed: 0 };
+  if (!count) return 'Queued messages';
+  const held = Boolean(armed && holdOf(view!.condition, name, view!.backgroundWork)), waiting = count - armed;
+  const parts = [...(waiting ? [`${waiting} waiting`] : []), ...(armed ? [held ? `${armed} held` : `${armed} ${armed === 1 ? 'goes' : 'go'} when ${name} finishes`] : [])];
+  return `Queued messages · ${parts.join(', ')}`;
+}
+
+/** Who put a message in the queue, when it was not the person: the table's own note (a moved subagent's). */
+export const messageOrigin = (message: AgentMessage) => message.fromTable ? 'From ACT' : undefined;

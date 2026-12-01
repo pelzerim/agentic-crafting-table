@@ -66,3 +66,10 @@ test('auto-hide is additive to saved view preferences without rewriting older va
   assert.throws(() => viewSchema.parse({ todoOverlay: { ...old, autoHide: 'no' } }));
   assert.deepEqual(viewSchema.parse({ remindersPanel: { width: 400, height: 300 } }).remindersPanel, { width: 400, height: 300 }, 'the reminders sheet remembers its size like the other sheets');
 });
+
+test('AGENT-COFFEE-01: the Controls list names the coffee gesture, which no key press ever matches', () => {
+  const map = shortcutGroups().find(group => group.group === 'Map')!.rows;
+  assert.deepEqual(map.find(row => row.id === 'map.coffee'), { id: 'map.coffee', label: 'Give a working agent a coffee', key: 'Ctrl+Alt+click' });
+  for (const pressed of ['c', 'Control', 'Alt', 'click']) assert.equal(matchWorkspaceShortcut({ ...key, key: pressed, ctrlKey: true, altKey: true }, false), undefined, pressed);
+  assert.equal(matchWorkspaceShortcut({ ...key, key: 'click', ctrlKey: true, altKey: true }, true), undefined);
+});

@@ -1,4 +1,5 @@
 import { TODO_CONTEXT_LIMIT, checklistContext, checklistContextFields, groupWorkspaceTodos, mapTodoContext, mapTodoContextFields, mapTodoNode, todoEntries, todoList } from '../../src/graph/todos.ts';
+import { AGENT_ITEM_TYPE } from './agent-item-type.ts';
 import { cardPipsSchema, indicatorsSchema } from '../../src/resource-plugins/indicators.ts';
 import { mapDimensionsSchema, resolveMapSize } from './item-map-sizes.ts';
 import type { MapLayout } from '../../src/graph/snap.ts';
@@ -46,7 +47,8 @@ const cleanContext = (text: string) => text.replace(/\r\n?/g, '\n').replace(/[\x
 const resource = z.object({ id, pluginId: id, schemaVersion: z.number().int().positive(), title, connectionId: id.optional(), data, addedFromBox: id.optional() });
 const POSES = ['gate', 'asking', 'fallen', 'shearing', 'command', 'ended'] as const;
 const taskProgress = z.object({ done: z.number().int().min(0).max(999), total: z.number().int().min(0).max(999) }).refine(tasks => tasks.done <= tasks.total, 'More tasks done than there are');
-const moment = z.object({ kind: z.enum(['stumble', 'bump', 'enter', 'leave']), at: z.number().int().positive() });
+/** `along`: where across the card a coffee was poured, from its left edge (0) to its right (1). */
+const moment = z.object({ kind: z.enum(['stumble', 'bump', 'enter', 'leave', 'coffee']), at: z.number().int().positive(), along: z.number().min(0).max(1).optional() });
 const recapSchema = z.object({ text: z.string().min(1).max(600), at: z.iso.datetime() });
 const node = z.object({
   id, title, position, resourceId: id.optional(), projectId: id.optional(),
@@ -465,6 +467,14 @@ export function reduceCommands(before: WorkspaceState, commands: readonly Worksp
 export const SCENE_FIELDS: ReadonlySet<string> = new Set(['pose', 'moment', 'helpers', 'waiting', 'beside', 'tasks', 'bell', 'pen']);
 const isSceneOnly = (command: WorkspaceCommand) => command.type === 'node.update' && Object.keys(command).every(key => key === 'type' || key === 'id' || SCENE_FIELDS.has(key));
 
+/** Fields of an agent item only the service sets (AGENT-HANDOFF-01): where a moved agent came from and who moved it, the type
+ * and the permission mode it started with. An agent's update keeps them as they are, whatever it sends. */
+const SERVICE_AGENT_FIELDS = ['handoff', 'agentType', 'startedPermissionMode'] as const;
+function keepServiceFields(next: Data, previous: Data): Data {
+  const kept = { ...next };
+  for (const field of SERVICE_AGENT_FIELDS) { if (previous[field] === undefined) delete kept[field]; else kept[field] = previous[field]; }
+  return kept;
+}
 /** Only the host writes authorship: the agent that changed the text, or nothing once a person does. */
 function stampWriter(state: WorkspaceState, registry: ResourcePluginRegistry, pluginId: string, data: Data, previous: Data | undefined, actor?: CommandEnvelope['actor']): Data {
   const plugin = registry.get(pluginId), field = plugin?.authorship?.field;
@@ -687,7 +697,8 @@ function applyToDraft(state: WorkspaceState, command: WorkspaceCommand, registry
           const target = find(command.id);
           const record = state.resources.find(r => r.id === target.resourceId);
           if (!record) throw new Error('Node is not a resource item');
-          const updated = { ...record, data: command.type === 'item.update' ? stampWriter(state, registry, record.pluginId, command.data, record.data, actor) : command.data };
+          const stamped = command.type === 'item.update' ? stampWriter(state, registry, record.pluginId, command.data, record.data, actor) : command.data;
+          const updated = { ...record, data: actor?.kind === 'agent' && record.pluginId === AGENT_ITEM_TYPE ? keepServiceFields(stamped, record.data) : stamped };
           const resolved = registry.resolve(updated);
           if (!resolved.available) throw new Error(resolved.reason);
           const titleField = resolved.plugin.generatedTitle?.field;

@@ -1,0 +1,23 @@
+Check whether this rollout works as intended: App / Deploy (https://github.com/acme/app/actions/runs/101). It is Agentic Crafting Table item rollout.
+
+This is validation V4 for run 101, attempt 2, commit aaaaaaaaaaaa, focus: live +10 min.
+
+The table asks for one validation per stage of this rollout, each with its own id: preview; live +10 min. Earlier validations stay final and on the table; the newest final report is in the context below. Judge this stage, and say what changed since that report.
+
+Rollout state:
+App / Deploy
+Ongoing · 1/2 jobs finished
+
+You lead this validation. You may fan out: start one subagent per data source (for example the cluster CLI, a metrics datasource or a log store), give each the checks that source answers, and merge what they find. Only you send the reports, with workspace_report_validation; while you wait for your subagents, send progress reports that mark the checks they finished and leave the rest pending or running.
+
+Check the deployed change against what it was meant to do, using the connected tickets, PRs and notes. Do not approve, rerun, cancel or change deployments.
+
+Let the rollout land before you judge it, and keep the table up to date while you do. You may keep watching for as long as the rollout takes, but not by sitting idle: never sleep longer than 30 seconds in one command, look again after each wait, and send a "progress" report whenever a check changes and at least every 2 minutes, saying what you have confirmed and what you are still waiting for. Do not wait for things that need hours to tell, such as long-term metrics: report those as skipped checks with a reason and the earliest time they could be checked. Send a first report with an interim verdict within 2 minutes from what is checkable now; list checks that need a settled window as pending with the earliest time; then update. The final verdict is inconclusive only when nothing that matters could be checked.
+
+Report on the table with workspace_report_validation (rolloutNodeId "rollout", validationId "V4"):
+· first, a "progress" report (sequence 1) whose summary opens with your interim verdict, listing the checks you plan, with status "pending";
+· then a "progress" report after each check, with its observation, before/after metrics and evidence links (https only);
+· finally a "final" report with a verdict: passed, concerns (works, but a person should look before the next gate), failed, or inconclusive (you could not check what matters).
+Write so a person can scan it: summary: one sentence with the verdict and why, then at most two more (under 600 characters); each check observation: one or two sentences, then any details as "- " bullet lines; figures that compare before and after go in metrics with a label, not in the prose. Plain Markdown (bullets, **bold**, `code`, https links) is shown as such.
+Each report replaces the previous one and needs a higher sequence. You may narrow scope.jobs to the job ids you checked. Say what you could not check as a skipped check with a reason. Then reply with the summary in one paragraph.
+If something changes after your final report, send a "followup" report for the same validationId with a higher sequence, a verdict and the checks; it may change the verdict.

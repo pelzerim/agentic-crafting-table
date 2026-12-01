@@ -147,6 +147,19 @@
   border-color: var(--act-irreversible-line);
 }
 
+/* Move a subagent to the map (AGENT-HANDOFF-01): its rows below the entry, indented, each with its state under it. */
+.native-session-menu .native-session-submenu {
+  margin: 0 0 4px 12px;
+  border-left: 1px solid var(--act-line);
+}
+
+.native-session-menu .native-session-submenu small {
+  display: block;
+  margin-top: 2px;
+  font-size: var(--act-fs-meta);
+  color: var(--act-ink-dim);
+}
+
 /* The agent menu sits above the pixel-clipped item and never consumes terminal rows. */
 .native-session-menu {
   position: fixed;
@@ -421,6 +434,56 @@
   white-space: pre-wrap;
   font-family: var(--act-font-mono, monospace);
   color: var(--act-ink-dim);
+}
+/* BOX-MAP-08: the strip of a box's wait above its text, 54 px tall at 3 px a pixel, in the colours of a card's mark. Posts
+   stand between the steps, whose names sit under them: finished in ink, the current one in the accent, later ones dim. */
+.box-wait-strip {
+  --working-tuft: var(--act-accent);
+  --working-tuft-low: color-mix(in srgb,var(--act-accent) 45%,var(--act-control-hover));
+  --working-sheep-body: var(--act-working-sheep);
+  --working-sheep-head: var(--act-working-sheep-head);
+  --working-zed-ink: var(--act-accent);
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.box-wait-field {
+  position: relative;
+  height: 54px;
+}
+.box-wait-field>.box-wait {
+  --box-px: 3px;
+  height: 100%;
+}
+.box-wait-post {
+  position: absolute;
+  bottom: 0;
+  width: 3px;
+  height: 15px;
+  background: var(--act-line);
+}
+.box-wait-post[data-done] {
+  background: var(--act-accent);
+}
+.box-wait-steps {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font: 10px/1.2 var(--act-font-mono, monospace);
+  color: var(--act-ink-dim);
+}
+.box-wait-steps li {
+  overflow: hidden;
+  padding-right: 4px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.box-wait-steps li[data-done] {
+  color: var(--act-ink);
+}
+.box-wait-steps li[aria-current] {
+  color: var(--act-accent);
 }
 /* The box's blocks and the forms above the terminal never take the terminal's room: they scroll within their share. */
 .native-terminal > .box-progress,

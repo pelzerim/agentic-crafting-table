@@ -36,7 +36,7 @@ function validChoices(answer: unknown): ResourceChoices {
   const value = answer as ResourceChoices;
   if (!value || typeof value.current !== 'string' || !value.context || typeof value.context !== 'object' || Array.isArray(value.context) || !Array.isArray(value.options) || !value.options.length || value.options.length > 250 || value.options.some(option => !option || typeof option.id !== 'string' || !option.id || typeof option.label !== 'string' || !option.label.trim())) throw new Error('Status options are unavailable. Try opening the menu again.');
   if (new Set(value.options.map(option => option.id)).size !== value.options.length || value.current && !value.options.some(option => option.id === value.current) || value.prompt !== undefined && (typeof value.prompt !== 'string' || value.prompt.length > 500)
-    || value.options.some(option => !validConfirm(option.confirm, value.context))) throw new Error('Status options are inconsistent. Reopen the menu.');
+    || value.options.some(option => !validConfirm(option.confirm, value.context) || !bounded(option.view, 80, true))) throw new Error('Status options are inconsistent. Reopen the menu.');
   return value;
 }
 /** `text` is what the person typed into the option's confirmation field, if it has one; `picked`, the answer of its pick (the first by default). */
@@ -49,8 +49,9 @@ export function choiceInput(choices: ResourceChoices, value: string, text?: stri
   return { ...choices.context, value, ...(field && text?.trim() ? { [field.field]: text } : {}), ...(pick ? { [pick.field]: answer! } : {}), requestId: crypto.randomUUID() };
 }
 
-/** A confirmation's pick as radio buttons, the picked answer's note, plan and foot under them. Calls `changed` with each new answer. */
-export function renderChoicePick(document: Document, pick: NonNullable<ChoiceConfirm['pick']>, changed: (id: string) => void) {
+/** A confirmation's pick as radio buttons, the picked answer's note, plan and foot under them, `initial` (else the first) picked.
+ * Calls `changed` with each new answer. */
+export function renderChoicePick(document: Document, pick: NonNullable<ChoiceConfirm['pick']>, changed: (id: string) => void, initial = pick.options[0].id) {
   const group = document.createElement('div'), plan = document.createElement('dl'), foot = document.createElement('p'), name = `choice-pick-${crypto.randomUUID()}`;
   group.className = 'resource-choice-pick'; group.setAttribute('role', 'radiogroup'); group.setAttribute('aria-label', pick.label);
   plan.className = 'resource-choice-plan'; foot.className = 'resource-choice-foot';
@@ -59,15 +60,15 @@ export function renderChoicePick(document: Document, pick: NonNullable<ChoiceCon
     plan.replaceChildren(...(option.plan ?? []).flatMap(row => { const term = document.createElement('dt'), detail = document.createElement('dd'); term.textContent = row.name; detail.textContent = row.text; if (row.tone) detail.dataset.tone = row.tone; return [term, detail]; }));
     plan.hidden = !option.plan?.length; foot.textContent = option.foot ?? ''; foot.hidden = !option.foot;
   };
-  pick.options.forEach((option, index) => {
+  pick.options.forEach(option => {
     const label = document.createElement('label'), input = document.createElement('input'), title = document.createElement('span');
-    input.type = 'radio'; input.name = name; input.value = option.id; input.checked = index === 0; title.textContent = option.label;
+    input.type = 'radio'; input.name = name; input.value = option.id; input.checked = option.id === initial; title.textContent = option.label;
     input.onchange = () => { if (input.checked) { show(option.id); changed(option.id); } };
     label.append(input, title);
     if (option.note) { const note = document.createElement('small'); note.textContent = option.note; label.append(note); }
     group.append(label);
   });
-  show(pick.options[0].id);
+  show(initial);
   return [group, plan, foot] as const;
 }
 
@@ -77,9 +78,10 @@ export function renderChoicePick(document: Document, pick: NonNullable<ChoiceCon
  * A trigger collapsed into a header menu is invisible, so the menu anchors at and returns focus to that menu's button.
  * `choose` receives the picked option's input instead of applying it, for a caller that asks something else first.
  * `reportLoad` also reports a failure to load the choices, not only one to apply them.
- * `first` applies the first available option at once, without a menu, unless the choices warn about blockers. */
+ * `first` applies the first available option at once, without a menu, unless the choices warn about blockers.
+ * `view` receives the request of an option that opens a view instead of applying; without it such an option is unavailable. */
 export function openResourceChoices(trigger: HTMLButtonElement, services: Services, actions: ChoiceSource, updated: () => Promise<void>, report: (message: string) => void,
-  labels: { menu: string; loading: string; pending: string; confirm?: string; only?: string; reportLoad?: boolean; first?: boolean } = { menu: 'Change status', loading: 'Loading statuses…', pending: 'Updating status…' }, choose?: (input: JsonObject) => void) {
+  labels: { menu: string; loading: string; pending: string; confirm?: string; only?: string; reportLoad?: boolean; first?: boolean; view?: (request: string) => void } = { menu: 'Change status', loading: 'Loading statuses…', pending: 'Updating status…' }, choose?: (input: JsonObject) => void) {
   const document = trigger.ownerDocument, menu = document.createElement('div');
   menu.className = 'resource-choice-menu'; menu.setAttribute('role', 'menu'); menu.setAttribute('aria-label', labels.menu); menu.textContent = labels.loading;
   document.body.append(menu); trigger.setAttribute('aria-expanded', 'true');
@@ -125,7 +127,7 @@ export function openResourceChoices(trigger: HTMLButtonElement, services: Servic
         // Re-enable and clear the pending label before refreshing, so the refreshed view decides the final state and notice.
         .then(() => { trigger.disabled = false; report(''); return updated(); }).catch(error => { trigger.disabled = false; report(error.message ?? String(error)); });
     };
-    const first = labels.first && !choices.context.overrideBlockers ? choices.options.find(option => !option.disabled) : undefined;
+    const first = labels.first && !choices.context.overrideBlockers ? choices.options.find(option => !option.disabled && !option.view) : undefined;
     if (first) { apply(first); return; }
     const options = new Map<HTMLButtonElement, boolean>();
     const confirm = (button: HTMLButtonElement, option: ResourceChoices['options'][number]) => {
@@ -151,9 +153,12 @@ export function openResourceChoices(trigger: HTMLButtonElement, services: Servic
     };
     for (const option of choices.options) {
       const button = document.createElement('button'); button.type = 'button'; if (choices.current) { button.setAttribute('role', 'menuitemradio'); button.setAttribute('aria-checked', String(option.id === choices.current)); } else button.setAttribute('role', 'menuitem');
-      button.textContent = option.label; button.setAttribute('aria-label', option.label); button.disabled = option.id === choices.current || Boolean(option.disabled);
+      button.textContent = option.label; button.setAttribute('aria-label', option.label); button.disabled = option.id === choices.current || Boolean(option.disabled) || Boolean(option.view && !labels.view);
       if (option.description) { const note = document.createElement('small'); note.textContent = option.description; button.append(note); button.title = option.description; }
-      button.onclick = () => { if (option.confirm || actions.irreversible && !(actions.pickConfirms && choices.prompt)) confirm(button, option); else apply(option); };
+      button.onclick = () => {
+        if (option.view) { close(); labels.view?.(option.view); return; }
+        if (option.confirm || actions.irreversible && !(actions.pickConfirms && choices.prompt)) confirm(button, option); else apply(option);
+      };
       options.set(button, button.disabled); menu.append(button);
     }
     if (direct) { cancel.remove(); confirm(options.keys().next().value!, choices.options[0]); return; }

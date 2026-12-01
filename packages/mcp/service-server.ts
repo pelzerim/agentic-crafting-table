@@ -51,7 +51,8 @@ export function resolveAgentLinks(command: z.infer<typeof agentCommandSchema>, a
 
 /** Transport only: every read, mutation and provider action belongs to the service. */
 /** `tools`, when given, names the only tools registered; the service enforces its own rules either way. */
-export function createServiceMcpServer(client: ServiceClient, binding: AgentToolBinding = {}, options: { tools?: readonly string[] } = {}) {
+/** `subagentTools` registers the tools that move the caller's own subagents to the map, for a Claude agent on this computer. */
+export function createServiceMcpServer(client: ServiceClient, binding: AgentToolBinding = {}, options: { tools?: readonly string[]; subagentTools?: boolean } = {}) {
   const guide = buildAgentToolContext(binding);
   const server = new McpServer({ name: 'benchgrove', version: '0.1.0' }, { instructions: guide.prompt });
   const register = ((name: string, ...rest: unknown[]) => options.tools && !options.tools.includes(name) ? undefined
@@ -148,6 +149,25 @@ export function createServiceMcpServer(client: ServiceClient, binding: AgentTool
   register('secrets_request', { description: 'Ask the person for a secret by the environment variable name you need, with the reason. It shows as Needs me on your item; the person grants one or refuses in the app. A grant applies from your next launch; this tool never returns a value. Ask only when the task needs it.',
     inputSchema: { name: z.string().min(1).max(128).describe('The environment variable name, e.g. DEPLOY_TOKEN.'), reason: z.string().trim().min(1).max(500).describe('Why the task needs it, in one sentence the person reads.') },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false } }, ({ name, reason }) => guarded(() => secretsRequest({ operation: 'request', name, reason })));
+  /** The subagent tools answer only for the calling agent's own item, named by the bridge's binding (AGENT-HANDOFF-01). */
+  const subagentsRequest = async <T,>(input: Record<string, unknown>) => {
+    if (!binding.agentNodeId) throw new Error('This session was not launched from the table, so it has no item of its own and no subagents to move.');
+    return client.call<T>('runtime.run', { action: 'agent.subagents.own', nodeId: binding.agentNodeId, arguments: { ...input, agentNodeId: binding.agentNodeId } });
+  };
+  const SUBAGENTS_WHEN = 'Use it when a subagent\u2019s work has grown beyond a side task and the person should be able to follow and steer it directly.';
+  if (options.subagentTools) {
+    register('workspace_subagents', { title: 'Subagents on the map', description: `List your own subagents that can be moved to the map as agents of their own: id, description, type, running or finished with the time, and whether it runs in the background. ${SUBAGENTS_WHEN}`,
+      inputSchema: {}, annotations: { title: 'Subagents on the map', readOnlyHint: true, openWorldHint: false } }, () => guarded(() => subagentsRequest({ operation: 'list' })));
+    register('workspace_move_subagent_to_map', { title: 'Move subagent to the map', description: `Move one of your own subagents (an id from workspace_subagents) to the map: a new agent beside you continues its work from its transcript, and the person talks to it directly. ${SUBAGENTS_WHEN} At most 3 an hour.`,
+      inputSchema: { subagentId: z.string().min(1).max(200).describe('The subagent\u2019s id from workspace_subagents.') }, annotations: { title: 'Move subagent to the map', readOnlyHint: false, destructiveHint: false, openWorldHint: false } },
+    async ({ subagentId }) => {
+      try {
+        const reply = await subagentsRequest<{ moved: boolean; notice?: string; nodeId?: string; title?: string; answer?: string }>({ operation: 'move', agentId: subagentId });
+        if (!reply.moved) throw new Error(reply.notice ?? 'Nothing was moved.');
+        return { content: [{ type: 'text' as const, text: `${reply.answer}\nNew item: ${reply.nodeId} "${reply.title}".` }] };
+      } catch (error) { return { ...response({ error: serializeError(error) }), isError: true }; }
+    });
+  }
   for (const tool of createPluginPackageRegistry().mcpTools()) {
     register(tool.name, { description: tool.description, inputSchema: tool.inputSchema, annotations: tool.annotations ?? {} }, input => guarded(async () => {
       if (tool.requiresAgent && !binding.agentNodeId) throw new Error(tool.requiresAgent);

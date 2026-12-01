@@ -344,6 +344,12 @@
   initial-value: 0;
 }
 
+@property --coffee-reach {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+
 @property --graze-visit {
   syntax: "<length>";
   inherits: true;
@@ -772,6 +778,86 @@
   mask-position: 0 calc(var(--graze-leg) * -8px);
 }
 
+/* A coffee (AGENT-COFFEE-01): a stain at the pour's place on the card grows, sinks into the bottom edge and the grass
+   carries it outward both ways, fading behind itself. Drawn over the card from --coffee-at; it changes nothing of the
+   card's layout or hit area. */
+.working-mark>b[data-prop=coffee] {
+  left: 0;
+  right: 0;
+  height: 30px;
+  display: none;
+}
+
+.working-mark[data-variant=graze][data-moment=coffee]>b[data-prop=coffee] {
+  display: block;
+}
+
+.working-mark>b[data-prop=coffee]::before,
+.working-mark>b[data-prop=coffee]::after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  left: calc(var(--coffee-at) - 12px);
+  width: 26px;
+  height: 30px;
+  mask-size: 26px 420px;
+  mask-repeat: no-repeat;
+  opacity: 0;
+  animation: coffee-stain 1.4s steps(14) var(--moment-delay) 1;
+}
+
+.working-mark>b[data-prop=coffee]::before {
+  background: var(--act-working-coffee);
+  mask-image: var(--working-coffee-stain);
+}
+
+.working-mark>b[data-prop=coffee]::after {
+  background: var(--act-working-coffee-edge);
+  mask-image: var(--working-coffee-stain-edge);
+}
+
+.working-mark[data-take=b]>b[data-prop=coffee]::before,
+.working-mark[data-take=b]>b[data-prop=coffee]::after {
+  animation-name: coffee-stain-b;
+}
+
+.working-mark>b[data-prop=coffee]>u {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 4px;
+  background: linear-gradient(var(--act-working-coffee-edge),var(--act-working-coffee-edge)) calc(var(--coffee-at) - var(--coffee-reach)) 0 / 4px 4px no-repeat,linear-gradient(var(--act-working-coffee-edge),var(--act-working-coffee-edge)) calc(var(--coffee-at) + var(--coffee-reach) - 4px) 0 / 4px 4px no-repeat,var(--act-working-coffee);
+  mask-image: var(--working-tufts),linear-gradient(90deg,black,transparent),linear-gradient(90deg,transparent,black);
+  mask-size: 128px 6px,28px 100%,28px 100%;
+  mask-repeat: repeat-x,no-repeat,no-repeat;
+  mask-position: 0 0,calc(var(--coffee-at) - var(--coffee-reach)) 0,calc(var(--coffee-at) + var(--coffee-reach) - 28px) 0;
+  mask-composite: intersect,add;
+  opacity: 0;
+  animation: coffee-spill calc(var(--coffee-spill-steps) * .1s) steps(var(--coffee-spill-steps)) calc(var(--moment-delay) + 1s) 1;
+}
+
+.working-mark[data-take=b]>b[data-prop=coffee]>u {
+  animation-name: coffee-spill-b;
+}
+
+/* When the coffee reaches it, the item's own animal runs its paddock at three times its pace, two speed marks behind it,
+   until the turn ends or the run is over. Helpers keep their pace. */
+.working-mark[data-variant=graze][data-pose=graze][data-run]>i:first-child {
+  animation: graze-run calc(var(--graze-steps) * .25s / 3) steps(var(--graze-steps)) var(--graze-run-delay) infinite alternate,graze-run-face calc(var(--graze-steps) * .5s / 3) steps(2) var(--graze-run-delay) infinite,graze-leg .111s steps(2) infinite;
+}
+
+.working-mark[data-variant=graze][data-pose=graze][data-run]>i:first-child>u::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--working-tuft-low);
+  mask-image: linear-gradient(black,black),linear-gradient(black,black);
+  mask-size: 2px 2px,2px 2px;
+  mask-repeat: no-repeat;
+  mask-position: calc(var(--graze-x) - 4px + var(--graze-face) * (var(--animal-width,14px) + 6px)) 4px,calc(var(--graze-x) - 8px + var(--graze-face) * (var(--animal-width,14px) + 14px)) 2px;
+}
+
 /* The raccoon (Settings → Map → Working animal) walks the same paddocks on the same beats, two pixels wider and in
    three tones: ::after is its grey fur, and an s in every paddock lays its dark band and tail rings (::before) and its
    pale ear tips and muzzle (::after) over the fur, from masks of the same sprite at the same place. The sheep's rules
@@ -1019,6 +1105,488 @@
   mask-composite: intersect;
 }
 
+/* BOX-MAP-08: a box's waits. The scene (b.box-wait) spans the edge, on a card at 2 px a pixel and in the opened agent's
+   strip at 3 (--box-px). It is a size container, so its parts place the animal in whole pixels along its width (cqw),
+   and it clips what walks off its end. i::before is the grass and i::after the animal's silhouette, s its second and
+   third tone, u::before the thinned grass, u::after and em what a wait adds. Stepped animations on the scene drive
+   registered properties its parts read: --box-x (pixels from the animal's place), --box-frame and --box-leg (which
+   frame; --box-trot 0 holds the legs), --box-face (1 faces left), --box-dim, --box-creep (how far into a step, never
+   past .7), --box-fill (how much grass is whole), --box-at (how far along a walk) and --box-beat (a counter). Each
+   pose's own values, without its animations, are its resting frame. */
+@property --box-x {
+  syntax: "<integer>";
+  inherits: true;
+  initial-value: 0;
+}
+
+@property --box-frame {
+  syntax: "<integer>";
+  inherits: true;
+  initial-value: 0;
+}
+
+@property --box-leg {
+  syntax: "<integer>";
+  inherits: true;
+  initial-value: 0;
+}
+
+@property --box-trot {
+  syntax: "<integer>";
+  inherits: true;
+  initial-value: 1;
+}
+
+@property --box-face {
+  syntax: "<integer>";
+  inherits: true;
+  initial-value: 0;
+}
+
+@property --box-dim {
+  syntax: "<integer>";
+  inherits: true;
+  initial-value: 0;
+}
+
+@property --box-creep {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+
+@property --box-fill {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 1;
+}
+
+@property --box-at {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+
+@property --box-beat {
+  syntax: "<integer>";
+  inherits: true;
+  initial-value: 0;
+}
+
+.box-wait {
+  --box-px: 2px;
+  --box-w: 7;
+  --box-back: 1;
+  --box-top: 4;
+  --box-fur: var(--working-sheep-body);
+  --box-dark: var(--working-sheep-head);
+  --box-light: transparent;
+  --box-strip: var(--box-sheep-strip);
+  --box-strip-dark: var(--box-sheep-strip-dark);
+  --box-strip-light: var(--box-sheep-strip-light);
+  --box-home: calc(var(--box-px) * 4);
+  --box-reach: calc(100cqw - var(--box-w) * var(--box-px));
+  --box-progress: calc((var(--box-done) + var(--box-creep)) / var(--box-total));
+  --box-left: clamp(0px,var(--box-home) + var(--box-x) * var(--box-px),var(--box-reach));
+  --box-grass-from: 0px;
+  --box-grass-to: 100cqw;
+  --box-thin-from: 0px;
+  --box-thin-to: 0px;
+  position: absolute;
+  inset: auto 0 0;
+  height: calc(var(--box-px) * 8);
+  overflow: hidden;
+  container-type: inline-size;
+  pointer-events: none;
+}
+
+.box-wait[data-animal=raccoon] {
+  --box-w: 9;
+  --box-back: 3;
+  --box-top: 3;
+  --box-fur: var(--working-raccoon-fur,var(--act-working-raccoon));
+  --box-dark: var(--working-raccoon-band,var(--act-working-raccoon-band));
+  --box-light: var(--working-raccoon-pale,var(--act-working-raccoon-pale));
+  --box-strip: var(--box-raccoon-strip);
+  --box-strip-dark: var(--box-raccoon-strip-dark);
+  --box-strip-light: var(--box-raccoon-strip-light);
+}
+
+.box-wait>i,
+.box-wait>s,
+.box-wait>u,
+.box-wait>em {
+  position: absolute;
+  inset: 0;
+}
+
+/* The grass, whole between --box-grass-from and --box-grass-to, and thinned to every third tuft between --box-thin-from
+   and --box-thin-to. */
+.box-wait>i::before,
+.box-wait>u::before {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: calc(var(--box-px) * 2);
+  background: linear-gradient(var(--working-tuft-low) var(--box-px),var(--working-tuft) var(--box-px));
+  mask-image: var(--working-tufts),linear-gradient(black,black);
+  mask-size: calc(var(--box-px) * 64) calc(var(--box-px) * 3),max(0px,round(down,var(--box-grass-to) - var(--box-grass-from),var(--box-px))) 100%;
+  mask-position: 0 0,round(down,var(--box-grass-from),var(--box-px)) 0;
+  mask-repeat: repeat-x,no-repeat;
+  mask-composite: intersect;
+}
+
+.box-wait>u::before {
+  background: var(--working-tuft-low);
+  mask-image: var(--box-thin),linear-gradient(black,black);
+  mask-size: calc(var(--box-px) * 64) calc(var(--box-px) * 3),max(0px,round(down,var(--box-thin-to) - var(--box-thin-from),var(--box-px))) 100%;
+  mask-position: 0 0,round(down,var(--box-thin-from),var(--box-px)) 0;
+}
+
+/* The animal: one frame of its strip, six frames facing right and six facing left, each five pixels high. Dimmed, it
+   sinks towards the deep tone. */
+.box-wait>i::after,
+.box-wait>s::before,
+.box-wait>s::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: calc(var(--box-px) * 5);
+  background: color-mix(in srgb,var(--box-fur) calc(100% - var(--box-dim) * 45%),var(--act-deep));
+  mask-image: var(--box-strip);
+  mask-size: calc(var(--box-w) * var(--box-px)) calc(var(--box-px) * 60);
+  mask-repeat: no-repeat;
+  mask-position: var(--box-left) calc((var(--box-face) * 6 + var(--box-frame) + var(--box-leg) * var(--box-trot)) * var(--box-px) * -5);
+}
+
+.box-wait>s::before {
+  background: color-mix(in srgb,var(--box-dark) calc(100% - var(--box-dim) * 45%),var(--act-deep));
+  mask-image: var(--box-strip-dark);
+}
+
+.box-wait>s::after {
+  background: color-mix(in srgb,var(--box-light) calc(100% - var(--box-dim) * 45%),var(--act-deep));
+  mask-image: var(--box-strip-light);
+}
+
+.box-wait>u::after,
+.box-wait>em::before,
+.box-wait>em::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  mask-repeat: no-repeat;
+}
+
+/* Creating: the animal breaks the ground, the grass comes up behind it, one stretch per finished step. Inside a step it
+   creeps at most .7 of that stretch with its legs going, then waits with its nose down; the next step jumps. */
+.box-wait[data-wait=creating] {
+  --box-frame: 2;
+  --box-left: round(down,var(--box-progress) * var(--box-reach),var(--box-px));
+  --box-grass-to: calc(var(--box-left) + (var(--box-w) - 2) * var(--box-px));
+  animation: box-creep 60s steps(21) forwards,box-walking 60s step-end,box-legs .333s steps(2) 180;
+}
+
+/* Creating in the opened agent: a small cloud waters the edge ahead of the animal, which looks up at it. */
+.box-wait[data-wait=creating][data-rain] {
+  --box-frame: 3;
+  --box-cloud-x: calc(var(--box-left) + (var(--box-w) + 2) * var(--box-px));
+  animation: box-creep 60s steps(21) forwards,box-walking 60s step-end,box-legs .333s steps(2) 180,box-rain .4s steps(4) infinite;
+}
+
+.box-wait[data-wait=creating][data-rain]>u::after {
+  bottom: calc(var(--box-px) * 5);
+  height: calc(var(--box-px) * 2);
+  background: var(--working-raccoon-fur,var(--act-working-raccoon));
+  mask-image: var(--box-cloudlet);
+  mask-size: calc(var(--box-px) * 6) calc(var(--box-px) * 2);
+  mask-position: var(--box-cloud-x) 0;
+}
+
+.box-wait[data-wait=creating][data-rain]>em::after {
+  bottom: var(--box-px);
+  height: calc(var(--box-px) * 4);
+  --drop: linear-gradient(var(--working-zed-ink),var(--working-zed-ink));
+  background: var(--drop) calc(var(--box-cloud-x) + var(--box-px)) calc(mod(var(--box-beat),4) * var(--box-px)) / var(--box-px) var(--box-px) no-repeat,var(--drop) calc(var(--box-cloud-x) + var(--box-px) * 3) calc(mod(var(--box-beat) + 2,4) * var(--box-px)) / var(--box-px) var(--box-px) no-repeat,var(--drop) calc(var(--box-cloud-x) + var(--box-px) * 5) calc(mod(var(--box-beat) + 4,4) * var(--box-px)) / var(--box-px) var(--box-px) no-repeat;
+}
+
+/* Installing and setting up: the sheep sniffs its way along the new grass and back; the raccoon stays at its place
+   and washes its paws now and then. */
+.box-wait[data-wait=installing] {
+  --box-frame: 2;
+  animation: box-roam 12s steps(24) infinite alternate,box-turn 24s steps(2) infinite;
+}
+
+.box-wait[data-wait=installing][data-animal=raccoon] {
+  --box-frame: 0;
+  animation: box-wash 3s step-end infinite;
+}
+
+/* Starting, a loop: the animal lies dimmed on thin grass, brightens, stands and trots on the spot while the grass
+   fills in from the left. */
+.box-wait[data-wait=starting] {
+  --box-trot: 0;
+  --box-grass-to: calc(var(--box-fill) * 100cqw);
+  --box-thin-from: var(--box-grass-to);
+  --box-thin-to: 100cqw;
+  animation: box-wake 9s step-end infinite,box-wake-fill 9s steps(10) infinite,box-legs .333s steps(2) infinite;
+}
+
+/* Stopping, once: it walks to its place with its head low, the grass thinning behind it, lies down and dims, and holds
+   that, which is the stopped picture. */
+.box-wait[data-wait=stopping] {
+  --box-frame: 4;
+  --box-dim: 1;
+  --box-grass-to: calc((var(--box-left) + (var(--box-w) + 1) * var(--box-px)) * (1 - var(--box-dim)));
+  --box-thin-from: var(--box-grass-to);
+  --box-thin-to: 100cqw;
+  animation: box-bed-walk 9.2s steps(46) forwards,box-bed 10.6s step-end forwards;
+}
+
+/* Stopped: lying dimmed on thin grass; nothing moves. */
+.box-wait[data-wait=stopped] {
+  --box-frame: 4;
+  --box-dim: 1;
+  --box-grass-to: 0px;
+  --box-thin-to: 100cqw;
+}
+
+/* Interrupted: head up under a dashed outline of the cloud that left, its dashes swapping. A card whose text comes
+   within 14 px of the edge shows the animal alone. */
+.box-wait[data-wait=interrupted] {
+  --box-frame: 3;
+  animation: box-blink 3.2s steps(2) infinite;
+}
+
+.box-wait[data-wait=interrupted]>u::after {
+  bottom: calc(var(--box-px) * 5);
+  height: calc(var(--box-px) * 2);
+  background: var(--act-line-strong);
+  mask-image: var(--box-dashes);
+  mask-size: calc(var(--box-px) * 6) calc(var(--box-px) * 4);
+  mask-position: calc(var(--box-left) + (var(--box-w) + 2) * var(--box-px)) calc(var(--box-beat) * var(--box-px) * -2);
+}
+
+/* A card with no room for an animal keeps its glint: a box's wait is not drawn over its text. */
+.working-mark[data-variant=glint]>.box-wait {
+  display: none;
+}
+
+.working-mark[data-cramped] .box-wait[data-wait=interrupted]>u::after {
+  content: none;
+}
+
+/* Moving and changing size: from a dashed post (the old machine) towards a solid one (the new), the disk in a pack on
+   its back, one stretch per finished step, creeping inside a step as creating does. */
+.box-wait[data-wait=moving] {
+  --box-left: calc(var(--box-home) + round(down,var(--box-progress) * (100cqw - var(--box-home) - (var(--box-w) + 7) * var(--box-px)),var(--box-px)));
+  --box-pack-x: calc(var(--box-left) + var(--box-back) * var(--box-px));
+  animation: box-creep 60s steps(21) forwards,box-legs .333s steps(2) 180;
+}
+
+.box-wait[data-wait=moving]>u::after {
+  height: calc(var(--box-px) * 5);
+  background: linear-gradient(var(--working-sheep-head),var(--working-sheep-head)) var(--box-px) 0 / var(--box-px) 100% no-repeat,linear-gradient(var(--working-zed-ink),var(--working-zed-ink)) right calc(var(--box-px) * 2) top 0 / var(--box-px) 100% no-repeat;
+  mask-image: var(--box-dashed-post),var(--box-post);
+  mask-size: var(--box-px) calc(var(--box-px) * 5);
+  mask-position: var(--box-px) 0,right calc(var(--box-px) * 2) top 0;
+}
+
+.box-wait[data-wait=moving]>em::before,
+.box-wait[data-wait=moving]>em::after {
+  bottom: calc(var(--box-top) * var(--box-px));
+  height: calc(var(--box-px) * 2);
+  background: var(--working-raccoon-fur,var(--act-working-raccoon));
+  mask-image: var(--box-pack-bundle);
+  mask-size: calc(var(--box-px) * 3) calc(var(--box-px) * 2);
+  mask-position: var(--box-pack-x) 0;
+}
+
+.box-wait[data-wait=moving]>em::after {
+  background: var(--working-can-ink,var(--act-working-raccoon-can));
+  mask-image: var(--box-pack-strap);
+}
+
+/* Terminating, once: it walks off past the right end and the grass is gone where it has been; it ends bare. */
+.box-wait[data-wait=terminating] {
+  --box-left: calc(var(--box-home) + round(down,var(--box-at) * (100cqw - var(--box-home) + var(--box-px)),var(--box-px)));
+  --box-grass-from: max(0px,var(--box-left) - var(--box-px));
+  animation: box-leave 9s steps(45) forwards,box-legs .333s steps(2) 27;
+}
+
+/* Not connected, connecting and restarting: it stands at a gap in the grass it cannot cross; now and then one pixel
+   shows in the gap, a try. */
+.box-wait[data-wait=unlinked] {
+  --box-gap: calc(var(--box-left) + (var(--box-w) + 2) * var(--box-px));
+  --box-grass-to: var(--box-gap);
+  animation: box-try 4.2s steps(42) infinite;
+}
+
+.box-wait[data-wait=unlinked]>u::before {
+  background: linear-gradient(var(--working-tuft-low) var(--box-px),var(--working-tuft) var(--box-px));
+  mask-image: var(--working-tufts),linear-gradient(black,black);
+  mask-size: calc(var(--box-px) * 64) calc(var(--box-px) * 3),max(0px,100cqw - var(--box-gap) - var(--box-px) * 6) 100%;
+  mask-position: 0 0,calc(var(--box-gap) + var(--box-px) * 6) 0;
+}
+
+.box-wait[data-wait=unlinked]>em::after {
+  height: var(--box-px);
+  background: linear-gradient(var(--working-zed-ink),var(--working-zed-ink)) calc(var(--box-gap) + (2 + round(down,var(--box-beat) / 14,1)) * var(--box-px)) 0 / calc(var(--box-px) * clamp(0,2 - mod(var(--box-beat),14),1)) 100% no-repeat;
+}
+
+/* Growing the disk: at the right end the grass grows a pixel or two taller, tuft by tuft, whatever the animal does. */
+.working-mark>b[data-prop=grown] {
+  right: 2px;
+  bottom: 2px;
+  width: 28px;
+  height: 4px;
+}
+
+.working-mark>b[data-prop=grown]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(var(--working-sheep-body) 2px,var(--working-zed-ink) 2px);
+  mask-image: var(--box-grown),linear-gradient(black,black);
+  mask-size: 28px 4px,calc(min(var(--box-beat),14) * 2px) 4px;
+  mask-repeat: no-repeat;
+  mask-composite: intersect;
+  animation: box-grow 6.4s steps(21) infinite;
+}
+
+@keyframes box-creep {
+  to {
+    --box-creep: .7;
+  }
+}
+
+@keyframes box-walking {
+  from,
+  to {
+    --box-frame: 0;
+  }
+}
+
+@keyframes box-legs {
+  to {
+    --box-leg: 2;
+  }
+}
+
+@keyframes box-rain {
+  to {
+    --box-beat: 4;
+  }
+}
+
+@keyframes box-roam {
+  to {
+    --box-x: 24;
+  }
+}
+
+@keyframes box-turn {
+  to {
+    --box-face: 2;
+  }
+}
+
+@keyframes box-wash {
+  0% {
+    --box-frame: 0;
+  }
+  60%,
+  100% {
+    --box-frame: 5;
+  }
+}
+
+@keyframes box-wake {
+  0% {
+    --box-frame: 4;
+    --box-dim: 1;
+    --box-trot: 0;
+  }
+  15.5% {
+    --box-frame: 4;
+    --box-dim: 0;
+    --box-trot: 0;
+  }
+  22% {
+    --box-frame: 0;
+    --box-dim: 0;
+    --box-trot: 0;
+  }
+  31%,
+  100% {
+    --box-frame: 0;
+    --box-dim: 0;
+    --box-trot: 1;
+  }
+}
+
+@keyframes box-wake-fill {
+  0%,
+  15.5% {
+    --box-fill: 0;
+  }
+  71%,
+  100% {
+    --box-fill: 1;
+  }
+}
+
+@keyframes box-bed-walk {
+  from {
+    --box-x: 46;
+  }
+  to {
+    --box-x: 0;
+  }
+}
+
+@keyframes box-bed {
+  0% {
+    --box-frame: 2;
+    --box-face: 1;
+    --box-dim: 0;
+  }
+  86.8% {
+    --box-frame: 4;
+    --box-face: 0;
+    --box-dim: 0;
+  }
+  100% {
+    --box-frame: 4;
+    --box-face: 0;
+    --box-dim: 1;
+  }
+}
+
+@keyframes box-blink {
+  to {
+    --box-beat: 2;
+  }
+}
+
+@keyframes box-leave {
+  to {
+    --box-at: 1;
+  }
+}
+
+@keyframes box-try {
+  to {
+    --box-beat: 42;
+  }
+}
+
+@keyframes box-grow {
+  to {
+    --box-beat: 21;
+  }
+}
+
 @keyframes graze-walk {
   to {
     --graze-x: calc(var(--graze-steps) * 2px);
@@ -1174,10 +1742,74 @@
   }
 }
 
+@keyframes graze-run {
+  to {
+    --graze-x: calc(var(--graze-steps) * 2px);
+  }
+}
+
+@keyframes graze-run-face {
+  to {
+    --graze-face: 2;
+  }
+}
+
+@keyframes coffee-stain {
+  from {
+    opacity: 1;
+    mask-position: 0 0;
+  }
+  to {
+    opacity: 1;
+    mask-position: 0 -420px;
+  }
+}
+
+@keyframes coffee-stain-b {
+  from {
+    opacity: 1;
+    mask-position: 0 0;
+  }
+  to {
+    opacity: 1;
+    mask-position: 0 -420px;
+  }
+}
+
+@keyframes coffee-spill {
+  from {
+    opacity: 1;
+    --coffee-reach: 0px;
+  }
+  to {
+    opacity: 1;
+    --coffee-reach: calc(var(--coffee-spill-steps) * 6px);
+  }
+}
+
+@keyframes coffee-spill-b {
+  from {
+    opacity: 1;
+    --coffee-reach: 0px;
+  }
+  to {
+    opacity: 1;
+    --coffee-reach: calc(var(--coffee-spill-steps) * 6px);
+  }
+}
+
 /* Pause the map behind an expanded item, including its hidden visited surfaces. */
 .map-area:not([data-focus=""]) .working-mark,
 .map-area:not([data-focus=""]) .working-mark>i,
-.map-area:not([data-focus=""]) .working-mark>b::after {
+.map-area:not([data-focus=""]) .working-mark>b::after,
+.map-area:not([data-focus=""]) .working-mark>.box-wait {
+  animation-play-state: paused;
+}
+
+.map-area:not([data-focus=""]) .working-mark[data-variant=graze][data-pose=graze][data-run]>i:first-child,
+.map-area:not([data-focus=""]) .working-mark>b::before,
+.map-area:not([data-focus=""]) .working-mark>i>u,
+.map-area:not([data-focus=""]) .working-mark>i>u::before {
   animation-play-state: paused;
 }
 
@@ -1185,8 +1817,18 @@
    into its paddock, a pose without its motion, and no moment. */
 .map-area[data-layer=below] .working-mark[data-variant],
 .map-area[data-layer=below] .working-mark[data-variant]>i,
-.map-area[data-layer=below] .working-mark[data-variant]>b::after {
+.map-area[data-layer=below] .working-mark[data-variant]>b::after,
+.map-area[data-layer=below] .working-mark>.box-wait {
   animation: none !important;
+}
+
+.map-area[data-layer=below] .working-mark>b[data-prop=grown]::after {
+  --box-beat: 14;
+}
+
+.map-area[data-layer=below] .working-mark>b[data-prop=coffee],
+.map-area[data-layer=below] .working-mark[data-run]>i>u::before {
+  display: none !important;
 }
 
 .map-area[data-layer=below] .working-mark[data-variant=graze]>i {
@@ -1206,8 +1848,16 @@
 @media (prefers-reduced-motion:reduce) {
   .working-mark[data-variant],
   .working-mark[data-variant]>i,
-  .working-mark[data-variant]>b::after {
+  .working-mark[data-variant]>b::after,
+  .box-wait {
     animation: none !important;
+  }
+  .working-mark>b[data-prop=grown]::after {
+    --box-beat: 14;
+  }
+  .working-mark>b[data-prop=coffee],
+  .working-mark[data-run]>i>u::before {
+    display: none !important;
   }
   .working-mark[data-variant=graze]>i {
     --graze-x: max(0px,24px - var(--graze-paddock) * 6px);

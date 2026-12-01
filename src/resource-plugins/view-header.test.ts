@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { freshnessCopy, staleNotice } from './view-header.ts';
+import { freshnessCopy, giveRoom, staleNotice } from './view-header.ts';
 
 const now = new Date(2026, 8, 30, 14, 4).getTime(), observedAt = new Date(2026, 8, 30, 14, 2).toISOString();
 
@@ -19,4 +19,14 @@ test('one stale banner wording for every provider', () => {
   assert.equal(staleNotice({ observedAt, stale: true, error: 'Page access was removed.', provider: 'Notion' }, now), 'Couldn’t refresh from Notion. Page access was removed. You’re reading the copy saved at 14:02.');
   assert.equal(staleNotice({ stale: true, error: 'Slack is unreachable', provider: 'Slack' }, now), 'Couldn’t refresh from Slack. Slack is unreachable.');
   assert.equal(staleNotice({ observedAt, stale: true, provider: 'GitHub' }, now), 'Couldn’t refresh from GitHub. Refresh is unavailable. You’re reading the copy saved at 14:02.');
+});
+
+test('a control gives the row room before the title row shrinks: compact first, folded into the menu only when compact is not enough', () => {
+  const control = () => { const state = { compact: false, folded: false }; return { state, compact(on: boolean) { state.compact = on; }, fold(on: boolean) { state.folded = on; } }; };
+  const width = (speed: ReturnType<typeof control>) => speed.state.folded ? 0 : speed.state.compact ? 70 : 130;
+  for (const [room, expected] of [[200, { compact: false, folded: false }], [100, { compact: true, folded: false }], [40, { compact: true, folded: true }]] as const) {
+    const speed = control(); speed.state.folded = true;
+    giveRoom([speed], () => width(speed) > room);
+    assert.deepEqual(speed.state, expected, `${room} px free`);
+  }
 });

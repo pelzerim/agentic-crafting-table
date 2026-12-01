@@ -146,3 +146,33 @@ test('QUEUE-03: "When finished" is an 8×8 glyph of its own, a bar and then the 
   const { readFileSync } = await import('node:fs');
   assert.match(readFileSync(new URL('../../apps/desktop/renderer/icons.tsx', import.meta.url), 'utf8'), /'send-next': 'send-next'/);
 });
+
+test('AGENT-COFFEE-01: the coffee pointer is three 12×12 glyphs of their own, the steaming cup, the tipped cup and the empty cup, each drawn in rows 1–10', async () => {
+  const big = PIXEL_GLYPHS[12] as Record<string, readonly string[]>, names = ['coffee-steaming', 'coffee-tipped', 'coffee-empty'];
+  for (const name of names) {
+    const rows = big[name];
+    assert.ok(rows, `PIXEL_GLYPHS[12][${name}] exists`);
+    assert.equal(rows.length, 12);
+    assert.ok(rows.every(row => row.length === 12 && /^[.X]+$/.test(row)), name);
+    assert.equal(rows[0], '............', name); assert.equal(rows[11], '............', name);
+    for (const [other, otherRows] of Object.entries(big)) if (other !== name) assert.notDeepEqual(otherRows, rows, `${name} differs from ${other}`);
+  }
+  const lit = (rows: readonly string[]) => rows.flatMap((row, y) => [...row].flatMap((cell, x) => cell === 'X' ? [`${x},${y}`] : []));
+  const steaming = new Set(lit(big['coffee-steaming']));
+  assert.ok(lit(big['coffee-empty']).every(cell => steaming.has(cell)), 'the empty cup is the steaming cup without its steam and its coffee');
+  assert.ok(big['coffee-empty'].slice(1, 5).every(row => !row.includes('X')), 'no steam over the empty cup');
+  const { readFileSync } = await import('node:fs');
+  const icons = readFileSync(new URL('../../apps/desktop/renderer/icons.tsx', import.meta.url), 'utf8');
+  for (const name of names) assert.match(icons, new RegExp(`'${name}': '${name}'`), `icons.tsx maps ${name}`);
+});
+
+test('AGENT-HANDOFF-01: the subagents control is a 12×12 glyph of its own, a figure stepping out of a box, drawn in rows 1–10', async () => {
+  const glyph: readonly string[] = (PIXEL_GLYPHS[12] as Record<string, readonly string[]>)['subagent-out'];
+  assert.ok(glyph, 'PIXEL_GLYPHS[12][subagent-out] exists');
+  assert.equal(glyph.length, 12);
+  assert.ok(glyph.every(row => row.length === 12 && /^[.X]+$/.test(row)));
+  assert.equal(glyph[0], '............'); assert.equal(glyph[11], '............');
+  for (const [name, rows] of Object.entries(PIXEL_GLYPHS[12])) if (name !== 'subagent-out') assert.notDeepEqual(rows, glyph, `subagent-out differs from ${name}`);
+  const { readFileSync } = await import('node:fs');
+  assert.match(readFileSync(new URL('../../apps/desktop/renderer/icons.tsx', import.meta.url), 'utf8'), /'subagent-out': 'subagent-out'/, 'icons.tsx maps the control name to the glyph');
+});

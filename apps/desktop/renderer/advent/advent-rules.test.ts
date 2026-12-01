@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { doorsOpenedWith, giftHiddenItems, giftMayDraw, giftReminderArt, giftStart, offeredItemTypes, reducedMotionStore, onPlainMap, backgroundWritesAllowed, drawnIds, drawnPlots } from './advent-rules.ts';
+import { presentLid, doorsOpenedWith, giftHiddenItems, giftMayDraw, giftReminderArt, giftStart, offeredItemTypes, reducedMotionStore, onPlainMap, backgroundWritesAllowed, drawnIds, drawnPlots } from './advent-rules.ts';
 
 const shown = { inEffect: true, layer: 'map' as const, itemOpen: false, hidden: false };
 
@@ -82,4 +82,9 @@ test('a hidden Advent item is never a plot member the map shows, so Select items
   assert.deepEqual(shown[0].pinnedMemberIds, ['tree'], 'kept in data');
   assert.equal(drawnPlots(plots, new Set())[1], plots[1], 'nothing hidden: the same plots');
   assert.deepEqual(drawnIds(['card', 'tree'], new Set(['tree'])), ['card'], 'nor is it ever part of a selection a bulk action takes');
+});
+
+test('the present’s lid follows the calendar sheet: open while it shows, closed otherwise', () => {
+  assert.equal(presentLid(true), 'open');
+  assert.equal(presentLid(false), 'closed');
 });

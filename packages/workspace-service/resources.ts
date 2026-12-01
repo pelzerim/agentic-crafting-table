@@ -758,7 +758,7 @@ export class ResourceCoordinator {
       }
     });
   }
-  private fingerprint(resource: ResourceRecord) { return fingerprint(resource, this.control.registry.get(resource.pluginId)?.providerData); }
+  private fingerprint(resource: ResourceRecord) { const definition = this.control.registry.get(resource.pluginId); return fingerprint(resource, [...definition?.providerData ?? [], ...definition?.settingsData ?? []]); }
 }
 
 /** Choices stay available, each read “… anyway” after the warning; the acknowledged

@@ -18,7 +18,10 @@ import { rolloutDiscoveryKey } from '../provider-runtime/github-status.ts';
 import type { RolloutObservation } from '../provider-runtime/github-rollout.ts';
 import type { PullMergeReadiness } from '../provider-runtime/github.ts';
 import { AutoDeploys, AUTO_DEPLOY_COLLECTION, autoDeployArmed, validationRequestFailure } from './auto-deploy.ts';
-import { armRecord, AUTO_DEPLOY_OPERATION } from '../../src/resource-plugins/items/github-rollout/auto-deploy.ts';
+import { armRecord, AUTO_DEPLOY_OPERATION, AUTO_DEPLOY_PERSON_ONLY, AUTO_DEPLOY_SETTINGS_VIEW } from '../../src/resource-plugins/items/github-rollout/auto-deploy.ts';
+import type { AutoDeploySettings as Settings } from '../../src/resource-plugins/items/github-rollout/auto-deploy.ts';
+import { windowOnlyCall } from '../plugin-sdk/host.ts';
+import { humanOnlyMessage } from '../../src/resource-plugins/host.ts';
 import type { AutoDeployRecord } from '../../src/resource-plugins/items/github-rollout/auto-deploy.ts';
 import { agentRuntimeRefusal } from '../core/runtime.ts';
 import { agentsMayNotActMessage } from '../../src/resource-plugins/host.ts';
@@ -121,20 +124,21 @@ async function fixture(options: { starter?: boolean; tagging?: boolean; director
   return { directory, store, control, deploys, github, review, triggers, verdicts, events, launches, prompts, run, arm, record, discover, job, gate, pass, attention, apply, failTriggers: (message: string) => { triggerFailure = message; }, setNow: (value: number) => { now = value; } };
 }
 
-test('arming from the menu confirms what will happen, is idempotent, and Stop ends it before the next step', async () => {
+test('arming from the menu opens the settings window, which says what will happen; arming is idempotent, and Stop ends it before the next step', async () => {
   const f = await fixture();
   f.github.readiness.checks = 'pending'; f.github.readiness.title = '[ship] Batch exports';
-  const options = await f.run({ operation: 'options' }) as { prompt: string; context: JsonObject; options: { id: string; confirm?: { prompt: string; note?: string; action: string } }[] };
+  const options = await f.run({ operation: 'options' }) as { prompt: string; context: JsonObject; options: { id: string; view?: string; confirm?: unknown }[] };
   assert.deepEqual(options.context, { sourceResourceId: 'pr-r' });
-  assert.equal(options.options[0].id, 'arm');
-  assert.equal(options.options[0].confirm?.action, 'Start auto deploy');
-  assert.match(options.options[0].confirm!.note!, /\[ship\].*merges it into main.*approves/);
-  assert.deepEqual(await f.run({ operation: 'status' }), { state: 'off' });
+  assert.deepEqual([options.options[0].id, options.options[0].view, options.options[0].confirm], ['arm', AUTO_DEPLOY_SETTINGS_VIEW, undefined]);
+  const window = await f.run({ operation: 'settings' }) as unknown as Settings;
+  assert.deepEqual([window.title, window.armed, window.prompt, window.action, window.pick], ['Auto deploy', false, 'Auto deploy #42 “Batch exports”?', 'Start auto deploy', undefined]);
+  assert.match(window.note!, /\[ship\].*merges it into main.*approves/);
+  assert.deepEqual(await f.run({ operation: 'status' }), { state: 'off', speed: { current: 'normal' } });
   const requestId = randomUUID(), armed = await f.run({ operation: 'set', value: 'arm', sourceResourceId: 'pr-r', requestId });
   assert.deepEqual([armed.state, armed.line], ['armed', 'Auto deploy · waiting for checks']);
   await f.run({ operation: 'set', value: 'arm', sourceResourceId: 'pr-r', requestId: randomUUID() });
   assert.equal(f.record()!.id, requestId, 'arming an armed pull request keeps the running auto deploy');
-  assert.equal((await f.run({ operation: 'options' }) as { options: { id: string }[] }).options[0].id, 'stop');
+  assert.deepEqual((await f.run({ operation: 'options' }) as { options: { id: string; view?: string }[] }).options.map(option => [option.id, option.view]), [['stop', undefined], ['settings', AUTO_DEPLOY_SETTINGS_VIEW]]);
   await assert.rejects(f.run({ operation: 'set', value: 'arm', sourceResourceId: 'other', requestId: randomUUID() }), /another item/);
   const stopped = await f.run({ operation: 'set', value: 'stop', sourceResourceId: 'pr-r', requestId: randomUUID() });
   assert.deepEqual([stopped.state, stopped.line], ['stopped', 'Auto deploy · stopped']);
@@ -159,7 +163,7 @@ test('the whole flow: tag, merge, validate before the gate, approve, validate th
   assert.deepEqual(f.triggers.map(entry => [entry.nodeId, entry.input.operation, entry.input.value, entry.input.sourceResourceId, entry.input.phase]), [['rollout', 'trigger', VALIDATION_AGENT, 'rollout-r', { focus: 'before live (live / ship)', jobs: [1] }]], 'the validation is asked for this phase: what ran before the gate');
   assert.deepEqual([f.record()!.step, f.record()!.detail, (await f.run({ operation: 'status' })).line], ['validating', 'before live (live / ship)', 'Auto deploy · validating before live (live / ship)']);
   const seen = await f.run({ operation: 'status' }, 'rollout');
-  assert.deepEqual({ ...seen, track: undefined, next: undefined, events: undefined }, { ...(await f.run({ operation: 'status' })), pullNodeId: 'pr', pullTitle: 'Batch exports', pullNumber: 42, track: undefined, next: undefined, events: undefined }, 'the rollout view sees the pull request it deploys');
+  assert.deepEqual({ ...seen, track: undefined, next: undefined, events: undefined, speed: undefined }, { ...(await f.run({ operation: 'status' })), pullNodeId: 'pr', pullTitle: 'Batch exports', pullNumber: 42, track: undefined, next: undefined, events: undefined, speed: undefined }, 'the rollout view sees the pull request it deploys');
   await f.pass();
   assert.equal(f.triggers.length, 1, 'one validation per phase');
   f.verdicts[0].state = 'final'; f.verdicts[0].verdict = 'passed'; f.github.approvable = '7';
@@ -338,7 +342,7 @@ test('a failed validation halts before any approval', async () => {
 });
 
 type Pick = { field: string; label: string; options: { id: string; label: string; note?: string; plan?: { name: string; text: string; tone?: string }[]; foot?: string }[] };
-type Offer = { prompt: string; context: JsonObject; options: { id: string; label: string; description?: string; disabled?: boolean; confirm?: { prompt: string; action: string; pick?: Pick } }[] };
+type Offer = { prompt: string; context: JsonObject; options: { id: string; label: string; description?: string; disabled?: boolean; view?: string }[] };
 const midRollout = (f: Awaited<ReturnType<typeof fixture>>, linked = true) => f.discover([f.gate(7, 'production')],
   [f.job(1, 'build'), f.job(2, 'deploy-preview / ship'), f.job(3, 'deploy-staging / ship'), f.job(4, 'deploy-prod (eu-west)', 'waiting', null)], 'waiting', null, linked);
 const passedPreview = [{ label: 'V1', state: 'final', verdict: 'passed', finishedAt: T0, scope: { runId: 101, attempt: 1, jobs: [1, 2] } }];
@@ -347,8 +351,7 @@ test('auto deploy from here with a validation already running: the plan says it 
   const f = await fixture({ tagging: false, validated: [...passedPreview, { label: 'V2', state: 'running', requestedAt: T0, scope: { runId: 101, attempt: 1, jobs: [3] } }] });
   f.github.merged = true; f.github.readiness.lifecycle = 'merged';
   await midRollout(f);
-  const offer = await f.run({ operation: 'options' }, 'rollout') as unknown as Offer;
-  const [validate] = offer.options[0].confirm!.pick!.options;
+  const [validate] = (await f.run({ operation: 'settings' }, 'rollout') as unknown as Settings).pick!.options;
   assert.deepEqual(validate.plan!.map(row => [row.name, row.text.replace(/\d\d:\d\d/, 'hh:mm'), row.tone]), [['preview', 'V1 passed at hh:mm · counts', undefined], ['staging', 'V2 validating · counts once it passes', 'do'], ['production', 'approve after staging passes, then validate once deployed', 'do']]);
   assert.equal(validate.foot, 'Waits for V2 (staging) before production. Validates production after it deploys. Any doubt halts.');
   await f.run({ operation: 'set', value: 'arm', from: 'here', catchUp: 'validate', sourceResourceId: 'rollout-r', requestId: randomUUID() }, 'rollout');
@@ -365,8 +368,9 @@ test('auto deploy from a rollout a pull request discovered: the confirm offers b
   const offer = await f.run({ operation: 'options' }, 'rollout') as unknown as Offer;
   assert.equal(offer.prompt, 'Auto deploy run #7 from here?');
   assert.deepEqual(offer.context, { sourceResourceId: 'rollout-r', from: 'here' });
-  const [start] = offer.options, pick = start.confirm!.pick!;
-  assert.deepEqual([start.id, start.label, start.disabled, start.confirm!.action, pick.field], ['arm', 'Start auto deploy', undefined, 'Start auto deploy', 'catchUp']);
+  const [start] = offer.options, window = await f.run({ operation: 'settings' }, 'rollout') as unknown as Settings, pick = window.pick!;
+  assert.deepEqual([start.id, start.label, start.disabled, start.view], ['arm', 'Start auto deploy', undefined, AUTO_DEPLOY_SETTINGS_VIEW]);
+  assert.deepEqual([window.prompt, window.context, window.action, pick.field, pick.label], ['Auto deploy run #7 from here?', { sourceResourceId: 'rollout-r', from: 'here' }, 'Start auto deploy', 'catchUp', 'Phases that already ran']);
   assert.deepEqual(pick.options.map(option => [option.id, option.label]), [['validate', 'Validate what shipped first'], ['accept', 'Start from the next phase']]);
   const [validate, accept] = pick.options;
   assert.deepEqual(validate.plan!.map(row => [row.name, row.text.replace(/\d\d:\d\d/, 'hh:mm'), row.tone]), [['preview', 'V1 passed at hh:mm · counts', undefined], ['staging', 'deployed hh:mm · validate now', 'do'], ['production', 'approve after staging passes, then validate once deployed', 'do']]);
@@ -393,7 +397,9 @@ test('auto deploy from a rollout a pull request discovered: the confirm offers b
 
   const again = await f.run({ operation: 'options' }, 'rollout') as unknown as Offer;
   assert.match(again.prompt, /^Under auto deploy from #42 · /);
-  assert.deepEqual(again.options.map(option => option.id), ['stop']);
+  assert.deepEqual(again.options.map(option => option.id), ['stop', 'settings']);
+  const armedWindow = await f.run({ operation: 'settings' }, 'rollout') as unknown as Settings;
+  assert.deepEqual([armedWindow.title, armedWindow.armed, armedWindow.action, armedWindow.pick, armedWindow.chosen], ['Auto deploy settings', true, 'Save', undefined, { label: 'Phases that already ran', value: 'Validate what shipped first' }]);
   await f.run({ operation: 'set', value: 'stop', from: 'here', sourceResourceId: 'rollout-r', requestId: randomUUID() }, 'rollout');
   assert.equal(f.record()!.state, 'stopped');
 });
@@ -496,7 +502,8 @@ test('a merged pull request offers auto deploy of the running rollout its merge 
   const offer = await f.run({ operation: 'options' }) as unknown as Offer;
   assert.equal(offer.prompt, 'Deploy #42 automatically?');
   assert.deepEqual(offer.context, { sourceResourceId: 'pr-r', from: 'here' });
-  assert.deepEqual([offer.options[0].label, offer.options[0].description, offer.options[0].confirm?.prompt, offer.options[0].confirm?.pick?.options.length], ['Auto deploy its rollout', 'run #7', 'Auto deploy run #7 from here?', 2]);
+  const window = await f.run({ operation: 'settings' }) as unknown as Settings;
+  assert.deepEqual([offer.options[0].label, offer.options[0].description, offer.options[0].view, window.prompt, window.pick?.options.length], ['Auto deploy its rollout', 'run #7', AUTO_DEPLOY_SETTINGS_VIEW, 'Auto deploy run #7 from here?', 2]);
   await f.run({ operation: 'set', value: 'arm', from: 'here', catchUp: 'accept', sourceResourceId: 'pr-r', requestId: randomUUID() });
   assert.deepEqual([f.record()!.takeover?.rolloutNodeIds, f.record()!.mergedAt, f.record()!.step], [['rollout'], T0, 'deploying']);
   f.github.approvable = '7';
@@ -545,8 +552,7 @@ test('an out-of-date branch is updated by GitHub once per base head, journaled, 
 test('a draft is marked ready for review once, journaled, then auto deploy goes on; never sent again after a restart', async () => {
   const f = await fixture({ tagging: false });
   f.github.readiness.lifecycle = 'draft'; f.github.readiness.checks = 'pending';
-  const options = await f.run({ operation: 'options' }) as { options: { confirm?: { note?: string } }[] };
-  assert.match(options.options[0].confirm!.note!, /^Marks it ready for review, rebases it onto main/);
+  assert.match((await f.run({ operation: 'settings' }) as unknown as Settings).note!, /^Marks it ready for review, rebases it onto main/);
   await f.arm(); await f.pass();
   assert.deepEqual(f.github.writes.map(write => [write.actionId, write.input.value, write.input.expectedState, write.input.pullRequestId, write.input.sourceResourceId]), [['pr.state', 'ready', 'draft', 'PR_node42', 'pr-r']]);
   assert.deepEqual(f.record()!.writes.map(write => [write.key, write.kind, write.state]), [['ready', 'ready', 'sent']]);
@@ -692,4 +698,67 @@ test('while armed, its rollouts finishing or waiting at a gate and its validatio
   await f.run({ operation: 'set', value: 'stop', sourceResourceId: 'pr-r', requestId: randomUUID() });
   await raise('rollout', 'provider:github.rollout', 'finished', 'run:passed-again');
   assert.equal((await node('rollout')).attentionSources?.['provider:github.rollout'], 'finished', 'once stopped, the rollout alerts again');
+});
+
+test('the settings window holds the pull request\'s speed with the three options; a rollout no pull request discovered has none and stays Normal', async () => {
+  const f = await fixture({ tagging: false });
+  const window = await f.run({ operation: 'settings' }) as unknown as Settings;
+  assert.deepEqual(window.speed, { current: 'normal', options: [
+    { id: 'quick', label: 'Quick', note: 'A superficial check within 3 minutes: the deployment finished, the service answers, nothing is obviously broken.' },
+    { id: 'normal', label: 'Normal', note: 'Validates as before: the agent checks what it judges useful and skips what needs hours.' },
+    { id: 'critical', label: 'Slow and critical', note: 'Takes the time it needs and uses every available skill to make sure the rollout is safe.' }] });
+  await f.discover([f.gate(7, 'production')], [f.job(1, 'build'), f.job(4, 'deploy-prod (eu-west)', 'waiting', null)], 'waiting', null, false);
+  const alone = await f.run({ operation: 'settings' }, 'rollout') as unknown as Settings;
+  assert.equal(alone.speed, undefined);
+  assert.equal(alone.speedless, 'This rollout belongs to no pull request on the map, so its validations are Normal.');
+  await assert.rejects(f.run({ operation: 'speed', speed: 'quick', sourceResourceId: 'rollout-r', requestId: randomUUID() }, 'rollout'), /no pull request on the map/);
+});
+
+test('the speed is the pull request\'s validationSpeed: set from the pull request or from a rollout its merge discovered, Normal stored as nothing, and read back by the window', async () => {
+  const f = await fixture({ tagging: false });
+  const data = async () => (await f.control.read()).resources.find(resource => resource.id === 'pr-r')!.data;
+  await f.run({ operation: 'speed', speed: 'critical', sourceResourceId: 'pr-r', requestId: randomUUID() });
+  assert.equal((await data()).validationSpeed, 'critical');
+  assert.equal((await f.run({ operation: 'settings' }) as unknown as Settings).speed?.current, 'critical');
+  await midRollout(f);
+  await f.run({ operation: 'speed', speed: 'quick', sourceResourceId: 'rollout-r', requestId: randomUUID() }, 'rollout');
+  assert.equal((await data()).validationSpeed, 'quick');
+  assert.equal((await f.run({ operation: 'settings' }, 'rollout') as unknown as Settings).speed?.current, 'quick');
+  await f.run({ operation: 'speed', speed: 'normal', sourceResourceId: 'pr-r', requestId: randomUUID() });
+  assert.deepEqual(await data(), { owner: 'acme', repo: 'app', number: 42 });
+  await assert.rejects(f.run({ operation: 'speed', speed: 'quick', sourceResourceId: 'other', requestId: randomUUID() }), /another item/);
+  await assert.rejects(f.run({ operation: 'speed', speed: 'slow', sourceResourceId: 'pr-r', requestId: randomUUID() }));
+});
+
+test('only the person sets the speed, from the window: agents are refused whatever the settings say, and so is any caller but the window', () => {
+  for (const allowed of [true, false]) assert.equal(agentRuntimeRefusal({ action: AUTO_DEPLOY_OPERATION, arguments: { operation: 'speed', speed: 'quick' } }, undefined, allowed), humanOnlyMessage);
+  assert.equal(agentRuntimeRefusal({ action: AUTO_DEPLOY_OPERATION, arguments: { operation: 'settings' } }), undefined);
+  assert.equal(windowOnlyCall({ windowOnly: { operations: AUTO_DEPLOY_PERSON_ONLY } }, { operation: 'speed' }), true);
+  for (const operation of ['status', 'options', 'settings', 'set']) assert.equal(windowOnlyCall({ windowOnly: { operations: AUTO_DEPLOY_PERSON_ONLY } }, { operation }), false, operation);
+});
+
+test('the window and the status show the pull request\'s own speed, and the more thorough speed another pull request of its rollouts asks for', async () => {
+  const f = await fixture({ tagging: false });
+  await f.run({ operation: 'speed', speed: 'quick', sourceResourceId: 'pr-r', requestId: randomUUID() });
+  await midRollout(f);
+  const own = async () => [(await f.run({ operation: 'settings' }) as unknown as Settings).speed, (await f.run({ operation: 'status' })).speed as Settings['speed']];
+  assert.deepEqual((await own()).map(speed => [speed?.current, speed?.others]), [['quick', undefined], ['quick', undefined]]);
+  await f.apply([{ type: 'item.add', id: 'pr2', resourceId: 'pr2-r', pluginId: 'github.pull-request', title: 'Tidy', projectId: 'web', position: { x: 300, y: 600 }, data: { owner: 'acme', repo: 'app', number: 43, validationSpeed: 'critical' } },
+    { type: 'link.save', link: { id: discoveredLinkId('pr2-r', rolloutDiscoveryKey(101)), sourceId: 'pr2', targetId: 'rollout', kind: 'reference', label: '' } }]);
+  assert.deepEqual((await own()).map(speed => [speed?.current, speed?.others]), [['quick', 'critical'], ['quick', 'critical']]);
+  assert.deepEqual([(await f.run({ operation: 'settings' }, 'rollout') as unknown as Settings).speed?.current, (await f.run({ operation: 'settings' }, 'rollout') as unknown as Settings).speed?.others], ['quick', 'critical']);
+  await f.apply([{ type: 'node.archive', id: 'pr2' }]);
+  assert.deepEqual((await own()).map(speed => speed?.others), [undefined, undefined], 'an archived pull request without an armed auto deploy no longer counts');
+});
+
+test('after auto deploy armed from the rollout is stopped, the merged pull request offers its still running rollout again', async () => {
+  const f = await fixture({ tagging: false });
+  f.github.merged = true; f.github.readiness.lifecycle = 'merged';
+  await midRollout(f);
+  await f.run({ operation: 'speed', speed: 'quick', sourceResourceId: 'rollout-r', requestId: randomUUID() }, 'rollout');
+  await f.run({ operation: 'set', value: 'arm', from: 'here', catchUp: 'validate', sourceResourceId: 'rollout-r', requestId: randomUUID() }, 'rollout');
+  await f.pass();
+  await f.run({ operation: 'set', value: 'stop', from: 'here', sourceResourceId: 'rollout-r', requestId: randomUUID() }, 'rollout');
+  const offer = await f.run({ operation: 'options' }) as unknown as Offer;
+  assert.deepEqual(offer.options.map(option => [option.label, Boolean(option.disabled)]), [['Auto deploy its rollout', false]]);
 });

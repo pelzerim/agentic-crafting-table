@@ -1,4 +1,5 @@
 import { creationConnections, requestConnections } from '../core/resource-creation.ts';
+import { PERMISSION_MODES } from '../core/claude-settings.ts';
 import { randomUUID } from 'node:crypto';
 import { agentLastLine } from '../core/last-line.ts';
 import { redactSecrets } from '../session-runtime/activity-summary.ts';
@@ -11,7 +12,7 @@ import type { ConversationSwitch, SessionSnapshot } from '../session-runtime/pro
 import { canonical } from '../core/control.ts';
 import { EFFORT } from '../session-runtime/protocol.ts';
 import { readAgentPlan } from '../session-runtime/agent-plan.ts';
-import type { HostedLaunch } from '../session-runtime/agent-plan.ts';
+import type { HostedLaunch, MovedMarks } from '../session-runtime/agent-plan.ts';
 import { agentProvider } from './agent-providers.ts';
 import { enabledAgentProviders } from '../core/settings.ts';
 import { codexGuide } from '../session-runtime/codex-launch.ts';
@@ -53,7 +54,7 @@ export const hookSchema = z.object({ nodeId: z.string().min(1).max(200), process
   lastMessage: z.string().max(2000).optional(), taskId: z.string().min(1).max(200).optional(), model: z.string().min(1).max(200).optional(), previousModel: z.string().min(1).max(200).optional(), effort: z.string().regex(EFFORT).optional(), interrupt: z.boolean().optional(), worktree: z.boolean().optional(),
   notificationType: z.string().max(100).optional(), toolName: z.string().max(500).optional(), recipient: z.string().min(1).max(64).optional(), agentId: z.string().min(1).max(200).optional(), teammate: z.string().min(1).max(200).optional(),
   backgroundTasks: z.array(z.object({ id: z.string().min(1).max(200), type: z.string().max(100), status: z.string().max(100).optional(), name: z.string().min(1).max(64).optional() })).max(100).optional(),
-  launched: z.object({ id: z.string().min(1).max(200), kind: z.literal('subagent') }).optional(),
+  launched: z.object({ id: z.string().min(1).max(200), kind: z.literal('subagent') }).optional(), permissionMode: z.enum(PERMISSION_MODES).optional(),
   artifact: z.object({ url: z.string().max(2048).refine(url => Boolean(parseClaudeArtifactUrl(url)), 'Not a claude.ai artifact URL'), title: z.string().trim().min(1).max(200).optional() }).optional(),
 });
 type HookEvent = z.infer<typeof hookSchema>;
@@ -69,6 +70,8 @@ export interface HostedAgents {
   /** Shows an agent the person placed on a box before its box is ready, and launches it later as the same item. */
   place?(request: ResourceCreate): Promise<void>;
   launchPlaced?(request: ResourceCreate): Promise<unknown>;
+  /** Starts an item's ended conversation again, as the person's Resume does; a running one is left as it is. */
+  resume?(nodeId: string): Promise<unknown>;
   /** Where a launch without a project folder starts. */
   fallbackDirectory(): string;
 }
@@ -80,6 +83,9 @@ export class AgentCoordinator {
   private context: AgentContextCoordinator;
   private changed: () => Promise<void>;
   private observations: Observations;
+  /** The service's record of a moved subagent's conversation (AGENT-HANDOFF-01), by native session id: applied to any item
+   * that starts or resumes that conversation, whoever added the item. */
+  movedAgent: (nativeSessionId: string) => MovedMarks | undefined = () => undefined;
   private quietTimer?: ReturnType<typeof setInterval>; private settling?: Promise<void>;
   private resuming = new Map<string, Promise<SessionSnapshot>>();
   private skillRuns = new Map<string, { source: string; promise: Promise<SessionSnapshot> }>();
@@ -306,7 +312,8 @@ export class AgentCoordinator {
     const runsOn = boxOf(request.data), provider = agentProvider(request.data.provider);
     this.checkBox(state, request.nodeId, request.data);
     const native = runsOn ? { nativeSessionId: id, cwd: String(request.data.cwd ?? '') } : await provider.resolve(id), capability = await capabilityFor(request.data.provider, runsOn);
-    return this.sessions.launchPrepared(provider.prepare({ request, state, directory: this.directory, runtime: this.options, capability, native }, this.observations.readSettings().value));
+    const moved = this.movedAgent(native.nativeSessionId);
+    return this.sessions.launchPrepared(provider.prepare({ request, state, directory: this.directory, runtime: this.options, capability, native, ...(moved ? { moved } : {}) }, this.observations.readSettings().value));
   }
   async resume(nodeId: string, requestId: string, projectId?: string, originRequest?: ResourceCreate, continueWork = false) {
     z.string().uuid().parse(requestId);
@@ -353,8 +360,8 @@ export class AgentCoordinator {
     }
     const provider = agentProvider(resource.data.provider), capability = await capabilityFor(resource.data.provider, boxOf(resource.data));
     // Probing the CLI takes seconds while status updates keep changing the graph.
-    const fresh = await this.control.read();
-    return this.sessions.launchPrepared(provider.prepare({ request: { requestId, nodeId, resourceId: resource.id, expectedRevision: fresh.revision, pluginId: resource.pluginId, title: node.title, projectId: node.projectId, position: node.position, data: {} }, state: fresh, directory: this.directory, runtime: this.options, capability, resumeNodeId: nodeId, originRequest, continueWork }, this.observations.readSettings().value));
+    const fresh = await this.control.read(), movedFor = typeof resource.data.nativeSessionId === 'string' ? this.movedAgent(resource.data.nativeSessionId) : undefined;
+    return this.sessions.launchPrepared(provider.prepare({ request: { requestId, nodeId, resourceId: resource.id, expectedRevision: fresh.revision, pluginId: resource.pluginId, title: node.title, projectId: node.projectId, position: node.position, data: {} }, state: fresh, directory: this.directory, runtime: this.options, capability, resumeNodeId: nodeId, originRequest, continueWork, ...(movedFor ? { moved: movedFor } : {}) }, this.observations.readSettings().value));
   }
   /** AGENT-04a: a CLI's hooks and MCP server stay bound to the item it launched for, so a new conversation gets
    * its own item and process, and a process that left its item's conversation is replaced on that conversation. */
@@ -452,7 +459,7 @@ export class AgentCoordinator {
     const known = turnEnded === undefined && event.event !== 'SessionStart' ? this.observations.agentBackground(event.processSessionId)
       : this.observations.observeBackground(event.processSessionId, { observedAt: event.observedAt, snapshot: event.backgroundTasks, launched: event.launched, turnEnded, poked: !turnEnded && TEAM_TOOLS.includes(event.toolName ?? ''), ...(event.recipient ? { recipient: event.recipient } : {}),
         ...(event.toolName === 'Bash' && event.event === 'PreToolUse' ? { shell: 'start' as const } : event.toolName === 'Bash' && event.event === 'PostToolUse' ? { shell: 'end' as const } : {}),
-        ...(event.event === 'SessionStart' && event.model ? { model: { to: event.model } } : {}), ...(['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse'].includes(event.event) ? { worktree: event.worktree === true } : {}) });
+        ...(event.event === 'SessionStart' && event.model ? { model: { to: event.model } } : {}), ...(event.permissionMode ? { permissionMode: event.permissionMode } : {}), ...(['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse'].includes(event.event) ? { worktree: event.worktree === true } : {}) });
     return known ? outstanding(known, event.observedAt) : [];
   }
   /** Where an item stands once nothing asks for the person: its outstanding background work, or ready. */

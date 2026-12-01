@@ -45,3 +45,9 @@ test('terminal settings belong to the General page', () => {
   const saved = settingsSchema.parse({});
   assert.deepEqual(draftChanges(saved, { ...saved, terminal: { ...saved.terminal, screenReader: true } }), ['General']);
 });
+
+test('QUEUE-02, AGENT-HANDOFF-01: the agent view’s switches belong to the Agents page', () => {
+  const saved = settingsSchema.parse({});
+  assert.deepEqual(draftChanges(saved, { ...saved, agentView: { messageQueue: false } }), ['Agents']);
+  assert.deepEqual(draftChanges(saved, { ...saved, agentView: { subagents: false, agentsMoveSubagents: false } }), ['Agents']);
+});

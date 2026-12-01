@@ -38,7 +38,9 @@ const skill = args.includes('--') && args.at(-1).startsWith('/fixture-skill');
 const architecture = !resumed && args.includes('--') && args.at(-1).startsWith('Read the architecture request at');
 // A rollout validation the table started: the request is the opening prompt, with the report call it asks for.
 const validation = !resumed && args.includes('--') && args.at(-1).startsWith('Check whether this rollout works as intended') ? args.at(-1).match(/workspace_report_validation \(rolloutNodeId "([^"]+)", validationId "(V\d+)"\)/) : null;
-const scripted = skill || architecture || Boolean(validation);
+// A subagent moved to the map: the host-built prompt carries its task and transcript path instead of the project brief.
+const handoff = !resumed && args.includes('--') && args.at(-1).startsWith('This session continues work that began as a subagent');
+const scripted = skill || architecture || Boolean(validation) || handoff;
 if (!resumed && !idle && !scripted) { assert.ok(args.at(-1).includes('BILLING_BRIEF')); assert.ok(args.at(-1).includes('REGISTER_FIXTURE_PR')); }
 const historyPath = join(process.cwd(), 'fixture-conversation.json');
 // One folder can hold several conversations once a session opens another beside it.
@@ -118,6 +120,7 @@ if (validation) {
   await report({ sequence: 1, phase: 'progress', summary: 'Planning the checks', checks: [{ id: 'C1', title: 'Rollout landed', status: 'pending' }] });
 }
 if (skill) console.log('SKILL_PROMPT:' + args.at(-1));
+if (handoff) console.log('HANDOFF_PROMPT');
 if (resumed && args.includes('--')) { assert.ok(args.at(-1).includes('reopened')); await writeFile(join(process.cwd(), 'fixture-continued.txt'), nativeId); }
 await hook('Stop');
 console.log(`NATIVE_${resumed ? 'RESUMED' : idle ? 'IDLE' : 'READY'}:${nativeId}`);

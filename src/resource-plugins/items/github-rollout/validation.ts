@@ -1,3 +1,4 @@
+import type { StoredSpeed } from './validation-speed.ts';
 import * as z from 'zod/v4';
 import { clip } from '../../../pull-requests/review-findings.ts';
 import type { RolloutObservation, RolloutJob, RolloutRun } from '../../../../packages/provider-runtime/github-rollout.ts';
@@ -61,6 +62,8 @@ export const REUSE_MS = 15 * 60_000;
 export interface Validation {
   id: string; ordinal: number; agentNodeId: string; agent: { title: string; provider?: string }; requestId: string; scope: ValidationScope; state: ValidationState;
   verdict?: Verdict; sequence: number; reports: number; report?: ValidationReport; requestedAt: number; startedAt?: number; finishedAt?: number; updatedAt: number;
+  /** The speed it was requested with; absent is Normal (VALIDATION-SPEED). */
+  speed?: StoredSpeed;
 }
 /** `automatic` marks a validation the service requested under a pull request's Auto validate; `unrequested` one an agent reported under an id nobody
  * requested; `chat` one an agent started by reporting without an id, as when a person asked it in its chat. */

@@ -8,6 +8,7 @@ import { sizeLabel } from '../../../src/resource-plugins/items/remote-box/start-
 import { InlineConfirm } from './settings-ui.tsx';
 import type { LeavingBox } from '../../../src/resource-plugins/items/remote-box/leaving.ts';
 import { runBoxes, useBoxes } from './use-boxes.ts';
+import { BoxWaitStrip, useBoxStrip } from './box-wait.tsx';
 
 /** What the person chose for the boxes of agents leaving the map (BOX-MAP-05); `cancel` cancels the whole action. */
 export type BoxLeavingChoice = 'stop' | 'terminate' | 'keep' | 'cancel';
@@ -50,14 +51,15 @@ export function BoxMenuItems({ box, part, choose }: { box: BoxView; part: 'chang
 /** The view of an agent placed on a box that has no session yet: the box's progress, the setup agent's last lines and
  * the doctor's, and the person's next step; no terminal until there is a session to show. */
 export function BoxWaiting({ boxId }: { boxId: string }) {
-  const { box, refresh } = useBox(boxId), [form, setForm] = useState<BoxFormKind>(), [error, setError] = useState('');
+  const { box, refresh } = useBox(boxId), [form, setForm] = useState<BoxFormKind>(), [error, setError] = useState(''), strip = useBoxStrip(box);
   const run = (input: Record<string, unknown>) => { setError(''); void runBoxes({ ...input, boxId }).then(refresh, failure => setError((failure as Error).message)); };
   if (!box) return <section className="box-waiting" role="region" aria-label="Waiting for its box"><p>Reading the box…</p></section>;
   const connected = box.state === 'connected', setupAgent = setupAgentControl(box), agentLine = setupAgentLine(box);
   return <section className="box-waiting" role="region" aria-label="Waiting for its box">
+    {strip && <BoxWaitStrip strip={strip} />}
     <p><b>The agent starts once its box is set up.</b> {boxCardLine(box) ?? 'Setting up the box'}</p>
     {agentLine && agentLine !== boxCardLine(box) && <p role="status">{agentLine}</p>}
-    <BoxProgress box={box} start={() => run({ operation: 'start' })} />
+    <BoxProgress box={box} start={() => run({ operation: 'start' })} strip={false} />
     {box.setup?.reason && <p role="status">{box.setup.reason}</p>}
     {box.setup?.lastLines?.length ? <><b>Box setup, last lines</b><pre>{box.setup.lastLines.join('\n')}</pre></> : null}
     <div className="terminal-goal-actions">
@@ -84,16 +86,20 @@ export function useBoxHealthShown(boxId: string | undefined): [boolean, (shown: 
   return [shown, change];
 }
 
-/** What the box shows inside its agent's view: the install's last lines while it is made, and the doctor's lines once
- * its setup ended. A met setup's lines behind a launched agent show only when the person asked (`healthShown`). */
-export function BoxProgress({ box, start, healthShown = false }: { box: BoxView; start(): void; healthShown?: boolean }) {
+/** What the box shows inside its agent's view: the strip of what it waits for (BOX-MAP-08) with its line, the install's last
+ * lines while it is made, and the doctor's lines once its setup ended. A met setup's lines behind a launched agent show only
+ * when the person asked (`healthShown`). `strip` false leaves the strip to a view that draws its own. */
+export function BoxProgress({ box, start, healthShown = false, strip: drawsStrip = true }: { box: BoxView; start(): void; healthShown?: boolean; strip?: boolean }) {
+  const shownStrip = useBoxStrip(box), strip = drawsStrip ? shownStrip : undefined;
   const install = (box.state === 'creating' || box.state === 'installing') && box.installLines?.length ? box.installLines : undefined;
   const doctor = box.setup?.result && (!boxHealthToggle(box) || healthShown) ? box.setup.doctor : undefined;
   // A box starts only when the person asks: opening its agent, a restored view or a read never starts it.
   const stopped = (box.state === 'stopped' || box.state === 'interrupted') && !box.operation;
   const agentError = !box.agent?.launchedAt ? box.agent?.error : undefined;
-  if (!install && !doctor && !box.error && !box.signInExpired && !stopped && !agentError && !box.advanceError && !box.agent?.silent) return null;
+  if (!strip && !install && !doctor && !box.error && !box.signInExpired && !stopped && !agentError && !box.advanceError && !box.agent?.silent) return null;
   return <div className="box-progress" role="status">
+    {strip && <BoxWaitStrip strip={strip} />}
+    {strip && strip.pose !== 'stopped' && <p>{boxCardLine(box)}</p>}
     {stopped && <p>The box is stopped; it costs only its disk. <button type="button" onClick={start}>Start box</button></p>}
     {install && <><b>Installing</b><pre>{install.slice(-8).join('\n')}</pre></>}
     {doctor && (box.agent?.launchedAt

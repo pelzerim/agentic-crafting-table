@@ -5,7 +5,8 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { prepareClaude, supportsClaudeAutoMode } from './claude.ts';
+import { prepareClaude, supportsClaudeAgent, supportsClaudeAutoMode, supportsClaudeEffort } from './claude.ts';
+import { BOX_AGENT_EXECUTABLES, BOX_HOME } from '../remote-boxes/install.ts';
 import { SETUP_AGENT_VARIABLES } from '../remote-boxes/setup-agent-environment.ts';
 import { CLAUDE_ORIENTATION_PROMPT } from '../../src/agents/claude-orientation.ts';
 import { WorkspaceControl, MemoryStore } from '../core/control.ts';
@@ -220,5 +221,132 @@ test('a host-prepared launch may run on this computer without permission prompts
     const ordinary = prepareClaude({ request: { ...request, requestId: randomUUID(), hidden: undefined }, state, directory, runtime, capability, hosted: { prompt: 'Hello', data: {} }, settings });
     assert.notEqual(ordinary.launch.args[ordinary.launch.args.indexOf('--permission-mode') + 1], 'bypassPermissions');
     assert.equal(ordinary.launch.withoutPermissionPrompts, undefined); assert.equal(ordinary.launch.providerVariablesFromBindingsOnly, undefined);
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test('Claude capability knows the effort option only from its help', () => {
+  assert.equal(supportsClaudeEffort('  --model <model>  Model for the session\n  --effort <level>  Effort level for the session (low, medium, high)'), true);
+  assert.equal(supportsClaudeEffort('  --model <model>  Model for the session\n  --reasoning-effort <level>  Something else'), false);
+  assert.equal(supportsClaudeEffort('  --model <model>  Model for the session'), false);
+});
+
+test('a host-prepared launch names its effort only to a Claude known to accept it, and otherwise launches as Settings say', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'craft-claude-effort-unknown-'));
+  try {
+    const control = new WorkspaceControl(new MemoryStore()), state = await control.read();
+    const runtime = { directory: join(directory, 'runtime'), executable: '/Example App/Electron', entrypoint: '/Example App/dist/session-supervisor.cjs', electronRuntime: true };
+    const settings = { ...settingsSchema.parse({}).claude, arguments: ['--effort', 'medium'] };
+    const efforts = (args: readonly string[]) => args.flatMap((arg, index) => arg === '--effort' ? [args[index + 1]] : []);
+    const local = () => ({ requestId: randomUUID(), nodeId: randomUUID(), resourceId: randomUUID(), pluginId: 'agent.session', title: 'Validate · App / Deploy', data: { provider: 'claude', cwd: directory } }) as ResourceCreate;
+    for (const capability of [{ executable: '/Users/example/.local/bin/claude', version: 'old' }, { executable: '/Users/example/.local/bin/claude', version: 'old', effort: false }]) {
+      const unknown = prepareClaude({ request: local(), state, directory, runtime, capability, hosted: { prompt: 'Check it.', data: {}, effort: 'high' }, settings });
+      assert.deepEqual(efforts(unknown.launch.args), ['medium'], 'the effort in Settings stays');
+      const plain = prepareClaude({ request: local(), state, directory, runtime, capability, hosted: { prompt: 'Check it.', data: {}, effort: 'low' } });
+      assert.deepEqual(efforts(plain.launch.args), []);
+    }
+    const box = { requestId: randomUUID(), nodeId: randomUUID(), resourceId: randomUUID(), pluginId: 'agent.session', title: 'Validate · App / Deploy', data: { provider: 'claude', cwd: BOX_HOME, runsOn: randomUUID() } } as ResourceCreate;
+    const remote = prepareClaude({ request: box, state, directory, runtime, capability: BOX_AGENT_EXECUTABLES.claude, hosted: { prompt: 'Check it.', data: {}, effort: 'high' } });
+    assert.equal(remote.supervisorId, box.data.runsOn);
+    assert.deepEqual(efforts(remote.launch.args), [], 'a validation started on a box launches without an effort its CLI is not known to accept');
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test('a host-prepared launch that names an effort runs on it in place of the effort in Settings; one that names none keeps the settings', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'craft-claude-effort-'));
+  try {
+    const control = new WorkspaceControl(new MemoryStore()), state = await control.read();
+    const runtime = { directory: join(directory, 'runtime'), executable: '/Example App/Electron', entrypoint: '/Example App/dist/session-supervisor.cjs', electronRuntime: true };
+    const capability = { executable: '/Users/example/.local/bin/claude', version: '2.1.281 (test capability)', effort: true };
+    const settings = { ...settingsSchema.parse({}).claude, arguments: ['--effort', 'medium', '--verbose'] };
+    const request = () => ({ requestId: randomUUID(), nodeId: randomUUID(), resourceId: randomUUID(), pluginId: 'agent.session', title: 'Validate · App / Deploy', data: { provider: 'claude', cwd: directory } }) as ResourceCreate;
+    const efforts = (args: readonly string[]) => args.flatMap((arg, index) => arg === '--effort' ? [args[index + 1]] : []);
+    const kept = prepareClaude({ request: request(), state, directory, runtime, capability, hosted: { prompt: 'Check it.', data: {} }, settings });
+    assert.deepEqual(efforts(kept.launch.args), ['medium']);
+    const high = prepareClaude({ request: request(), state, directory, runtime, capability, hosted: { prompt: 'Check it.', data: {}, effort: 'high' }, settings });
+    assert.deepEqual(efforts(high.launch.args), ['high']); assert.ok(high.launch.args.includes('--verbose'));
+    const low = prepareClaude({ request: request(), state, directory, runtime, capability, hosted: { prompt: 'Check it.', data: {}, effort: 'low' } });
+    assert.deepEqual(efforts(low.launch.args), ['low']);
+    assert.deepEqual(efforts(low.launch.continueArgs ?? []), ['low'], 'starting the process again keeps the effort');
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test('AGENT-HANDOFF-01: Claude takes --agent only when its help lists it, not --agents alone', () => {
+  assert.equal(supportsClaudeAgent('  --agent <agent>   Agent for the current session.\n  --agents <json>  Custom agents'), true);
+  assert.equal(supportsClaudeAgent('  --agents <json>  Custom agents'), false);
+});
+
+test('AGENT-HANDOFF-01: a host launch that names an agent type starts with --agent on a Claude that takes it, and its resume keeps it; otherwise none', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'craft-claude-agent-'));
+  try {
+    const control = new WorkspaceControl(new MemoryStore());
+    const runtime = { directory: join(directory, 'runtime'), executable: '/Example App/Electron', entrypoint: '/Example App/dist/session-supervisor.cjs', electronRuntime: true };
+    const agents = (args: readonly string[]) => args.flatMap((arg, index) => arg === '--agent' ? [args[index + 1]] : []);
+    const request = () => ({ requestId: randomUUID(), nodeId: randomUUID(), resourceId: randomUUID(), expectedRevision: 0, pluginId: 'agent.session', title: 'Fix the cache', position: { x: 0, y: 0 }, data: { provider: 'claude', cwd: directory } }) as ResourceCreate;
+    const taking = { executable: '/Users/example/.local/bin/claude', version: 'new', agent: true };
+    const first = request(), plan = prepareClaude({ request: first, state: await control.read(), directory, runtime, capability: taking, hosted: { prompt: 'Carry on.', data: {}, agentType: 'my-plugin:reviewer' } });
+    assert.deepEqual(agents(plan.launch.args), ['my-plugin:reviewer']);
+    assert.deepEqual(agents(plan.launch.continueArgs ?? []), ['my-plugin:reviewer']);
+    assert.ok(plan.launch.args.indexOf('--agent') < plan.launch.args.indexOf('--'), 'an option, not part of the prompt');
+    for (const command of plan.commands) await control.apply(command as never, (await control.read()).revision);
+    const resumed = prepareClaude({ request: { ...first, requestId: randomUUID() }, resumeNodeId: first.nodeId, state: await control.read(), directory, runtime, capability: taking });
+    assert.deepEqual(agents(resumed.launch.args), ['my-plugin:reviewer'], 'resuming keeps its type');
+    for (const capability of [{ executable: '/Users/example/.local/bin/claude', version: 'old' }, { ...taking, agent: false }]) {
+      const plain = prepareClaude({ request: request(), state: await control.read(), directory, runtime, capability, hosted: { prompt: 'Carry on.', data: {}, agentType: 'reviewer' } });
+      assert.deepEqual(agents(plain.launch.args), []);
+      assert.equal((plain.commands[0] as { data: Record<string, unknown> }).data.agentType, undefined);
+    }
+    for (const agentType of ['general-purpose', '--dangerous']) assert.deepEqual(agents(prepareClaude({ request: request(), state: await control.read(), directory, runtime, capability: taking, hosted: { prompt: 'Carry on.', data: {}, agentType } }).launch.args), []);
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test('AGENT-HANDOFF-01: a host launch naming a permission mode starts on it only when it is stricter than the one Settings give', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'craft-claude-mode-'));
+  try {
+    const control = new WorkspaceControl(new MemoryStore()), state = await control.read();
+    const runtime = { directory: join(directory, 'runtime'), executable: '/Example App/Electron', entrypoint: '/Example App/dist/session-supervisor.cjs', electronRuntime: true };
+    const capability = { executable: '/Users/example/.local/bin/claude', version: 'new' };
+    const request = () => ({ requestId: randomUUID(), nodeId: randomUUID(), resourceId: randomUUID(), pluginId: 'agent.session', title: 'Moved', data: { provider: 'claude', cwd: directory } }) as ResourceCreate;
+    const mode = (args: readonly string[]) => args[args.indexOf('--permission-mode') + 1];
+    const auto = { ...settingsSchema.parse({}).claude, autoMode: true };
+    assert.equal(mode(prepareClaude({ request: request(), state, directory, runtime, capability, settings: auto, hosted: { prompt: 'Carry on.', data: {}, permissionMode: 'plan' } }).launch.args), 'plan');
+    assert.equal(mode(prepareClaude({ request: request(), state, directory, runtime, capability, settings: { ...auto, autoMode: false }, hosted: { prompt: 'Carry on.', data: {}, permissionMode: 'bypassPermissions' } }).launch.args), 'default');
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test('AGENT-HANDOFF-01: a moved agent started on a stricter mode keeps it on every resume, never looser than it started', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'craft-claude-mode-resume-'));
+  try {
+    const control = new WorkspaceControl(new MemoryStore());
+    const runtime = { directory: join(directory, 'runtime'), executable: '/Example App/Electron', entrypoint: '/Example App/dist/session-supervisor.cjs', electronRuntime: true };
+    const capability = { executable: '/Users/example/.local/bin/claude', version: 'new' };
+    const mode = (args: readonly string[]) => args[args.indexOf('--permission-mode') + 1];
+    const auto = { ...settingsSchema.parse({}).claude, autoMode: true };
+    const request = { requestId: randomUUID(), nodeId: randomUUID(), resourceId: randomUUID(), expectedRevision: 0, pluginId: 'agent.session', title: 'Moved', position: { x: 0, y: 0 }, data: { provider: 'claude', cwd: directory } } as ResourceCreate;
+    const first = prepareClaude({ request, state: await control.read(), directory, runtime, capability, settings: auto, hosted: { prompt: 'Carry on.', data: {}, permissionMode: 'plan' } });
+    assert.equal(mode(first.launch.args), 'plan');
+    for (const command of first.commands) await control.apply(command as never, (await control.read()).revision);
+    const resumed = prepareClaude({ request: { ...request, requestId: randomUUID() }, resumeNodeId: request.nodeId, state: await control.read(), directory, runtime, capability, settings: auto });
+    assert.equal(mode(resumed.launch.args), 'plan');
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test('AGENT-HANDOFF-01: a moved conversation keeps its marks whoever adds an item for it: a re-added item or one created to resume it starts as its type, on its mode, with its origin', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'craft-claude-moved-'));
+  try {
+    const control = new WorkspaceControl(new MemoryStore());
+    const runtime = { directory: join(directory, 'runtime'), executable: '/Example App/Electron', entrypoint: '/Example App/dist/session-supervisor.cjs', electronRuntime: true };
+    const capability = { executable: '/Users/example/.local/bin/claude', version: 'new', agent: true };
+    const auto = { ...settingsSchema.parse({}).claude, autoMode: true }, native = randomUUID();
+    const moved = { handoff: { fromNodeId: 'parent', agentId: 'a1', byAgent: true }, agentType: 'my-plugin:fixer', startedPermissionMode: 'plan' };
+    const request = { requestId: randomUUID(), nodeId: randomUUID(), resourceId: randomUUID(), expectedRevision: 0, pluginId: 'agent.session', title: 'Re-added', position: { x: 0, y: 0 }, data: { provider: 'claude', cwd: directory, resumeNativeSessionId: native } } as ResourceCreate;
+    const plan = prepareClaude({ request, state: await control.read(), directory, runtime, capability, settings: auto, native: { nativeSessionId: native, cwd: directory }, moved });
+    const args = plan.launch.args, data = (plan.commands[0] as { data: Record<string, unknown> }).data;
+    assert.equal(args[args.indexOf('--permission-mode') + 1], 'plan');
+    assert.equal(args[args.indexOf('--agent') + 1], 'my-plugin:fixer');
+    assert.deepEqual({ handoff: data.handoff, agentType: data.agentType, startedPermissionMode: data.startedPermissionMode }, moved);
+    for (const command of plan.commands) await control.apply(command as never, (await control.read()).revision);
+    // An item whose data lost them (written before they were kept) gets them back on its resume.
+    const resumed = prepareClaude({ request: { ...request, requestId: randomUUID() }, resumeNodeId: request.nodeId, state: await control.read(), directory, runtime, capability, settings: auto, moved });
+    assert.equal(resumed.launch.args[resumed.launch.args.indexOf('--permission-mode') + 1], 'plan');
   } finally { await rm(directory, { recursive: true, force: true }); }
 });

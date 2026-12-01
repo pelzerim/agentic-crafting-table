@@ -29,7 +29,10 @@ test('a submenu stays open while the pointer crosses other rows on its way there
     await page.mouse.move(end.x, end.y, { steps: 12 });
     await expect(submenu).toBeVisible();
     await target.click();
-    await expect(submenu.getByRole('group', { name: 'Start auto deploy' })).toBeVisible();
+    const settings = page.getByRole('dialog', { name: 'Auto deploy', exact: true });
+    await expect(settings).toBeVisible();
+    await page.keyboard.press('Escape'); await expect(settings).toBeHidden();
+    await page.getByRole('button', { name: 'Back to project', exact: true }).click();
 
     const menu = page.getByRole('menu', { name: 'Context actions' });
     for (let tries = 0; tries < 3 && await menu.isVisible(); tries++) await page.keyboard.press('Escape');

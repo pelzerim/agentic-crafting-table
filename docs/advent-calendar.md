@@ -51,18 +51,25 @@ while that gift may draw, and reads only one string, the ids of the gifts that m
 
 ## 2. The calendar on screen
 
-**ADVENT-C1 — The gift.** While the calendar is on, in season, and a door is still closed, the latest closed door shows at
-the top right of the map as a present: a 16×16 pixel sprite at 2 px a pixel, red box and lid with a green ribbon and bow, and
-the door's number in 3×5 pixel digits in white on the box. When earlier doors are closed too, a chip beside it says
-`+n closed`. Under the gift, right-aligned, a quiet 20 px text button **Disable Advent Calendar**. It switches the calendar
-off and shows a toast with Undo; Settings → Advent Calendar switches it on again. When every available door is open, the
-present is replaced by a small opened present (lid tilted) without a number, which opens the sheet; the Disable button
-stays.
+**ADVENT-C1 — The gift.** While the calendar is on and in season, the tool rail (MAP-21) has one more slot, its last,
+after Settings: the calendar's slot. It is drawn like every other slot (size, frame, hover, focus ring, and the active state
+while its sheet is open) and holds a present in the slot's icon box: a 16×16 pixel sprite at 1 px a pixel, red box and lid
+with a green ribbon and bow, and the latest closed door's number in 3×5 pixel digits in white on the box. The present rests closed
+while the sheet is closed; once every available door is open it carries no number. When earlier doors are closed too, the slot shows
+their count in the neutral count mark the GitHub inbox and to-do slots use (never amber). Its tooltip and accessible name
+are `Advent Calendar · door 5`, `Advent Calendar · door 5, 2 earlier doors closed`, or `Advent Calendar` with every door
+open. The slot has no number key, so every other slot keeps its place and its key. It is the app's chrome: it shows on the
+Undermap and while an item is open, and docks away with the rail. Out of season or with the calendar switched off the rail
+is exactly as without it. Only Settings → Advent Calendar (ADVENT-C4) switches the calendar off.
 
-**ADVENT-C2 — Opening.** A click on the present lifts its lid in four pixel steps over 0.7 s (at once under reduced motion),
-marks the door opened for the season, and opens the calendar sheet on that door.
+**ADVENT-C2 — Opening.** A click on the slot, or Enter or Space on it, while its sheet is closed marks the latest closed door
+opened for the season and shows the calendar sheet on that door at once, or on the latest door when every door was open. A click
+while the sheet shows closes it. Nothing waits for the lid, which is decoration and follows the sheet and nothing else: it lifts in four pixel steps over 0.7 s when the
+sheet opens, by the slot or by **Open Advent Calendar** in the map menu, stays up while the sheet shows, and comes down the
+same way when the sheet closes, however it closes; at once under reduced motion. The box keeps showing the latest closed
+door's number under the lifted lid, or none.
 
-**ADVENT-C3 — The calendar sheet.** A floating panel under the gift, 320 px wide, titled **Advent Calendar** with the gift
+**ADVENT-C3 — The calendar sheet.** A floating panel right of the rail, level with the calendar's slot and kept inside the window, 320 px wide, titled **Advent Calendar** with the gift
 glyph in Advent red. It holds a grid of the 24 doors, eight to a row: an opened door shows its number on the accent
 background; today's door on Advent red; an earlier closed door on the pale red with a red edge, and a click opens it; a door
 not yet available shows the 8×8 lock and no number, title or hint of its gift, and is disabled. Under the grid, the selected
@@ -70,7 +77,8 @@ door: `Day n · title`, its description and
 - for an appearance gift an **On** chip, **Turn off** / **Turn on**, and **Settings**;
 - for an activity **Start** (accent) and **Later**;
 - for a gift whose goodie is not built, "Arrives in a later build".
-A line under it names the earlier doors still closed with **Open Day n** for the earliest. Escape or close shuts the sheet.
+A line under it names the earlier doors still closed with **Open Day n** for the earliest. Escape or close shuts the sheet and
+focus goes back to the slot. It is a panel, not an item: an open item stays open under it.
 
 **ADVENT-C4 — Settings → Advent Calendar.** A description line, the **Advent Calendar** switch ("Today's gift and every
 opened gift's effect"), then **Opened gifts**: one row per opened appearance gift, `DAY n` in Advent red, title, description
@@ -230,7 +238,7 @@ they show on walking animals only (grazing or running a command). The snow cap i
 
 A fir garland with red baubles is draped across the top of the tool rail and along the lower edge of an open item's frame
 bar: 2 px needles in two greens, three rows thinned at random, sagging up to 2 px towards the middle of each swag, a 4 px red
-bauble with a white glint every 34 px. Over the rail it is one swag 56 px wide above the first slot; on the frame bar a
+bauble with a white glint every 34 px. Over the rail it is one swag 56 px wide above the first slot, so the calendar's slot at the other end does not move it; on the frame bar a
 136 px swag repeats along the bar's bottom padding and over its edge line. It is static and drawn outside slots and controls,
 so hit areas, focus rings and the active slot are unchanged; when the rail docks away the garland goes with it. It is the
 app's chrome, not the map's: it shows while an item is open and on the Undermap too.
@@ -424,7 +432,7 @@ lines do, and fails when one is added; this is that list:
 | File | Lines | What to cut |
 | --- | --- | --- |
 | `apps/desktop/main.ts` | 3 | the test date pin |
-| `apps/desktop/renderer/workspace-map.tsx` | 14 | `useAdventHost` and its uses (`wrap`, `offered`, `hidden`, `menu`, `run`, `status`, `overlays`, `notices`, `underCards`), and `drawnIds` and `drawnPlots` |
+| `apps/desktop/renderer/workspace-map.tsx` | 15 | `useAdventHost` and its uses (`wrap`, `offered`, `hidden`, `menu`, `run`, `railTip`, `railSlot`, `overlays`, `notices`, `underCards`), and `drawnIds` and `drawnPlots` |
 | `apps/desktop/renderer/project-map.tsx` | 24 | under-card layer prop, hats and outfits (`useAdventWear`, `adventMarkStyle`), Christmas plot and project colours, snow caps, frame garland |
 | `apps/desktop/renderer/inline-editor.tsx` | 12 | the Christmas project colour choice |
 | `apps/desktop/renderer/direct-edge.tsx` | 3 | fairy lights on links |

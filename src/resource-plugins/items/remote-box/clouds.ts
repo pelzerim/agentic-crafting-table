@@ -142,9 +142,16 @@ export function cloudCells(cloud: CloudSpec, width: number, height: number) {
 /** SVG path data of 2 px squares. */
 export const cellsPath = (cells: readonly (readonly [number, number])[]) => cells.map(([x, y]) => `M${x} ${y}h2v2h-2z`).join('');
 /** The cells drawn for a look: running, every cell; stopped, a sparse pattern of the fill and no outline; interrupted, every
- * other outline cell (a dashed ghost). */
-export function cloudLookCells(cells: ReturnType<typeof cloudCells>, look: CloudLook) {
-  if (look === 'running') return cells;
-  if (look === 'stopped') return { fill: [...cells.fill, ...cells.edge].filter(([x, y]) => (x / 2 + y / 2) % 3 === 0 && (y / 2) % 2 === 0), edge: [] };
-  return { fill: [], edge: cells.edge.filter(([x, y]) => (x / 2 + y / 2) % 2 === 0) };
+ * other outline cell (a dashed ghost). `span` keeps only the part of the cloud between two fractions of its own width, left
+ * to right, so a cloud that turns from one look to another is drawn as two parts (BOX-MAP-08). */
+export function cloudLookCells(cells: ReturnType<typeof cloudCells>, look: CloudLook, span?: readonly [number, number]) {
+  const part = span ? within(cells, span) : cells;
+  if (look === 'running') return part;
+  if (look === 'stopped') return { fill: [...part.fill, ...part.edge].filter(([x, y]) => (x / 2 + y / 2) % 3 === 0 && (y / 2) % 2 === 0), edge: [] };
+  return { fill: [], edge: part.edge.filter(([x, y]) => (x / 2 + y / 2) % 2 === 0) };
+}
+function within(cells: ReturnType<typeof cloudCells>, [from, to]: readonly [number, number]) {
+  const xs = [...cells.fill, ...cells.edge].map(([x]) => x), left = Math.min(...xs), width = Math.max(...xs) + 2 - left;
+  const keep = ([x]: readonly [number, number]) => { const across = (x - left) / width; return across >= from && across < to; };
+  return { fill: cells.fill.filter(keep), edge: cells.edge.filter(keep) };
 }

@@ -24,7 +24,7 @@ function eightPhases() {
   return { github, rollouts, providers };
 }
 
-test('Auto deploy from here: the confirm shows the plan per catch-up, then a phase track follows the rollout, the gate row says auto deploy approves, and Stop removes it', async () => {
+test('Auto deploy from here: the settings window shows the plan per catch-up and the speed, then a phase track follows the rollout, the gate row says auto deploy approves, and Stop removes it', async () => {
   test.setTimeout(180_000);
   const { rollouts, providers } = eightPhases();
   const h = await rolloutHarness(providers, ['claude'], agent => [
@@ -48,21 +48,25 @@ test('Auto deploy from here: the confirm shows the plan per catch-up, then a pha
     await actions.open();
     await expect(actions.menu.getByRole('menuitem')).toHaveText(['Approve and validate', 'Approve', 'Validate', 'Validate with…', 'Auto deploy from here…']);
     await actions.item('Auto deploy from here…').click();
-    const menu = page.getByRole('menu', { name: 'Auto deploy', exact: true }), confirm = menu.getByRole('group', { name: 'Start auto deploy' });
+    const menu = page.getByRole('dialog', { name: 'Auto deploy', exact: true }), confirm = menu;
     await expect(confirm).toContainText('Auto deploy run #28 from here?');
+    await expect(confirm.getByRole('radiogroup', { name: 'Speed' }).getByRole('radio', { name: /^Normal/ })).toBeChecked();
     const plan = confirm.locator('.resource-choice-plan'), foot = confirm.locator('.resource-choice-foot');
     await expect(confirm.getByRole('radio', { name: /Validate what shipped first/ })).toBeChecked();
     await expect(plan.locator('dt')).toHaveText(['preview', 'staging', 'canary']);
     await expect(plan.locator('dd')).toHaveText([/^V1 passed at \d\d:\d\d · counts$/, /^deployed \d\d:\d\d · validate now$/, 'approve after staging passes, then validate once deployed']);
     await expect(foot).toHaveText('One validation (staging) before canary. Validates canary after it deploys. Any doubt halts.');
     await expect(menu).toHaveScreenshot('auto-deploy-confirm.png', { mask: [plan.locator('dd').nth(0), plan.locator('dd').nth(1)] });
+    await confirm.getByRole('radio', { name: /^Quick/ }).check();
     await confirm.getByRole('radio', { name: /Start from the next phase/ }).check();
     await expect(plan.locator('dd').nth(1)).toHaveText(/^deployed \d\d:\d\d · counts as accepted, not validated$/);
     await expect(plan.locator('dd').nth(2)).toHaveText('approve now, then validate once deployed');
     await expect(foot).toHaveText('Approves canary at once. Validates canary after it deploys. Any doubt halts.');
     await confirm.getByRole('radio', { name: /Validate what shipped first/ }).check();
     expect(rollouts.approvals).toHaveLength(0);
-    await confirm.getByRole('menuitem', { name: 'Start auto deploy', exact: true }).click();
+    await confirm.getByRole('button', { name: 'Start auto deploy', exact: true }).click();
+    await expect(menu).toBeHidden();
+    expect((await h.service.control.read()).resources.find(resource => resource.id === 'pr-r')?.data.validationSpeed).toBe('quick');
 
     // The track: eight pips, a folded prefix, staging validated now with the lane centred on it.
     const track = detail.locator('.rv-track'), lane = track.locator('.rv-lane');
@@ -113,7 +117,12 @@ test('Auto deploy from here: the confirm shows the plan per catch-up, then a pha
     await page.getByRole('menuitem', { name: 'Auto deploy', exact: true }).hover();
     const submenu = page.getByRole('menu', { name: 'Auto deploy', exact: true });
     await expect(submenu.getByRole('menuitem', { name: 'Auto deploy its rollout', exact: true })).toBeEnabled();
+    await submenu.getByRole('menuitem', { name: 'Auto deploy its rollout', exact: true }).click();
+    await expect(page.getByRole('dialog', { name: 'Auto deploy', exact: true })).toContainText('Auto deploy run #28 from here?');
     await page.keyboard.press('Escape');
+    // The window opened over the pull request's view; Escape closes the window only.
+    await expect(page.getByRole('dialog', { name: 'Auto deploy', exact: true })).toBeHidden();
+    await page.getByRole('button', { name: 'Back to project', exact: true }).click();
     // The rollout card's right-click menu offers it too.
     await page.locator('[data-item-id="rollout"]').click({ button: 'right' });
     await expect(page.getByRole('menuitem', { name: 'Auto deploy from here…', exact: true })).toBeVisible();

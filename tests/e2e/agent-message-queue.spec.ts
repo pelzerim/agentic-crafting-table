@@ -33,7 +33,7 @@ test('QUEUE-01 … -11: queued messages are added and armed in the corner editor
     /** The corner control lies wholly inside the open view, below its terminal; measured in one frame, since the view may
      * still be flying open. */
     const cornerInside = (view: import('@playwright/test').Locator) => expect.poll(() => view.evaluate(frame => {
-      const box = (selector: string) => frame.querySelector(selector)!.getBoundingClientRect(), button = box('.agent-messages-button'), terminal = box('.terminal-content'), outer = frame.getBoundingClientRect();
+      const box = (selector: string) => frame.querySelector(selector)!.getBoundingClientRect(), button = box('.agent-messages-button:not(.subagents-button)'), terminal = box('.terminal-content'), outer = frame.getBoundingClientRect();
       return button.bottom <= outer.bottom && button.top >= terminal.bottom;
     })).toBe(true);
     const shots = process.env.ACT_QUEUE_SHOTS;
@@ -65,7 +65,12 @@ test('QUEUE-01 … -11: queued messages are added and armed in the corner editor
     await expect(corner).toBeVisible();
     await cornerInside(view);
     await shot('01-empty-corner');
+    // Its tooltip shows the moment the pointer is over it, and goes on the press.
+    await corner.hover();
+    await expect(view.getByRole('tooltip')).toHaveText('Queued messages');
+    await expect(corner).not.toHaveAttribute('title');
     await corner.click();
+    await expect(view.getByRole('tooltip')).toHaveCount(0);
     const editor = page.getByRole('dialog', { name: 'Queued messages for Claude' });
     await expect(editor).toBeVisible();
     await expect(editor.getByText('Nothing queued.', { exact: false })).toBeVisible();
@@ -115,9 +120,11 @@ test('QUEUE-01 … -11: queued messages are added and armed in the corner editor
     const middles = await Promise.all([heldRow.locator('.agent-messages-cue'), heldRow.getByRole('button', { name: 'Send now', exact: true }), heldRow.getByRole('button', { name: 'When finished', exact: true }),
       heldRow.getByRole('button', { name: 'Delete message', exact: true })].map(async part => { const box = (await part.boundingBox())!; return Math.round(box.y + box.height / 2); }));
     expect(Math.max(...middles) - Math.min(...middles)).toBeLessThanOrEqual(2);
+    // The list never scrolls sideways: the row's line fits the popover.
+    expect(await editor.locator('.agent-messages-list').evaluate(list => list.scrollWidth - list.clientWidth)).toBeLessThanOrEqual(0);
     // No notice covers the popover or the corner control.
     await expect.poll(async () => {
-      const covered = [await editor.boundingBox(), await view.locator('.agent-messages-button').boundingBox()];
+      const covered = [await editor.boundingBox(), await view.locator('.agent-messages-button:not(.subagents-button)').boundingBox()];
       const notices = await page.locator('.workspace-notices > *').evaluateAll(parts => parts.map(part => part.getBoundingClientRect().toJSON() as { x: number; y: number; width: number; height: number }));
       return notices.some(notice => covered.some(part => part && notice.x < part.x + part.width && part.x < notice.x + notice.width && notice.y < part.y + part.height && part.y < notice.y + notice.height));
     }).toBe(false);

@@ -22,9 +22,15 @@ export type BackgroundState = { tasks: BackgroundTask[]; ended: string[]; snapsh
   /** The main thread's shell commands as one stretch: when the first started, how many are in flight, when the last ended. */
   shell?: { since: number; running: number; until?: number }; compacting?: boolean;
   /** The session's current task list by id, the model it started on and runs on now, and whether its working directory is a Claude worktree. */
-  list?: { created: string[]; done: string[] }; model?: { first: string; now: string }; worktree?: boolean };
+  list?: { created: string[]; done: string[] }; model?: { first: string; now: string }; worktree?: boolean;
+  /** The permission mode the main thread's last hook reported. */
+  permissionMode?: string;
+  /** When each agent's own hooks were last seen, kept past the end of the main turn (AGENT-HANDOFF-01). */
+  seen?: Record<string, number>;
+  /** Names of teammate tasks the session listed and then no longer did: they ended. */
+  endedTeammates?: string[] };
 export type BackgroundChange = { observedAt: number; snapshot?: BackgroundSnapshotEntry[]; launched?: BackgroundTask; ended?: string; turnEnded?: boolean; teammate?: Pick<TeammateSignal, 'key' | 'state'>; poked?: boolean; recipient?: string; helper?: Pick<HelperSignal, 'id' | 'state'>; shell?: 'start' | 'end';
-  compact?: 'start' | 'end'; task?: { id: string; state: 'created' | 'completed' }; model?: { to: string; from?: string }; worktree?: boolean };
+  compact?: 'start' | 'end'; task?: { id: string; state: 'created' | 'completed' }; model?: { to: string; from?: string }; worktree?: boolean; permissionMode?: string };
 
 /** Without any hook from its process for this long, outstanding work no longer keeps an item working. */
 export const BACKGROUND_STALE_MS = 2 * 60 * 60 * 1000;
@@ -38,12 +44,19 @@ export const teammateKey = (agentId: string) => /^a(.+)-[0-9a-f]{16}$/.exec(agen
 
 export function applyBackground(state: BackgroundState | undefined, change: BackgroundChange): BackgroundState {
   const current = state ?? { tasks: [], ended: [], snapshotAt: 0, turnEnded: false, observedAt: 0 };
-  const ended = change.ended && !current.ended.includes(change.ended) ? [...current.ended, change.ended].slice(-ENDED_LIMIT) : current.ended;
-  let tasks = current.tasks, snapshotAt = current.snapshotAt;
+  let ended = change.ended && !current.ended.includes(change.ended) ? [...current.ended, change.ended].slice(-ENDED_LIMIT) : current.ended;
+  let tasks = current.tasks, snapshotAt = current.snapshotAt, endedTeammates = current.endedTeammates ?? [];
   if (change.snapshot && change.observedAt >= snapshotAt) {
     tasks = change.snapshot.filter(entry => inFlight(entry.status)).map(entry => ({ id: entry.id, kind: entry.type, ...(entry.name ? { name: entry.name } : {}) }));
     snapshotAt = change.observedAt;
+    // A task the session listed and no longer lists has ended: that is a stop seen for it.
+    const dropped = current.tasks.filter(task => !tasks.some(next => next.id === task.id));
+    if (dropped.length) {
+      ended = [...ended, ...dropped.map(task => task.id).filter(id => !ended.includes(id))].slice(-ENDED_LIMIT);
+      endedTeammates = [...endedTeammates, ...dropped.filter(task => isTeammate(task) && task.name).map(task => task.name!)].slice(-SIGNAL_LIMIT);
+    }
   }
+  const lastSeen = change.helper ? Object.fromEntries([...Object.entries(current.seen ?? {}).filter(([id]) => id !== change.helper!.id), [change.helper.id, Math.max(current.seen?.[change.helper.id] ?? 0, change.observedAt)]].slice(-SIGNAL_LIMIT)) : current.seen;
   if (change.launched && change.observedAt >= snapshotAt) tasks = [...tasks, change.launched];
   const seen = new Set<string>();
   tasks = tasks.filter(task => !ended.includes(task.id) && !seen.has(task.id) && seen.add(task.id));
@@ -78,9 +91,10 @@ export function applyBackground(state: BackgroundState | undefined, change: Back
     list = { created: add(base.created), done: phase === 'completed' ? add(base.done) : base.done };
   }
   const model = change.model ? { first: current.model?.first ?? change.model.from ?? change.model.to, now: change.model.to } : current.model;
-  const worktree = change.worktree ?? current.worktree;
+  const worktree = change.worktree ?? current.worktree, permissionMode = change.permissionMode ?? current.permissionMode;
   return { tasks, ended, snapshotAt, turnEnded, observedAt: Math.max(current.observedAt, change.observedAt),
-    ...(!forgotten && (signals.length || tasks.some(isTeammate)) ? { team: { at, signals } } : {}), ...(waking ? { waking } : {}), ...(helpers.length ? { helpers } : {}), ...(shell ? { shell } : {}), ...(compacting ? { compacting: true } : {}), ...(list ? { list } : {}), ...(model ? { model } : {}), ...(worktree ? { worktree: true } : {}) };
+    ...(!forgotten && (signals.length || tasks.some(isTeammate)) ? { team: { at, signals } } : {}), ...(waking ? { waking } : {}), ...(helpers.length ? { helpers } : {}), ...(shell ? { shell } : {}), ...(compacting ? { compacting: true } : {}), ...(list ? { list } : {}), ...(model ? { model } : {}), ...(worktree ? { worktree: true } : {}), ...(permissionMode ? { permissionMode } : {}),
+    ...(lastSeen && Object.keys(lastSeen).length ? { seen: lastSeen } : {}), ...(endedTeammates.length ? { endedTeammates } : {}) };
 }
 
 /** A shell or a watcher runs beside the prompt: it may never end, ends without a hook, and wakes the
@@ -112,6 +126,24 @@ export function busyHelpers(state: BackgroundState | undefined, now: number): nu
   return background + foreground;
 }
 
+/** How long after its own last hook a foreground subagent without a SubagentStop still counts as running, unless that hook
+ * started a tool: then, as for the helper count, until the stale limit. */
+export const FOREGROUND_SUBAGENT_QUIET_MS = 10 * 60 * 1000;
+/** The session's subagents that run at `now` (AGENT-HANDOFF-01): a background launch or snapshot task, and during an
+ * active main turn every agent whose own hooks were seen in the last 10 minutes (inside a tool call, the stale limit), until
+ * its SubagentStop. `background`
+ * holds those the session lists as tasks, `foreground` the others. Nothing runs once the process has been silent for the
+ * stale limit. */
+export function liveSubagents(state: BackgroundState | undefined, now: number): { running: Set<string>; background: Set<string>; foreground: Set<string>; teammates: Set<string> } {
+  if (!state || now - state.observedAt >= BACKGROUND_STALE_MS) return { running: new Set(), background: new Set(), foreground: new Set(), teammates: new Set() };
+  const background = new Set(state.tasks.filter(task => task.kind === 'subagent' && !state.ended.includes(task.id)).map(task => task.id));
+  const foreground = new Set(state.turnEnded ? [] : (state.helpers ?? []).filter(helper => !state.ended.includes(helper.id) && !background.has(helper.id) && now - helper.at < (helper.state === 'tool' ? BACKGROUND_STALE_MS : FOREGROUND_SUBAGENT_QUIET_MS)).map(helper => helper.id));
+  const teammates = new Set(state.tasks.filter(task => isTeammate(task) && task.name && !state.ended.includes(task.id)).map(task => task.name!));
+  return { running: new Set([...background, ...foreground]), background, foreground, teammates };
+}
+/** Whether a named agent (an in-process teammate, `a<name>-<16 hex>`) runs: the session lists its task without an end. */
+export const runsAsTeammate = (live: { teammates: ReadonlySet<string> }, agentId: string) => teammateKey(agentId) !== agentId && live.teammates.has(teammateKey(agentId));
+
 /** Progress of the session's current task list, if it has one. */
 export const taskProgress = (state: BackgroundState | undefined) => state?.list?.created.length ? { done: state.list.done.length, total: state.list.created.length } : undefined;
 
@@ -129,4 +161,20 @@ export function backgroundSummary(tasks: BackgroundTask[]) {
   const parts = labels.map(([kind, one, many]) => [count(candidate => candidate === kind), one, many] as const);
   parts.push([count(kind => !labels.some(([known]) => known === kind)), 'background task', 'background tasks']);
   return `Waiting on ${parts.filter(([n]) => n > 0).map(([n, one, many]) => `${n} ${n === 1 ? one : many}`).join(' · ')}`;
+}
+
+/** How recently a subagent's transcript must have been written for that alone to show it runs. */
+export const SUBAGENT_TRANSCRIPT_FRESH_MS = 10 * 60 * 1000;
+/** Whether a subagent or teammate runs (AGENT-HANDOFF-01). Finished only when that is known: a stop was seen for it (its
+ * SubagentStop, or its task left the session's list) or the parent's session ended. Running when its task is open (by id,
+ * or by name for a teammate), its own hooks were seen within the stale limit, or its transcript was written in the last 10
+ * minutes. Otherwise it may still be running: `unknown`. */
+export function subagentState(input: { agentId: string; name?: string; state: BackgroundState | undefined; now: number; transcriptAt?: number; sessionEnded: boolean }): 'running' | 'finished' | 'unknown' {
+  const { agentId, state, now } = input, name = input.name ?? (teammateKey(agentId) !== agentId ? teammateKey(agentId) : undefined);
+  const openTask = Boolean(state?.tasks.some(task => task.id === agentId || (name !== undefined && isTeammate(task) && task.name === name)));
+  if (input.sessionEnded || state?.ended.includes(agentId) || (!openTask && name !== undefined && state?.endedTeammates?.includes(name))) return 'finished';
+  const signal = (state?.seen?.[agentId] !== undefined && now - state.seen[agentId] < BACKGROUND_STALE_MS)
+    || (name !== undefined && (state?.team?.signals ?? []).some(entry => entry.key === name && entry.state !== 'idle' && now - entry.at < BACKGROUND_STALE_MS));
+  const fresh = input.transcriptAt !== undefined && now - input.transcriptAt < SUBAGENT_TRANSCRIPT_FRESH_MS;
+  return openTask || signal || fresh ? 'running' : 'unknown';
 }

@@ -7,15 +7,30 @@ import type { StageRule } from './stages.ts';
 import { blocking, countText } from '../code-review/review-loop.ts';
 import type { LoopFinding } from '../code-review/review-loop.ts';
 import { clip } from '../../../pull-requests/review-findings.ts';
+import { speedTag, VALIDATION_SPEEDS, waitText } from './validation-speed.ts';
+import type { StoredSpeed, ValidationSpeed } from './validation-speed.ts';
+import type { ChoiceConfirm, JsonObject } from '../../types.ts';
 
 /** Auto deploy: armed by a person on a pull request, the service marks a draft ready for review, tags it [ship], rebases it onto its base when needed, has an agent
  * fix blocking review findings and failing CI, merges it once GitHub would, follows the rollouts its merge starts, validates every
  * phase and approves the next gate only after a passing validation.
  * Every write is sent once; any doubt halts, and nothing is ever rolled back. */
 export const AUTO_DEPLOY_OPERATION = 'github.rollout.autoDeploy';
+/** Operations of auto deploy only the person runs, from the window: setting the pull request's validation speed (VALIDATION-SPEED). */
+export const AUTO_DEPLOY_PERSON_ONLY = ['speed'] as const;
+/** The view request that opens the Auto deploy settings window on a pull request or a rollout. */
+export const AUTO_DEPLOY_SETTINGS_VIEW = 'auto-deploy-settings';
+/** What the Auto deploy settings window shows. Before arming: the question, what auto deploy will do (`note`), the catch-up choice when
+ * rollouts already run (`pick`), or why it cannot start (`refusal`). While armed: the catch-up that was chosen. Either way the pull
+ * request's speed, or for a rollout no pull request discovered why it has none (`speedless`). */
+export interface AutoDeploySettings {
+  title: string; armed: boolean; prompt: string; context: JsonObject; action: 'Start auto deploy' | 'Save';
+  note?: string; refusal?: string; pick?: NonNullable<ChoiceConfirm['pick']>; chosen?: { label: string; value: string };
+  speed?: { current: ValidationSpeed; others?: ValidationSpeed; options: { id: ValidationSpeed; label: string; note: string }[] }; speedless?: string;
+}
 export const FIX_ATTEMPTS = 2;
-/** A validation without a final verdict this long after it was requested halts. */
-export const VALIDATION_DEADLINE_MS = 60 * 60_000;
+/** A Normal validation without a final verdict this long after it was requested halts; each speed has its own (VALIDATION-SPEED). */
+export const VALIDATION_DEADLINE_MS = VALIDATION_SPEEDS.normal.verdictDeadlineMs;
 /** An agent asked to fix CI that pushes no new commit this long halts. */
 export const FIX_DEADLINE_MS = 45 * 60_000;
 export const REBASE_ATTEMPTS = 2;
@@ -54,6 +69,8 @@ export interface AutoDeployFindingSend {
 }
 /** How a takeover treats the phases that deployed before it was armed: validate those no passing validation covers, or accept them. */
 export type CatchUp = 'validate' | 'accept';
+export const CATCH_UP_LABEL = 'Phases that already ran';
+export const CATCH_UP_LABELS: Record<CatchUp, string> = { validate: 'Validate what shipped first', accept: 'Start from the next phase' };
 /** Auto deploy armed on a rollout that was already running: the rollouts it follows, and which validations counted when it was armed. */
 export interface AutoDeployTakeover { at: number; catchUp: CatchUp; rolloutNodeIds: string[]; counts?: string[] }
 /** Keyed by the pull request (`pullResourceId`), or, for a rollout no pull request on the map discovered, by the rollout (`rolloutResourceId`). */
@@ -81,8 +98,8 @@ export interface LinkedReviewFacts { nodeId: string; title: string; state: 'runn
 /** The last findings send as the send journal has it; `reported` are its findings reported fixed, `titles` names the others. */
 export interface FindingSendFacts { state: 'missing' | 'queued' | 'delivering' | 'sent' | 'failed' | 'cancelled' | 'uncertain'; error?: string; reported: string[]; titles?: Record<string, string> }
 /** A validation of the rollout: its run attempt and the jobs it was scoped to, when known, say what a passing one covers. */
-/** `environments` and `requestedAt` say what one scoped to environments, or to the whole run, is about. */
-export interface RolloutValidationFact { label: string; state: ValidationState; verdict?: Verdict; resolvedBy?: string; jobs?: number[]; environments?: string[]; runId?: number; attempt?: number; stale?: boolean; requestedAt?: number; finishedAt?: number }
+/** `environments` and `requestedAt` say what one scoped to environments, or to the whole run, is about; `speed`, the speed it was asked at. */
+export interface RolloutValidationFact { label: string; state: ValidationState; verdict?: Verdict; resolvedBy?: string; jobs?: number[]; environments?: string[]; runId?: number; attempt?: number; stale?: boolean; requestedAt?: number; finishedAt?: number; speed?: StoredSpeed }
 /** `gateEnvironments` are the environments that held this attempt at a gate so far, waiting or approved; `gateApprovals` when each
  * environment's gate was approved, as far as it is known; `autoValidate`, a pull request's Auto validate covers the rollout. */
 export interface RolloutFacts {
@@ -346,11 +363,16 @@ function points(rollout: RolloutFacts): Point[] {
 }
 
 type Answer = Verdict | 'pending' | 'no-report' | 'missing';
+/** The validation that answers for a check: the one it asked for, or the newer one that resolved it. */
+function answering(check: AutoDeployCheck, validations: readonly RolloutValidationFact[]) {
+  let current = check.validationId ? validations.find(entry => entry.label === check.validationId) : undefined;
+  for (let hops = 0; current?.resolvedBy && hops < 20; hops++) current = validations.find(entry => entry.label === current!.resolvedBy) ?? current;
+  return current;
+}
 function answer(check: AutoDeployCheck, validations: readonly RolloutValidationFact[]): Answer {
   if (check.accepted) return 'passed';
   if (!check.validationId) return 'pending';
-  let current = validations.find(entry => entry.label === check.validationId);
-  for (let hops = 0; current?.resolvedBy && hops < 20; hops++) current = validations.find(entry => entry.label === current!.resolvedBy) ?? current;
+  const current = answering(check, validations);
   if (!current) return 'missing';
   return current.state === 'final' ? current.verdict ?? 'inconclusive' : current.state === 'no-report' ? 'no-report' : 'pending';
 }
@@ -376,7 +398,10 @@ function phase(record: AutoDeployRecord, rollout: RolloutFacts, now: number): Au
     if (!check) return point.dueAt > now ? wait('delayed', `${point.label} · ${minutes(point.dueAt - now)}`) : { kind: 'validate', key, rolloutNodeId: rollout.nodeId, label: point.label, jobs: uncovered(record, rollout) };
     const result = answer(check, rollout.validations), name = `${check.validationId ? `Validation ${check.validationId}` : 'The validation'} of ${point.label}`;
     if (result === 'passed') continue;
-    if (result === 'pending') return now - check.requestedAt >= VALIDATION_DEADLINE_MS ? halt('no-verdict', `${name} gave no verdict within an hour.`) : wait('validating', point.label);
+    if (result === 'pending') {
+      const speed = answering(check, rollout.validations)?.speed, deadline = VALIDATION_SPEEDS[speed ?? 'normal'].verdictDeadlineMs, tag = speedTag(speed);
+      return now - check.requestedAt >= deadline ? halt('no-verdict', `${name} gave no verdict within ${waitText(deadline)}.`) : wait('validating', `${point.label}${tag ? ` · ${tag}` : ''}`);
+    }
     const [code, text] = HALTS[result];
     return halt(code, `${name} ${text}.`);
   }
@@ -430,7 +455,7 @@ export type PhaseGateState = 'approved' | 'approving' | 'auto' | 'you' | 'other'
  * `at`: when a gate of a rollout without auto deploy was approved). `jobIds` are the phase's jobs. */
 export interface TrackPhase {
   name: string; state: 'done' | 'running' | 'waiting'; at?: number; jobs: { done: number; total: number }; jobIds: number[];
-  check?: { id?: string; state: PhaseCheckState; seeded?: true }; noCheck?: true;
+  check?: { id?: string; state: PhaseCheckState; seeded?: true; speed?: StoredSpeed }; noCheck?: true;
   gate?: { state: PhaseGateState; by?: 'you' | 'auto deploy'; after?: string; at?: number };
 }
 /** `current` is the phase auto deploy works on, or without it the one the rollout is at; `currentGate` says it is that phase's gate.
@@ -573,12 +598,13 @@ export function phaseTrack(record: AutoDeployRecord | undefined, rollout: Rollou
     if (group.setup) return { ...phase, noCheck: true };
     if (plain) {
       const found = plain[index];
-      phase.check = found ? { id: found.label, state: CHECK_OF[plainAnswer(found)] } : { state: 'none' };
+      phase.check = found ? { id: found.label, state: CHECK_OF[plainAnswer(found)], ...(found.speed ? { speed: found.speed } : {}) } : { state: 'none' };
       return phase;
     }
     const covering = checks.filter(entry => (entry.jobs ?? []).some(id => ids.has(id))).at(-1);
+    const speed = covering && !covering.accepted ? answering(covering, validations)?.speed : undefined;
     phase.check = !covering ? { state: 'none' } : covering.accepted ? { state: 'accepted' }
-      : { ...(covering.validationId ? { id: covering.validationId } : {}), state: CHECK_OF[answer(covering, validations)], ...(covering.seeded ? { seeded: true as const } : {}) };
+      : { ...(covering.validationId ? { id: covering.validationId } : {}), state: CHECK_OF[answer(covering, validations)], ...(covering.seeded ? { seeded: true as const } : {}), ...(speed ? { speed } : {}) };
     return phase;
   });
   const approvedAt = record ? [] : approvalTimes(groups, rollout);

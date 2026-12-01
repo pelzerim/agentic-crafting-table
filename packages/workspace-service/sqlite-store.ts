@@ -115,6 +115,9 @@ export const migrations = [
   // Pins a lock added (MAP-24): JSON array added once as the `lock_pinned_ids` column (`PLOT_LOCK_PINS_VERSION`), so unlock
   // removes only those; NULL (old rows) means the lock added none.
   `SELECT 1; -- plots.lock_pinned_ids`,
+  // Validation speed (VALIDATION-SPEED): the speed a validation was requested with, 'quick' or 'critical', added once as the
+  // `speed` column (`VALIDATION_SPEED_VERSION`); NULL (old rows) is Normal.
+  `SELECT 1; -- rollout_validations.speed`,
 ] as const;
 const CONFLICTS_KEPT = 1000, CONFLICT_LANDED_SHOWN = 20;
 export interface RevisionConflictRecord { at: string; actor: string; commands: CommandSubject[]; expected: number; current: number; landed: { revision: number; actor: string; commands: CommandSubject[] }[] }
@@ -129,6 +132,7 @@ const PLOT_PINS_VERSION = migrations.findIndex(migration => migration.includes('
 const SERVICE_OWNER_START_VERSION = migrations.findIndex(migration => migration.includes('service_owner.started')) + 1;
 const PLOT_LOCK_VERSION = migrations.findIndex(migration => migration.includes('plots.locked')) + 1;
 const PLOT_LOCK_PINS_VERSION = migrations.findIndex(migration => migration.includes('plots.lock_pinned_ids')) + 1;
+const VALIDATION_SPEED_VERSION = migrations.findIndex(migration => migration.includes('rollout_validations.speed')) + 1;
 /** Per-package storage quota and largest single record, in bytes of stored JSON. */
 export const PLUGIN_STORAGE_BYTES = 16 * 1024 * 1024, PLUGIN_RECORD_BYTES = 1024 * 1024;
 /** Conditional-request cache bounds per provider account (least recently used first out). */
@@ -241,6 +245,10 @@ export class SqliteStore implements WorkspaceStore, ValidatorStore {
         if (current < PLOT_LOCK_PINS_VERSION) {
           const columns = new Set(this.db.prepare('PRAGMA table_info(plots)').all().map(row => String(row.name)));
           if (!columns.has('lock_pinned_ids')) this.db.exec('ALTER TABLE plots ADD COLUMN lock_pinned_ids TEXT');
+        }
+        if (current < VALIDATION_SPEED_VERSION) {
+          const columns = new Set(this.db.prepare('PRAGMA table_info(rollout_validations)').all().map(row => String(row.name)));
+          if (!columns.has('speed')) this.db.exec('ALTER TABLE rollout_validations ADD COLUMN speed TEXT');
         }
       });
       this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;');
@@ -394,8 +402,8 @@ export class SqliteStore implements WorkspaceStore, ValidatorStore {
     return this.transaction(() => {
       const existing = this.db.prepare('SELECT * FROM rollout_validations WHERE request_id = ?').get(input.requestId); if (existing) return this.validation(existing);
       const ordinal = input.ordinal ?? Number(this.db.prepare('SELECT COALESCE(MAX(ordinal), 0) + 1 AS next FROM rollout_validations WHERE rollout_resource_id = ?').get(input.rolloutResourceId)!.next);
-      this.db.prepare('INSERT INTO rollout_validations(id, ordinal, rollout_resource_id, agent_node_id, agent, request_id, scope, state, requested_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-        .run(input.id, ordinal, input.rolloutResourceId, input.agentNodeId, JSON.stringify(input.agent), input.requestId, JSON.stringify(input.scope), 'requested', input.requestedAt, input.requestedAt);
+      this.db.prepare('INSERT INTO rollout_validations(id, ordinal, rollout_resource_id, agent_node_id, agent, request_id, scope, state, requested_at, updated_at, speed) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(input.id, ordinal, input.rolloutResourceId, input.agentNodeId, JSON.stringify(input.agent), input.requestId, JSON.stringify(input.scope), 'requested', input.requestedAt, input.requestedAt, input.speed ?? null);
       this.rolloutChanged(input.rolloutResourceId);
       return this.validation(this.db.prepare('SELECT * FROM rollout_validations WHERE id = ?').get(input.id)!);
     });
@@ -421,7 +429,8 @@ export class SqliteStore implements WorkspaceStore, ValidatorStore {
     return { id: String(row.id), ordinal: Number(row.ordinal), rolloutResourceId: String(row.rollout_resource_id), agentNodeId: String(row.agent_node_id), agent: decode(row.agent), requestId: String(row.request_id),
       scope: decode(row.scope), state: String(row.state) as Validation['state'], ...(row.verdict === null ? {} : { verdict: String(row.verdict) as Validation['verdict'] }), sequence: Number(row.sequence), reports: Number(row.reports),
       ...(row.report === null ? {} : { report: decode(row.report) }), requestedAt: Number(row.requested_at), ...(row.started_at === null ? {} : { startedAt: Number(row.started_at) }),
-      ...(row.finished_at === null ? {} : { finishedAt: Number(row.finished_at) }), updatedAt: Number(row.updated_at), ...(row.idle_since === null ? {} : { idleSince: Number(row.idle_since) }) };
+      ...(row.finished_at === null ? {} : { finishedAt: Number(row.finished_at) }), updatedAt: Number(row.updated_at), ...(row.idle_since === null ? {} : { idleSince: Number(row.idle_since) }),
+      ...(row.speed === 'quick' || row.speed === 'critical' ? { speed: row.speed } : {}) };
   }
   /** Persisted rollout transitions; each is recorded once, except the per-attempt job snapshot, which is replaced. */
   addRolloutEvents(rolloutResourceId: string, events: readonly RolloutEvent[]) {

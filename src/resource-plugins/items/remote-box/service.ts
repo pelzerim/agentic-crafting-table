@@ -111,8 +111,14 @@ const service: ServiceModule = {
         roundTrip: address => withSupervisor(address, client => measureRoundTrip(() => client.call('hello'), 5)),
         transferSources: localTransferSources(homedir()),
         ...(workspace.placements ? { placeAgent: (nodeId: string, boxId: string, setupFor?: string) => workspace.placements!.place(nodeId, boxId, setupFor), ownBox: (nodeId: string) => workspace.placements!.boxOf(nodeId) } : {}),
-        ...(workspace.agents?.place && workspace.agents.launchPlaced ? { agents: { place: async request => { await workspace.agents!.place!(request as never); }, launchPlaced: request => workspace.agents!.launchPlaced!(request as never) } } : {}),
-        ...(workspace.terminals ? { goalState: async (sessionId: string) => { const goal = await workspace.terminals!.runtime.call<{ state: string; stopReason?: string } | null>('goals.status', { sessionId }).catch(() => null); return goal ? { state: goal.state, ...(goal.stopReason ? { reason: goal.stopReason } : {}) } : undefined; } } : {}),
+        ...(workspace.agents?.place && workspace.agents.launchPlaced ? { agents: { place: async request => { await workspace.agents!.place!(request as never); }, launchPlaced: request => workspace.agents!.launchPlaced!(request as never), ...(workspace.agents.resume ? { resume: (nodeId: string) => workspace.agents!.resume!(nodeId) } : {}) } } : {}),
+        ...(workspace.terminals ? (() => {
+          const goalState = async (sessionId: string) => { const goal = await workspace.terminals!.runtime.call<{ state: string; stopReason?: string } | null>('goals.status', { sessionId }).catch(() => null); return goal ? { state: goal.state, ...(goal.stopReason ? { reason: goal.stopReason } : {}) } : undefined; };
+          return { goalState, itemGoal: async (nodeId: string) => {
+            const state = await workspace.control.read(), sessionId = state.resources.find(resource => resource.id === state.nodes.find(node => node.id === nodeId)?.resourceId)?.data.sessionId;
+            return typeof sessionId === 'string' ? goalState(sessionId) : undefined;
+          } };
+        })() : {}),
         attention: async (nodeId, note) => {
           await applyAtHead(workspace.control, { commandId: randomUUID(), actor: { kind: 'system', id: 'box' }, commands: [{ type: 'attention.set', id: nodeId, source: 'box', reason: note ? 'input' : null, ...(note ? { note } : {}) }] });
           await workspace.broadcast();

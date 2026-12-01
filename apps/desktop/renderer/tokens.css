@@ -90,6 +90,9 @@
   --act-working-raccoon-band: #56605a;
   --act-working-raccoon-pale: #f4f8f5;
   --act-working-raccoon-can: #7f8b85;
+  /* A coffee for a working agent (AGENT-COFFEE-01): on its card, in its grass and in the pointer's cup. Browns, never Needs me amber or the irreversible sand. */
+  --act-working-coffee: #7a3f26;
+  --act-working-coffee-edge: #c4704a;
   /* The Advent calendar's colours (docs/advent-calendar.md); they go with the calendar. */
   --act-advent-red: #c9544b;
   --act-advent-red-deep: #8e3a34;
@@ -541,6 +544,8 @@
   --act-working-raccoon-band: #3d4540;
   --act-working-raccoon-pale: #ffffff;
   --act-working-raccoon-can: #66726c;
+  --act-working-coffee: #93402a;
+  --act-working-coffee-edge: #b8653f;
   /* The Advent calendar's colours (docs/advent-calendar.md); they go with the calendar. */
   --act-advent-red: #b8352e;
   --act-advent-red-deep: #8a2621;

@@ -38,7 +38,7 @@ const closeSheet = async (page: Page) => {
 const cardZoom = (page: Page) => page.getByRole('slider', { name: 'Map zoom' }).fill('1');
 const openDoor = async (page: Page, day: number) => {
   await cardZoom(page);
-  await page.getByRole('button', { name: new RegExp(`^Advent Calendar, day ${day}`) }).click();
+  await page.getByRole('button', { name: new RegExp(`^Advent Calendar · door ${day}`) }).click();
   await closeSheet(page);
 };
 
@@ -154,7 +154,7 @@ test('Day 8 puts Christmas outfits in the map menu as a tick that is the gift’
 
 test('Day 23 places a snowman beside the tree', async () => {
   await launch('2026-12-23', async page => {
-    await page.getByRole('button', { name: /^Advent Calendar, day 23/ }).click();
+    await page.getByRole('button', { name: /^Advent Calendar · door 23/ }).click();
     await page.getByRole('button', { name: /^Day 3, closed/ }).click();
     await page.keyboard.press('Escape');
     await expect(page.getByRole('article', { name: 'Christmas tree' })).toBeVisible();
@@ -168,7 +168,7 @@ test('Day 24 puts a star and lights on the tree once; the star opens the Christm
   await launch('2026-12-24', async page => {
     await page.keyboard.press('Escape');
     await cardZoom(page);
-    await page.getByRole('button', { name: /^Advent Calendar, day 24/ }).click();
+    await page.getByRole('button', { name: /^Advent Calendar · door 24/ }).click();
     await closeSheet(page);
     await expect.poll(async () => (await resourcesOf(page, 'advent.christmas-tree'))[0]?.data.christmasEve).toBe(true);
     const decorations = (await resourcesOf(page, 'advent.christmas-tree'))[0].data.decorations as { kind: string }[];

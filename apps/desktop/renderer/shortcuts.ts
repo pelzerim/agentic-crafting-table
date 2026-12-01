@@ -3,9 +3,10 @@ import { RAIL_LABELS, RAIL_SLOTS, railKey } from './rail-slots.ts';
 import type { RailSlot } from './rail-slots.ts';
 
 export type ShortcutGroup = 'Hotbar' | 'Map' | 'Views' | 'App' | 'Sheets';
-/** `primary` is ⌘ on macOS and Ctrl elsewhere; `hidden` keeps a second gesture off the controls card. */
-interface ShortcutBinding { id: string; label: string; key: string; group: ShortcutGroup; aliases?: readonly string[]; display?: string; ctrl?: boolean; meta?: boolean; alt?: boolean; shift?: boolean; primary?: boolean; hidden?: boolean; platform?: 'mac' | 'other' }
-const isMac = () => typeof navigator !== 'undefined' && /Mac/.test(navigator.platform);
+/** `primary` is ⌘ on macOS and Ctrl elsewhere; `hidden` keeps a second gesture off the controls card; `pointer` marks a
+ * pointer gesture the controls card lists, which no key press matches. */
+interface ShortcutBinding { id: string; label: string; key: string; group: ShortcutGroup; pointer?: boolean; aliases?: readonly string[]; display?: string; ctrl?: boolean; meta?: boolean; alt?: boolean; shift?: boolean; primary?: boolean; hidden?: boolean; platform?: 'mac' | 'other' }
+export const isMac = () => typeof navigator !== 'undefined' && /Mac/.test(navigator.platform);
 /** Add future workspace actions here, then supply their handler at the owning view.
  * The controls card, rail tooltips and menus read their key labels from this list.
  * Views keys work while that item view has focus; the view handles them itself. */
@@ -26,6 +27,7 @@ export const WORKSPACE_SHORTCUTS = [
   { id: 'map.zoomIn', label: 'Zoom in', key: '+', aliases: ['='], group: 'Map' },
   { id: 'map.zoomOut', label: 'Zoom out', key: '-', group: 'Map' },
   { id: 'map.zoomReset', label: 'Zoom to 100%', key: '0', group: 'Map' },
+  { id: 'map.coffee', label: 'Give a working agent a coffee', key: 'click', display: 'Ctrl+Alt+click', ctrl: true, alt: true, pointer: true, group: 'Map' },
   { id: 'rollout.jobsRail', label: 'Fold the rollout jobs rail', key: '[', group: 'Views' },
   { id: 'view.closeSeen', label: 'Close and mark seen', key: 'e', meta: true, display: '⌘E', group: 'Views' },
   { id: 'terminal.find', label: 'Find in terminal', key: 'f', primary: true, group: 'Views' },
@@ -43,7 +45,7 @@ const letter = (key: string) => /^[a-z]$/.test(key);
 export function matchWorkspaceShortcut(event: KeyGesture, mac = isMac()): ShortcutId | undefined {
   if (event.defaultPrevented || event.repeat || event.isComposing) return;
   const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
-  return WORKSPACE_SHORTCUTS.find((binding: ShortcutBinding) => (binding.key === key || binding.aliases?.includes(key))
+  return WORKSPACE_SHORTCUTS.find((binding: ShortcutBinding) => !binding.pointer && (binding.key === key || binding.aliases?.includes(key))
     && (!binding.platform || (binding.platform === 'mac') === mac)
     && Boolean(binding.ctrl || (binding.primary && !mac)) === event.ctrlKey && Boolean(binding.meta || (binding.primary && mac)) === event.metaKey
     && Boolean(binding.alt) === event.altKey && (!letter(binding.key) || Boolean(binding.shift) === event.shiftKey))?.id;

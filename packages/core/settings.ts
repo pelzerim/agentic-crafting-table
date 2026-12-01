@@ -75,13 +75,16 @@ export const belowAnimationSchema = z.object({
  * the positions stored when items were sent, which are still written in both modes. */
 export const UNDERMAP_LAYOUTS = ['mirror', 'classic'] as const;
 export const undermapLayoutSchema = z.enum(UNDERMAP_LAYOUTS).default('mirror');
-/** The animal of a card's Working mark (VIS-03), and whether a raccoon's helpers are kits or as big as it. */
+/** The animal of a card's Working mark (VIS-03), whether a raccoon's helpers are kits or as big as it, and whether a box's
+ * waits show on the card's edge and in its agent's view (BOX-MAP-08). `boxWaits` is saved only once it is switched off, so
+ * settings saved before it existed keep the default the app presets compare against. */
 export const WORKING_ANIMALS = ['sheep', 'raccoon'] as const;
 export const WORKING_HELPERS = ['kits', 'same'] as const;
 export const workingMarkSchema = z.object({
-  animal: z.enum(WORKING_ANIMALS).default('sheep'), helpers: z.enum(WORKING_HELPERS).default('kits'),
+  animal: z.enum(WORKING_ANIMALS).default('sheep'), helpers: z.enum(WORKING_HELPERS).default('kits'), boxWaits: z.boolean().optional(),
 }).default({ animal: 'sheep', helpers: 'kits' });
 export type WorkingMarkSettings = z.infer<typeof workingMarkSchema>;
+export const boxWaitsShown = (workingMark: WorkingMarkSettings | undefined) => workingMark?.boxWaits !== false;
 /** App settings a plugin package may preset, as the target package `app`: appearance only, never behaviour, connections or paths. */
 export const APP_PRESET_TARGET = 'app';
 export const APP_PRESET_SETTINGS: Record<string, z.ZodType> = { workingMark: workingMarkSchema };
@@ -182,6 +185,9 @@ export const settingsSchema = z.object({
   sessionCracks: z.boolean().default(false),
   /** The queue mark and count on an agent's card while it has queued messages (QUEUE-13); off by default. */
   agentMessagesOnCards: z.boolean().default(false),
+  /** What an agent's view offers (Settings → Agents → In the agent's view): the message queue (QUEUE-02), moving a subagent
+   * to the map (AGENT-HANDOFF-01) and agents doing that themselves. Each is saved only once switched off; absent is on. */
+  agentView: z.object({ messageQueue: z.boolean().optional(), subagents: z.boolean().optional(), agentsMoveSubagents: z.boolean().optional() }).strict().optional(),
   /** Three clouds at an agent that runs on a box (BOX-MAP-06); on by default, the person asked for this look. */
   boxClouds: z.boolean().default(true),
   /** GitHub labels as chips on pull request cards on the map; the open view always lists them. */
@@ -230,3 +236,9 @@ export const settingsSchema = z.object({
 export const settingsWriteSchema = z.object({ expectedRevision: z.number().int().nonnegative(), value: settingsSchema });
 export type AppSettings = z.infer<typeof settingsSchema>;
 export interface SettingsSnapshot { revision: number; value: AppSettings }
+
+/** The agent view's features as they apply: each on unless switched off; agents move no subagents while that is off. */
+export function agentViewFeatures(settings: Pick<AppSettings, 'agentView'> | undefined) {
+  const view = settings?.agentView, subagents = view?.subagents !== false;
+  return { messageQueue: view?.messageQueue !== false, subagents, agentsMoveSubagents: subagents && view?.agentsMoveSubagents !== false };
+}

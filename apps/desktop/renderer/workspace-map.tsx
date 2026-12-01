@@ -31,7 +31,7 @@ import { STANDUP_ENABLED } from '../../../packages/core/standup.ts';
 import { pendingOffers, useUpdates } from './use-updates.ts';
 import { UpdateNotice } from './update-notice.tsx';
 import type { ProviderDescription } from '../../../packages/core/connections.ts';
-import { seenOnOpen } from '../../../packages/core/settings.ts';
+import { agentViewFeatures, boxWaitsShown, seenOnOpen } from '../../../packages/core/settings.ts';
 import { applyToLatest } from '../../../packages/core/revision-policy.ts';
 import type { OpenContext, SettingsSnapshot } from '../../../packages/core/settings.ts';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -54,13 +54,14 @@ import { useUrlCandidates } from './use-url-candidates.ts';
 import { mountNativeTerminal } from './native-terminal.tsx';
 import { RecoveryStatus } from './recovery-status.tsx';
 import { CanvasMenu } from './canvas-menu.tsx';
-import { contextMenuActions, withArchiveEntry, convertLinkActions, deleteItemAction, enabledMenuGroups, fieldMenuActions, itemEditLabel, itemMenuCustom, itemPlotActions, linkMenuActions, muteProjectAction, moveToProjectAction, projectIntoAction, sharedContextMenuActions } from '../../../packages/core/context-menu.ts';
+import { coffeeMenuAction, subagentsMenuAction, contextMenuActions, withArchiveEntry, convertLinkActions, deleteItemAction, enabledMenuGroups, fieldMenuActions, itemEditLabel, itemMenuCustom, itemPlotActions, linkMenuActions, muteProjectAction, moveToProjectAction, projectIntoAction, sharedContextMenuActions } from '../../../packages/core/context-menu.ts';
 import { runBoxes, useBoxes } from './use-boxes.ts';
 import { BoxLeavingQuestion } from './box-panel.tsx';
 import type { BoxLeavingChoice } from './box-panel.tsx';
 import { LeavingCancelled, boxChoiceFailure, boxesLeavingTheMap } from '../../../src/resource-plugins/items/remote-box/leaving.ts';
 import type { LeavingBox } from '../../../src/resource-plugins/items/remote-box/leaving.ts';
-import { boxAgentData, boxCardLine, boxCloudLook, boxDetailLine, boxOfItem } from '../../../src/resource-plugins/items/remote-box/card.ts';
+import type { BoxWait } from '../../../src/resource-plugins/items/remote-box/card.ts';
+import { boxAgentData, boxCardLine, boxCloudLook, boxCloudTurn, boxDetailLine, boxMarkPose, boxOfItem } from '../../../src/resource-plugins/items/remote-box/card.ts';
 import { mapBadges } from '../../../src/graph/badges.ts';
 import { moveTargets } from '../../../packages/core/todos.ts';
 import type { MenuAction, MenuActionId } from '../../../packages/core/context-menu.ts';
@@ -83,6 +84,11 @@ import { doneArchiveDays, todoEntries as listTodos } from '../../../src/graph/to
 import { completeTodo } from '../../../packages/core/todos.ts';
 import { useNativeAnnouncement } from './use-native-announcement.ts';
 import { useNotice } from './use-notice.ts';
+import { coffeeAgent } from '../../../packages/core/agent-coffee.ts';
+import { handoffParent } from '../../../packages/core/subagent-handoff.ts';
+import type { SubagentRow } from '../../../packages/core/subagent-handoff.ts';
+
+import { coffeeGesture } from './coffee-pointer.ts';
 import { useAttention } from './use-attention.ts';
 import { CompletionNotice } from './completion-notice.tsx';
 import { Toast } from './ui/notice.tsx';
@@ -109,6 +115,9 @@ import { MapWheelGestures } from './map-wheel.ts';
 import { useAdventHost } from './advent/advent-host.tsx';
 import { drawnIds, drawnPlots } from './advent/advent-rules.ts';
 
+/** How long a Claude agent's menu waits for its subagents before it opens without them. */
+const SUBAGENTS_MENU_WAIT_MS = 800;
+
 type Anchor = Parameters<NonNullable<ProjectMapProps['onContext']>>[0];
 type Editor = Anchor & { connectedFromId?: string; initialType?: string; initialUrl?: string; initialData?: JsonObject; mode: 'menu' | 'create' | 'edit'; /** A ring opened by right-clicking the ground, offering that ground's menu entries (MAP-31). */ ground?: true;
   /** Opened from the command menu with this query: Back from the first layer returns there (MAP-34). */ fromCommandMenu?: { query: string } };
@@ -120,7 +129,8 @@ type PaperDraft = { nodeId: string; resourceId: string; linkId: string; pluginId
 /** Opening an item's provider page from the app is the person reading it there; its type may record that. */
 const recordOpened = (nodeId: string) => { void window.craftingTable.runtimeRun({ action: 'resource.opened', nodeId, arguments: {} }).catch(() => {}); };
 
-type ItemViewStore = { read(nodeId: string): Readonly<Record<string, ItemViewValue>>; save(nodeId: string, patch: Record<string, ItemViewValue | null>): void };
+type ItemViewState = Readonly<Record<string, ItemViewValue>>;
+type ItemViewStore = { read(nodeId: string): ItemViewState; save(nodeId: string, patch: Record<string, ItemViewValue | null>): void; observe(nodeId: string, listener: (state: ItemViewState) => void): () => void };
 
 function PluginDetail({ resource, registry, active, nodeId, onOpen, onShow, onEdit, viewStore, mountedViews }: { resource: ResourceRecord; registry: ResourcePluginRegistry; active: boolean; nodeId: string; onOpen(id: string): void; onShow(id: string): void; onEdit(): void; viewStore: ItemViewStore; mountedViews: Map<string, MountedResourceView> }) {
   const container = useRef<HTMLDivElement>(null);
@@ -143,6 +153,7 @@ function PluginDetail({ resource, registry, active, nodeId, onOpen, onShow, onEd
       },
       viewState: () => viewStore.read(nodeId),
       saveViewState: patch => viewStore.save(nodeId, patch),
+      observeViewState: listener => viewStore.observe(nodeId, listener),
       copyUrl: url => window.craftingTable.copyUrl(url),
       revealFile: path => window.craftingTable.revealFile(path),
       observePreferences: listener => {
@@ -312,6 +323,8 @@ export function WorkspaceMap() {
   useEffect(() => {
     const closePanels = (event: MouseEvent) => {
       if (!(event.target instanceof Element) || !event.target.closest('.map-area')) return;
+      // With the coffee cup held, the right click is the pour (AGENT-COFFEE-01).
+      if (coffeeGesture(event) && event.target.closest('.map-area[data-coffee]')) return;
       const { open, pinned, held } = rail.snapshot();
       if (open && open === pinned && open !== held) { event.preventDefault(); event.stopPropagation(); }
       rail.clear();
@@ -356,6 +369,10 @@ export function WorkspaceMap() {
   const [copiedUrls, setCopiedUrls] = useState<{ count: number }>(), copyNotice = useNotice(copiedUrls, true);
   const [undoNotice, setUndoNotice] = useState<{ text: string }>(), undoShown = useNotice(undoNotice, true);
   const [tidyUndo, setTidyUndo] = useState<{ undo: UndoToken; moved: number }>(), tidyUndoNotice = useNotice(tidyUndo, true);
+  const [coffeeNotice, setCoffeeNotice] = useState<{ text: string }>(), coffeeNoticeShown = useNotice(coffeeNotice, true);
+  const [handoffNotice, setHandoffNotice] = useState<{ text: string }>(), handoffNoticeShown = useNotice(handoffNotice, true);
+  /** The subagents of the agent whose menu is open (AGENT-HANDOFF-01), as the service listed them when it opened. */
+  const [menuSubagents, setMenuSubagents] = useState<{ nodeId: string; rows: SubagentRow[] }>();
   const [tidy, setTidy] = useState<{ projectId?: string; title: string; at: { x: number; y: number } }>(), [tidyGhosts, setTidyGhosts] = useState<{ id: string; position: { x: number; y: number } }[]>();
   const [tidied, setTidied] = useState<string[]>();
   useEffect(() => { if (!tidied) return; const timer = setTimeout(() => setTidied(undefined), 4000); return () => clearTimeout(timer); }, [tidied]);
@@ -512,14 +529,32 @@ export function WorkspaceMap() {
   const boxAgents = useMemo(() => boxAgentData(snapshot?.state.nodes ?? [], snapshot?.state.resources ?? []), [snapshot?.state.nodes, snapshot?.state.resources]);
   const boxAgentIds = useMemo(() => new Set(boxAgents.keys()), [boxAgents]);
   const { boxes } = useBoxes(boxAgents.size > 0), boxesRef = useRef(boxes); boxesRef.current = boxes;
+  const boxWaitsOn = boxWaitsShown(settings?.value.workingMark);
   // The clouds of each box agent on the map, by how its box is now (BOX-MAP-06).
-  const boxCloudLooks = useMemo(() => new Map([...boxAgents].flatMap(([id, data]) => { const look = boxCloudLook(boxOfItem(data, boxes), id); return look ? [[id, look] as const] : []; })), [boxAgents, boxes]);
+  // While a box changes, its clouds turn with it, if Settings shows a box's waits (BOX-MAP-08); the boxes are read every four seconds.
+  const boxCloudLooks = useMemo(() => { const now = Date.now(); return new Map([...boxAgents].flatMap(([id, data]) => {
+    const box = boxOfItem(data, boxes), look = boxCloudLook(box, id), turn = box && boxWaitsOn ? boxCloudTurn(box, now) : undefined;
+    return look ? [[id, turn ? { look, turn } : { look }] as const] : [];
+  })); }, [boxAgents, boxes, boxWaitsOn]);
   const [boxQuestion, setBoxQuestion] = useState<{ boxes: LeavingBox[]; answer(choice: BoxLeavingChoice): void }>();
   const boxLines = useMemo(() => {
     const lines = new Map<string, string>();
     for (const [id, data] of boxAgents) { const box = boxOfItem(data, boxes), line = box ? boxCardLine(box) : undefined; if (line) lines.set(id, line); }
     return lines;
   }, [boxAgents, boxes]);
+  // What each box agent's box makes it wait for, on its card's edge (BOX-MAP-08).
+  // Each read of the boxes answers new records: a wait that reads the same keeps its object, and the map of them its
+  // identity, so a card whose box did not change is not drawn again.
+  const boxWaitsBefore = useRef<Map<string, BoxWait>>(undefined);
+  const boxWaits = useMemo(() => {
+    if (!boxWaitsOn) return undefined;
+    const before = boxWaitsBefore.current, next = new Map([...boxAgents].flatMap(([id, data]) => {
+      const box = boxOfItem(data, boxes), wait = box && boxMarkPose(box), kept = before?.get(id);
+      return wait ? [[id, kept && kept.pose === wait.pose && kept.label === wait.label && kept.done === wait.done && kept.total === wait.total ? kept : wait] as const] : [];
+    }));
+    if (before && before.size === next.size && [...next].every(([id, wait]) => before.get(id) === wait)) return before;
+    boxWaitsBefore.current = next; return next;
+  }, [boxAgents, boxes, boxWaitsOn]);
   const boxDetails = useMemo(() => new Map([...boxAgents].flatMap(([id, data]) => {
     const box = boxOfItem(data, boxes);
     return box ? [[id, boxDetailLine(box, data)] as const] : [];
@@ -544,11 +579,18 @@ export function WorkspaceMap() {
     return () => { element.removeEventListener('wheel', wheel, { capture: true }); clearTimeout(decay); };
   }, [layer, travel]);
   /** Item views keep their own layout in the workspace view, beside their saved bounds. */
+  const itemViewListeners = useRef(new Map<string, Set<(state: Readonly<Record<string, ItemViewValue>>) => void>>()).current;
   const itemViewStore = useRef<ItemViewStore>({
     read: nodeId => viewRef.current?.itemViewState?.[nodeId] ?? {},
     save: (nodeId, patch) => {
       const state = snapshotRef.current?.state; if (!state || !viewRef.current) return;
-      saveView({ itemViewState: patchItemViewState(viewRef.current.itemViewState, nodeId, patch, new Set(state.nodes.map(node => node.id))) });
+      const next = patchItemViewState(viewRef.current.itemViewState, nodeId, patch, new Set(state.nodes.map(node => node.id)));
+      saveView({ itemViewState: next });
+      for (const listener of [...itemViewListeners.get(nodeId) ?? []]) listener(next[nodeId] ?? {});
+    },
+    observe: (nodeId, listener) => {
+      const listeners = itemViewListeners.get(nodeId) ?? new Set(); listeners.add(listener); itemViewListeners.set(nodeId, listeners);
+      return () => { listeners.delete(listener); if (!listeners.size) itemViewListeners.delete(nodeId); };
     },
   }).current;
   /** Flies to an item a view just put on the map and selects it, once the workspace that has it is read. */
@@ -818,6 +860,32 @@ export function WorkspaceMap() {
   /** The item's web page: what Open on … opens and Copy URL copies. */
   const webPage = (resource?: ResourceRecord) => { const state = snapshotRef.current?.state; return resourceWebPage(resource, registry, nodeId => state?.resources.find(record => record.id === state.nodes.find(node => node.id === nodeId)?.resourceId)); };
   const web = webPage(selectedResource), webUrl = web?.url;
+  const subagentParent = editor?.mode === 'menu' && layer === 'map' && selected && snapshot && handoffParent(snapshot.state, selected.id) ? selected.id : undefined;
+  /** A Claude agent's subagents, read before its menu opens so the menu never grows an entry while it is open; a slow
+   * or failed read opens the menu without it. */
+  const listSubagents = (nodeId: string) => Promise.race([
+    window.craftingTable.runtimeRun({ action: 'agent.subagents', nodeId, arguments: { operation: 'list' } }).then(reply => (reply as { subagents: SubagentRow[] }).subagents, () => []),
+    new Promise<SubagentRow[]>(resolve => setTimeout(() => resolve([]), SUBAGENTS_MENU_WAIT_MS)),
+  ]);
+  /** Moves a subagent to the map (AGENT-HANDOFF-01); a refusal shows the service's notice. */
+  const moveSubagent = async (nodeId: string, agentId: string) => {
+    try {
+      const reply = await window.craftingTable.runtimeRun({ action: 'agent.subagents', nodeId, arguments: { operation: 'move', agentId } }) as { moved: boolean; notice?: string };
+      if (reply.notice) setHandoffNotice({ text: reply.notice });
+    } catch (error) { setError((error as Error).message); }
+  };
+  /** A coffee for an agent (AGENT-COFFEE-01), poured `along` its card: true when it was served. Anything that is not an
+   * agent a coffee goes to is left alone; a refusal shows the service's notice, since the session can differ from what
+   * the menu entry knew. */
+  const pourCoffee = async (nodeId: string, along: number, notify = true) => {
+    const state = snapshotRef.current?.state;
+    if (!state || !coffeeAgent(state, nodeId)) return false;
+    try {
+      const reply = await window.craftingTable.runtimeRun({ action: 'agent.hurry', nodeId, arguments: { along } }) as { served: boolean; notice?: string };
+      if (reply.notice && notify) setCoffeeNotice({ text: reply.notice });
+      return reply.served;
+    } catch (error) { setError((error as Error).message); return false; }
+  };
   /** Opens the item's web page in the browser, when its type has one. */
   const webOpener = (id: string) => {
     const state = snapshotRef.current?.state, url = webPage(state?.resources.find(resource => resource.id === state.nodes.find(node => node.id === id)?.resourceId))?.url;
@@ -853,7 +921,9 @@ export function WorkspaceMap() {
     convertLinkActions(conversions.candidates.flatMap(candidate => { const type = plugins?.find(plugin => plugin.id === candidate.pluginId); return type && !type.creation?.urlFallback && type.id !== selectedResource?.pluginId ? [{ pluginId: type.id, name: type.name }] : []; })),
     selectedResource ? itemMenuCustom(settings?.value.menus, selectedResource.pluginId) : undefined, sizeDefault, visibility,
     // A note that became a badge on its own shows Badge as its Show as.
-    layer === 'map' && selected && selectedResource ? fieldMenuActions(selectedPlugin?.fields, selectedResource.data, { display: badged.attached.has(selected.id) || selectedResource.data.display === 'badge' ? 'badge' : 'note' }) : [], plotEntries);
+    layer === 'map' && selected && selectedResource ? fieldMenuActions(selectedPlugin?.fields, selectedResource.data, { display: badged.attached.has(selected.id) || selectedResource.data.display === 'badge' ? 'badge' : 'note' }) : [], plotEntries,
+    editor?.mode === 'menu' && layer === 'map' && scope === 'item' && selected && snapshot ? coffeeMenuAction(coffeeAgent(snapshot.state, selected.id), Date.now()) : undefined,
+    subagentParent && menuSubagents?.nodeId === subagentParent && settings && agentViewFeatures(settings.value).subagents ? subagentsMenuAction(menuSubagents.rows) : undefined);
   const seasonal = editor?.mode === 'menu' ? advent.menu(scope === 'board' || scope === 'neighborhood') : undefined;
   const itemActions = withArchiveEntry(singleActions, !selectedLink && scope === 'item' && layer === 'map' ? selectedPlugin?.archiveLabel : undefined);
   const ordinaryActions = selectedItems.length > 1 ? sharedContextMenuActions(selectedItems.map(node => {
@@ -960,6 +1030,8 @@ export function WorkspaceMap() {
     }
     if ((id === 'mute' || id === 'unmute') && muteTarget) { setMuted(muteTarget.id, id === 'mute'); return; }
     if (id.startsWith('convert:') && selected) { setEditor(undefined); void window.craftingTable.runtimeRun({ action: 'resource.convert', nodeId: selected.id, arguments: { pluginId: id.slice('convert:'.length) } }).catch(error => setError(error.message)); return; }
+    if (id.startsWith('subagent:') && selected) { setEditor(undefined); void moveSubagent(selected.id, id.slice('subagent:'.length)); return; }
+    if (id === 'coffee' && selected) { const along = editor?.along ?? .5; setEditor(undefined); void pourCoffee(selected.id, along); return; }
     if (id === 'auto-title' && selected) { setEditor(undefined); void window.craftingTable.runtimeRun({ action: 'agent.title', nodeId: selected.id, arguments: {} }).catch(error => setError(error.message)); return; }
     if (selected && (id === 'add-todo' || id === 'remove-todo')) { run([{ type: 'node.todo', id: selected.id, enabled: id === 'add-todo' }]); return; }
     if (id === 'open' && selected) { setEditor(undefined); revealNode(selected.id); return; }
@@ -1050,7 +1122,7 @@ export function WorkspaceMap() {
       mapCorner={settings.value.mapCorner} projectSummaries={projectSummaries} overview={overviewOpen} onOverview={open => { setOverviewOpen(open); if (open && atlasCorner) { rail.unpin('attention'); rail.close('attention'); } }}
       projectsPanel={view.projectsPanel} onProjectsPanel={patch => { const pruned = pruneOrder(patch), next = pruned && viewSchema.shape.projectsPanel.safeParse({ ...viewRef.current?.projectsPanel, ...pruned }); if (next?.success) saveView({ projectsPanel: next.data }); return Boolean(next?.success); }} undermapCount={layerGraph.belowCount} onTravel={to => { rail.clear(); void travel(to); }}
       highlightedNodes={menuHighlight?.nodes ?? (below && foundBelow ? foundNodes : tidied ?? highlightedNodes)} ghosts={below ? undefined : tidyGhosts} highlightedLinks={menuHighlight?.links} menuFor={editor?.mode === 'menu' ? menuTargets : undefined} undermap={below ? undermapView : undefined}
-      attentionCounting={counting} offscreenAttention={settings.value.offscreenAttention} reviewOpenCounts={settings.value.reviewOpenCounts} agentMessageMarks={cardQueuedMarks(settings.value.agentMessagesOnCards, snapshot?.agentMessages)} sessionCracks={settings.value.sessionCracks} onBox={boxAgentIds} boxClouds={settings.value.boxClouds ? boxCloudLooks : undefined} boxLines={boxLines} boxDetails={boxDetails} cardTags={settings.value.pullRequestCardLabels} itemMapSizes={settings.value.itemMapSizes} itemViews={settings.value.itemViews} viewBounds={view.itemViewBounds} onViewBounds={saveViewBounds} neighborhoodPadding={settings.value.neighborhoodPadding} neighborhoodAppearance={neighborhoodAppearance} dashboards={settings.value.mapDashboards} workingMark={settings.value.workingMark} underCards={advent.underCards} plots={plots} plotMemberIds={plotMemberIds} onPlot={(projectId, request) => plotChange(projectId, request).then(() => undefined, error => { if (request.operation !== 'seen') setError(error.message); })} plotNaming={settings.value.summaries.plotNames} plotTargets={ids => snapshot ? moveTargets(snapshot.state, ids) : []} onMoveItems={moveToProject} onSendBelow={ids => moveLayer(ids, 'below')} hideImpliedLinks={settings.value.hideImpliedLinks} snap={settings.value.snapToGrid ? SNAP_PITCH : undefined} collisions={settings.value.mapCollisions} initialViewport={view.camera} onViewport={camera => { zoomRef.current = camera.zoom; saveView({ camera }); }} reveal={reveal} onRevealed={revealed => setReveal(current => current === revealed ? undefined : current)}
+      attentionCounting={counting} offscreenAttention={settings.value.offscreenAttention} reviewOpenCounts={settings.value.reviewOpenCounts} agentMessageMarks={cardQueuedMarks(settings.value.agentMessagesOnCards && agentViewFeatures(settings.value).messageQueue, snapshot?.agentMessages)} sessionCracks={settings.value.sessionCracks} onBox={boxAgentIds} boxClouds={settings.value.boxClouds ? boxCloudLooks : undefined} boxLines={boxLines} boxDetails={boxDetails} boxWaits={boxWaits} cardTags={settings.value.pullRequestCardLabels} itemMapSizes={settings.value.itemMapSizes} itemViews={settings.value.itemViews} viewBounds={view.itemViewBounds} onViewBounds={saveViewBounds} neighborhoodPadding={settings.value.neighborhoodPadding} neighborhoodAppearance={neighborhoodAppearance} dashboards={settings.value.mapDashboards} workingMark={settings.value.workingMark} underCards={advent.underCards} plots={plots} plotMemberIds={plotMemberIds} onPlot={(projectId, request) => plotChange(projectId, request).then(() => undefined, error => { if (request.operation !== 'seen') setError(error.message); })} plotNaming={settings.value.summaries.plotNames} plotTargets={ids => snapshot ? moveTargets(snapshot.state, ids) : []} onMoveItems={moveToProject} onSendBelow={ids => moveLayer(ids, 'below')} hideImpliedLinks={settings.value.hideImpliedLinks} snap={settings.value.snapToGrid ? SNAP_PITCH : undefined} collisions={settings.value.mapCollisions} initialViewport={view.camera} onViewport={camera => { zoomRef.current = camera.zoom; saveView({ camera }); }} reveal={reveal} onRevealed={revealed => setReveal(current => current === revealed ? undefined : current)}
       onItemDrag={below ? undefined : (id, point) => todoOverlay.current?.drag(id, point)} onItemDrop={below ? undefined : (id, point) => todoOverlay.current?.drop(id, point) ?? false}
       onLink={below ? undefined : anchor => {
         setEditor(undefined); setConnectionDraft(undefined);
@@ -1061,7 +1133,14 @@ export function WorkspaceMap() {
         void apply([{ type: 'link.save', link: automaticLink(crypto.randomUUID(), source, target) }]).catch(error => setError(error.message));
       }}
       onConnect={below ? undefined : (sourceId, screen) => { setEditor(undefined); setConnectionDraft({ sourceId, screen }); }}
-      onContext={anchor => { setConnectionDraft(undefined); setEditor(!below && settings.value.groundRightClickRing && !anchor.nodeId && !anchor.linkId ? { ...anchor, mode: 'create', ground: true } : { ...anchor, mode: 'menu' }); }}
+      onCoffee={pourCoffee}
+      onContext={anchor => {
+        setConnectionDraft(undefined);
+        if (!below && settings.value.groundRightClickRing && !anchor.nodeId && !anchor.linkId) { setEditor({ ...anchor, mode: 'create', ground: true }); return; }
+        const parent = !below && anchor.nodeId && agentViewFeatures(settings.value).subagents && snapshotRef.current && handoffParent(snapshotRef.current.state, anchor.nodeId) ? anchor.nodeId : undefined;
+        if (!parent) { setEditor({ ...anchor, mode: 'menu' }); return; }
+        void listSubagents(parent).then(rows => { setMenuSubagents({ nodeId: parent, rows }); setEditor({ ...anchor, mode: 'menu' }); });
+      }}
       onCreate={below ? undefined : anchor => { setConnectionDraft(undefined); setEditor({ ...anchor, mode: 'create' }); }}
       onTodoDrop={!below && !editor && !settingsOpen && !archiveOpen && !connectionDraft ? target => apply([{ type: 'todo.place', ...target, nodeId: crypto.randomUUID(), resourceId: crypto.randomUUID() }]).catch(error => setError(error.message)) : undefined}
       todoDrag={todoDrag} todos={todoEntries} onTodoShow={id => todoOverlay.current?.show(id)}
@@ -1099,7 +1178,7 @@ export function WorkspaceMap() {
       renderDetail={renderDetail} confirmClose={confirmViewClose} renderNode={renderNode} />}
     {snapshot && advent.overlays}
     {!snapshot && (error ? <div className="error-screen-overlay"><ErrorScreen error={error} kind="load" retry={() => retryLoad.current()} /></div> : <div className="map-message"><p>Opening your table…</p></div>)}
-    <ToolRail below={below} settings={settingsOpen} actions={actionsOpen || standupOpen} />
+    <ToolRail below={below} settings={settingsOpen} actions={actionsOpen || standupOpen} seasonalTip={snapshot ? advent.railTip : undefined} />
     {snapshot && view && <NeedsMeTool items={attention} muted={mutedAttention} counting={counting} state={withUndermap ?? snapshot.state} highlight={setAttentionHighlight} size={view.attentionPanel ?? {}} onSize={size => saveView({ attentionPanel: size })}
       reveal={nodeId => revealNode(nodeId, 'centred')} locate={nodeId => revealNode(nodeId, 'map')} dismiss={acknowledge} openWeb={openOnWeb} unavailable={setError} />}
     {snapshot && view && plugins && <TodoOverlay ref={todoOverlay} state={snapshot.state} entries={todoEntries} registry={registry} view={view} save={applyAt} saveView={saveView} reveal={nodeId => revealNode(nodeId, 'map')} onDragTodo={setTodoDrag}
@@ -1117,6 +1196,7 @@ export function WorkspaceMap() {
     <div className="rail-panel rail-settings" style={{ left: railSlot('settings').x, top: railSlot('settings').y }}>
       <button type="button" className="rail-panel-toggle" aria-label="Settings" title="Settings" aria-haspopup="dialog" aria-expanded={settingsOpen} aria-keyshortcuts={`${shortcutKey('rail.settings')} ${shortcutKey('settings.open')}`} onClick={() => { setSessionListView(undefined); setSettingsOpen(true); }}><ItemIcon icon="settings" /></button>
     </div>
+    {snapshot && advent.railSlot}
     {snapshot && below && <div className="below-bar"><span role="status">Undermap · {layerGraph.belowCount.toLocaleString('en-US')} {layerGraph.belowCount === 1 ? 'item' : 'items'}</span>
       {mirrorBelow && <UndermapSearch ref={undermapSearch} shortcut={shortcutKey('undermap.search')} search={searchBelow} pick={flyBelow} />}<button type="button" onClick={() => setArchiveOpen(true)}>Archive</button><button type="button" onClick={() => { void travel('map'); }}>↑ Back to map</button></div>}
     {snapshot && !below && mapFindOpen && <div className="below-bar map-find-bar"><FindField label="Find on map" listLabel="Items on map" placeholder="Find an item and open it…"
@@ -1131,7 +1211,7 @@ export function WorkspaceMap() {
       startAgent={(projectId, taskId, provider) => { const task = snapshot.state.nodes.find(node => node.id === taskId); if (task) setEditor({ mode: 'create', initialType: 'agent.session', initialData: { provider }, projectId, connectedFromId: taskId, position: { x: task.position.x + 300, y: task.position.y }, screen: { x: innerWidth / 2, y: 100 } }); }}
       openAgent={id => revealNode(id)} apply={apply} close={() => toggleFirstRun(false)} />}
 
-    <div className="map-status">{snapshot && advent.status}<ConnectionStatus connection={connection} /></div>
+    <div className="map-status"><ConnectionStatus connection={connection} /></div>
     {connectionDraft && snapshot && <ConnectionEditor draft={connectionDraft} state={snapshot.state} registry={registry} save={apply} close={() => setConnectionDraft(undefined)}
       highlight={nodeId => setMenuHighlight(nodeId ? { nodes: [nodeId], links: [] } : undefined)} />}
     {archiveOpen && snapshot && <ArchiveBrowser state={snapshot.state} save={apply} close={() => setArchiveOpen(false)} />}
@@ -1159,6 +1239,8 @@ export function WorkspaceMap() {
     {tidyUndo && tidyUndoNotice.visible && <Toast tone="undo" title={!tidyUndo.moved ? 'Tidy applied' : tidyUndo.moved === 1 ? 'Tidied 1 item' : `Tidied ${tidyUndo.moved} items`} detail="⌘Z also undoes it"
       action={{ label: 'Undo', run: () => { const { undo } = tidyUndo; setTidyUndo(undefined); void history.undo(undo); } }} dismiss={() => setTidyUndo(undefined)} dismissLabel="Dismiss undo" />}
     {undoNotice && undoShown.visible && <Toast tone="done" title={undoNotice.text} dismiss={() => setUndoNotice(undefined)} />}
+    {coffeeNotice && coffeeNoticeShown.visible && <Toast tone="info" title={coffeeNotice.text} dismiss={() => setCoffeeNotice(undefined)} />}
+    {handoffNotice && handoffNoticeShown.visible && <Toast tone="info" title={handoffNotice.text} dismiss={() => setHandoffNotice(undefined)} />}
     {advent.notices}
     {copiedUrls && copyNotice.visible && <Toast tone="done" title={copiedUrls.count === 1 ? 'URL copied' : `${copiedUrls.count} URLs copied`} dismiss={() => setCopiedUrls(undefined)} />}
     {shownError && snapshot && <Toast tone="error" title={shownError.message} details={shownError.details} dismiss={() => setError('')} dismissLabel="Dismiss error" />}
@@ -1176,12 +1258,13 @@ export function WorkspaceMap() {
         const prompt = options.prompt ? [{ id: 'plugin:choice-prompt' as const, label: options.prompt, disabled: true }] : [];
         return [...prompt, ...options.options.map(option => ({ id: `plugin:choice:${option.id}` as const, label: option.label, ...(option.description ? { description: option.description } : {}), ...(option.highlight ? { highlight: option.highlight } : {}), ...(option.confirm ? { confirm: option.confirm } : {}),
           ...(options.current ? { checked: option.id === options.current, disabled: option.id === options.current } : option.disabled ? { disabled: true } : {}),
-          ...(option.disabled ? {} : { mutation: { actionId: action.choices!.apply, input: choiceInput(options, option.id), ...(options.current ? {} : { label: action.label }), ...(action.choices!.runtime ? { runtime: action.choices!.runtime } : {}) } }) }))];
+          ...(option.disabled ? {} : option.view ? { view: option.view } : { mutation: { actionId: action.choices!.apply, input: choiceInput(options, option.id), ...(options.current ? {} : { label: action.label }), ...(action.choices!.runtime ? { runtime: action.choices!.runtime } : {}) } }) }))];
         };
         return entries(await loadResourceChoices({ runAction: (action, input) => window.craftingTable.runtimeRun({ nodeId: selected.id, action: action as 'resource.action', arguments: input ?? {} }) as any }, action.choices.load, action.choices.runtime, live => refreshed(entries(live))));
       }}
       act={action => {
         if (action.mutation && selected && selectedResource) { setEditor(undefined); resourceMenu.mutate(selected.id, selectedResource, action.mutation.actionId, action.mutation.input, action.mutation.label ?? action.label, action.mutation.runtime); }
+        else if (action.view && selected) { setEditor(undefined); itemViewStore.save(selected.id, { request: action.view }); revealNode(selected.id); }
         else if (action.id.startsWith('field:')) { const [, key, option = action.value] = action.id.split(':'); if (key && option && selected && selectedResource) run([{ type: 'item.update', id: selected.id, data: { ...selectedResource.data, [key]: option } }]); }
         else menuAction(action.id);
       }} onHighlight={setMenuHighlight} close={() => setEditor(undefined)} />}

@@ -1,6 +1,8 @@
 import type { JsonObject, MountedResourceView, ResourceRecord, ResourceSnapshot, ResourceViewServices } from '../../types.ts';
 import type { RolloutObservation, RolloutQueue, RolloutQueueRun } from '../../../../packages/provider-runtime/github-rollout.ts';
 import { loadResourceChoices, openResourceChoices } from '../../choices.ts';
+import { openAutoDeploySettings } from './auto-deploy-settings.ts';
+import { followViewRequest } from '../../view-request.ts';
 import { activeValidation, ATTACH_VALIDATION, VALIDATION_AGENT, currentVerdict, coveredJobs, duration, inferStages, activeFirst, liveness, quietLabel, rolloutTimeline, safeUrl, stageOf, verdictLabels } from './validation.ts';
 import { queuePlan, queueRef, queueWho } from './queue.ts';
 import type { RolloutEvent, SnapshotJob, TimelineEntry, TimelineGroup, ValidationCheck, ValidationMetric, ValidationView } from './validation.ts';
@@ -9,10 +11,11 @@ import { renderMarkdown } from '../../markdown-view.ts';
 import { formatWhen } from '../../format-when.ts';
 import { PIXEL_GLYPHS, pixelGlyphElement } from '../../pixel-glyphs.ts';
 import { mountViewHeader, staleNotice } from '../../view-header.ts';
-import { AUTO_DEPLOY_OPERATION, takeoverRefusal } from './auto-deploy.ts';
+import { AUTO_DEPLOY_OPERATION, AUTO_DEPLOY_SETTINGS_VIEW, takeoverRefusal } from './auto-deploy.ts';
 import type { AutoDeployEvent, PhaseTrack } from './auto-deploy.ts';
-import { approvalAttempt, approvalOutcome, approvalUnconfirmed, gateJoin, gateNote, phaseCell, pipState, rolloutActions, rolloutEmptyHint, rolloutTone, trackCount, trackFold, validationAgents, withAutoDeploy } from './presentation.ts';
+import { approvalAttempt, approvalOutcome, approvalUnconfirmed, gateJoin, gateNote, phaseCell, phaseTitle, pipState, rolloutActions, rolloutEmptyHint, rolloutTone, trackCount, trackFold, validationAgents, withAutoDeploy } from './presentation.ts';
 import type { ApprovalAttempt, ApprovalOutcome, RolloutActionId, ValidationAgents } from './presentation.ts';
+import { speedTag } from './validation-speed.ts';
 
 type Observation = RolloutObservation & { state: string; approvable?: boolean };
 interface ListData { validations: ValidationView[]; events: RolloutEvent[] }
@@ -129,17 +132,21 @@ export function mountRolloutTimeline(container: HTMLElement, resource: ResourceR
     renderTrack();
   }
   const header = mountViewHeader(document, services, root, { chip: status, menu: 'Actions', onRefresh: () => { void refreshAll(true); } });
-  const deployEntry = button('Auto deploy from here…'); deployEntry.dataset.menuGroup = 'auto-deploy'; deployEntry.setAttribute('aria-haspopup', 'menu'); deployEntry.setAttribute('aria-expanded', 'false'); deployEntry.disabled = true;
+  const deployEntry = button('Auto deploy from here…'); deployEntry.dataset.menuGroup = 'auto-deploy'; deployEntry.setAttribute('aria-haspopup', 'dialog'); deployEntry.disabled = true;
   deployEntry.onclick = () => { if (autoDeploy?.state === 'armed') void stopAutoDeploy(); else openAutoDeploy(deployEntry); };
-  header.actions.append(...Object.values(controls), deployEntry); header.update({ meta: [repository] });
-  /** Asks in place, with what happens to the phases that already ran, then arms auto deploy on this rollout. */
+  const settingsEntry = button('Auto deploy settings…'); settingsEntry.dataset.menuGroup = 'auto-deploy'; settingsEntry.setAttribute('aria-haspopup', 'dialog'); settingsEntry.hidden = true;
+  settingsEntry.onclick = () => openAutoDeploy(settingsEntry);
+  header.actions.append(...Object.values(controls), deployEntry, settingsEntry); header.update({ meta: [repository] });
+  let closeSettings: (() => void) | undefined;
+  /** The Auto deploy settings window: before arming, what happens to the phases that already ran and the speed; while armed, the speed. */
   const openAutoDeploy = (trigger: HTMLButtonElement) => {
     if (!active || disposed) return;
-    if (trigger.getAttribute('aria-expanded') === 'true') { closeMenu?.(); return; }
     closeMenu?.();
-    closeMenu = openResourceChoices(trigger, services, { load: 'options', apply: 'set', runtime: AUTO_DEPLOY_OPERATION }, () => refreshAll(true), report,
-      { menu: 'Auto deploy', loading: 'Checking auto deploy…', pending: 'Starting auto deploy…', only: 'arm', reportLoad: true });
+    const opener = trigger.hasAttribute('data-view-overflow') ? trigger.closest('.view-header-tools')?.querySelector<HTMLElement>('.view-more') ?? trigger : trigger;
+    closeSettings = openAutoDeploySettings(opener, services, () => refreshAll(true));
   };
+  // A pick on the map that opens the Auto deploy settings window asks for it through the view state.
+  const settingsRequest = followViewRequest(services, AUTO_DEPLOY_SETTINGS_VIEW, () => openAutoDeploy(autoDeploy?.state === 'armed' ? settingsEntry : deployEntry));
   const stopAutoDeploy = async () => {
     try { await services.runAction(AUTO_DEPLOY_OPERATION, { operation: 'set', value: 'stop', from: 'here', sourceResourceId: resource.id, requestId: crypto.randomUUID() }); report(''); }
     catch (failure) { report((failure as Error).message); }
@@ -324,7 +331,8 @@ export function mountRolloutTimeline(container: HTMLElement, resource: ResourceR
       if (reason) control.title = reason; else control.removeAttribute('title');
     }
     const armed = autoDeploy?.state === 'armed', refusal = armed ? undefined : takeoverRefusal({ run: value.run ? { id: value.run.id, attempt: value.run.run_attempt, status: value.run.status, conclusion: value.run.conclusion, headSha: value.run.head_sha } : undefined });
-    deployEntry.textContent = armed ? 'Stop auto deploy' : 'Auto deploy from here…'; if (armed) deployEntry.removeAttribute('aria-haspopup'); else deployEntry.setAttribute('aria-haspopup', 'menu');
+    deployEntry.textContent = armed ? 'Stop auto deploy' : 'Auto deploy from here…'; if (armed) deployEntry.removeAttribute('aria-haspopup'); else deployEntry.setAttribute('aria-haspopup', 'dialog');
+    settingsEntry.hidden = !armed || !autoDeploy?.pullNodeId;
     deployEntry.disabled = Boolean(refusal);
     if (refusal) deployEntry.title = refusal; else deployEntry.removeAttribute('title');
     const key = JSON.stringify([value, list, filter, jobFilter, phaseFilter, picked, [...expanded], [...shown], Math.floor(now / 60_000), snapshot.indicators?.[0]?.label, list?.validations.map(view => liveness(view, now).quiet), attached, autoDeploy]);
@@ -392,7 +400,7 @@ export function mountRolloutTimeline(container: HTMLElement, resource: ResourceR
       const now = el('span', 'rv-track-now', el('span', 'rv-track-auto', pixel(state === 'halted' ? 'bang' : 'auto'), el('b', '', 'Auto deploy')), ` · ${step}`, then && el('span', 'rv-faint', ` · Then: ${then}`));
       const top = el('div', 'rv-track-top', now);
       if (state === 'armed') { const stop = button('Stop', 'rv-track-button'); stop.onclick = () => { void stopAutoDeploy(); }; top.append(stop); }
-      if (state === 'halted') { const again = button('Auto deploy again…', 'rv-track-button'); again.setAttribute('aria-haspopup', 'menu'); again.setAttribute('aria-expanded', 'false'); again.onclick = () => openAutoDeploy(again); top.append(again); }
+      if (state === 'halted') { const again = button('Auto deploy again…', 'rv-track-button'); again.setAttribute('aria-haspopup', 'dialog'); again.onclick = () => openAutoDeploy(again); top.append(again); }
       if (value.pullNodeId) { const open = button(`Open #${value.pullNumber ?? ''}`.replace(/ #$/, ' pull request'), 'rv-track-button'); open.onclick = () => services.openResource(value.pullNodeId!); top.append(open); }
       parts.push(top);
     }
@@ -424,7 +432,7 @@ export function mountRolloutTimeline(container: HTMLElement, resource: ResourceR
       const tone = cellText.tone, mark = tone === 'passed' ? 'check' : tone === 'running' ? 'spinner' : tone === 'concerns' || tone === 'failed' || tone === 'missing' ? 'bang' : 'dash';
       const cell = el('div', 'rv-cell', el('span', 'rv-cell-name', el('span', '', phase.name), pixel(glyph)), el('span', 'rv-cell-line rv-cell-when', cellText.deployed),
         el('span', 'rv-cell-check', ...(phase.noCheck ? [] : [pixel(mark)]), cellText.check));
-      cell.dataset.i = String(index); cell.dataset.s = phase.state; (cell.lastElementChild as HTMLElement).dataset.v = tone; cell.title = phase.name;
+      cell.dataset.i = String(index); cell.dataset.s = phase.state; (cell.lastElementChild as HTMLElement).dataset.v = tone; cell.title = phaseTitle(phase);
       cell.dataset.trackKey = `phase:${index}`; cell.setAttribute('role', 'button'); cell.tabIndex = 0; cell.setAttribute('aria-pressed', String(phaseFilter?.name === phase.name));
       cell.onclick = () => pickPhase(phase);
       cell.onkeydown = event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); pickPhase(phase); } };
@@ -711,7 +719,8 @@ export function mountRolloutTimeline(container: HTMLElement, resource: ResourceR
     const pips = el('span', 'rv-pips', ...checks.map(check => { const pip = el('i'); pip.dataset.s = check.status; return pip; })); pips.setAttribute('aria-hidden', 'true');
     const tag = view.stale ? el('span', 'rv-tag', pixel('hourglass'), view.scope.runId === (currentGroup?.runId ?? view.scope.runId) ? `Attempt ${view.scope.attempt}` : `Run ${view.scope.runId}`) : view.resolvedBy ? el('span', 'rv-tag', `Resolved by ${view.resolvedBy}`) : undefined;
     const followup = body?.followup, origin = view.unrequested ? el('span', 'rv-tag', 'Unrequested') : view.chat ? el('span', 'rv-tag', 'Started from chat') : undefined, amended = followup ? el('span', 'rv-tag', 'Follow-up') : undefined;
-    card.append(el('div', 'rv-card-head', badge(key, view.stale), who(view), el('span', 'rv-scope', `· ${scope}`), tag, origin, amended, el('span', 'rv-card-right', pips, el('span', 'rv-time', clock(final ? view.finishedAt ?? view.updatedAt : view.updatedAt)))));
+    const speed = speedTag(view.speed), paced = speed ? el('span', 'rv-tag', speed) : undefined;
+    card.append(el('div', 'rv-card-head', badge(key, view.stale), who(view), el('span', 'rv-scope', `· ${scope}`), tag, paced, origin, amended, el('span', 'rv-card-right', pips, el('span', 'rv-time', clock(final ? view.finishedAt ?? view.updatedAt : view.updatedAt)))));
     const { lead, rest } = splitLead(body?.summary ?? '');
     const fallback = key === 'no-report' ? `${agentName(view)} finished without reporting` : view.state === 'requested' ? `Waiting for ${agentName(view)}'s first report` : 'Validating…';
     if (lead) card.append(el('h3', 'rv-card-title', ...inline(lead)));
@@ -823,8 +832,9 @@ export function mountRolloutTimeline(container: HTMLElement, resource: ResourceR
       if (active === value) return; active = value; generation++; clearTimeout(timer); clearInterval(listTimer); approvalWait?.stop();
       // The workspace pushes changes through update; the timer only covers a missed one.
       if (value) { void showSaved(); void refreshAll(); listTimer = setInterval(follow, 3000); }
+      settingsRequest.setActive(value);
     },
-    dispose() { disposed = true; generation++; clearTimeout(timer); clearInterval(listTimer); approvalWait?.stop(); closeMenu?.(); sizes.disconnect(); document.removeEventListener('keydown', railKey); header.dispose(); root.remove(); },
+    dispose() { disposed = true; generation++; clearTimeout(timer); clearInterval(listTimer); approvalWait?.stop(); closeMenu?.(); closeSettings?.(); settingsRequest.dispose(); sizes.disconnect(); document.removeEventListener('keydown', railKey); header.dispose(); root.remove(); },
   };
 }
 

@@ -172,3 +172,11 @@ test('a long notification type or tool name is shortened, never refused', () => 
   assert.equal(fields.notificationType!.length, 100);
   assert.equal(fields.toolName!.length, 500);
 });
+
+test('AGENT-HANDOFF-01: the main thread’s permission mode is forwarded from its hooks; a subagent’s and an unknown one are not', async () => {
+  const { hookFields } = await import('./agent-hook-event.ts');
+  const id = randomUUID();
+  assert.equal(hookFields({ session_id: id, hook_event_name: 'PreToolUse', tool_name: 'Read', permission_mode: 'plan' }, id)?.permissionMode, 'plan');
+  assert.equal(hookFields({ session_id: id, hook_event_name: 'PreToolUse', tool_name: 'Read', permission_mode: 'superuser' }, id)?.permissionMode, undefined);
+  assert.equal(hookFields({ session_id: id, hook_event_name: 'SubagentStop', agent_id: 'a1', permission_mode: 'bypassPermissions' }, id)?.permissionMode, undefined);
+});

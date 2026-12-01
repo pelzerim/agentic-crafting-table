@@ -1,10 +1,12 @@
 import { createReadStream, existsSync, readdirSync } from 'node:fs';
-import { readdir, stat } from 'node:fs/promises';
+import { open, readFile, readdir, stat } from 'node:fs/promises';
 import { createInterface } from 'node:readline';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { redactSecrets } from './activity-summary.ts';
 import { clockTime, localDate } from '../core/reminders.ts';
+import { SUBAGENT_ID, TRANSCRIPT_READ_BYTES, parseSubagentMeta, summarizeSubagentTranscript } from '../core/subagent-handoff.ts';
+import type { SubagentMeta, SubagentTranscript } from '../core/subagent-handoff.ts';
 
 /** Characters of one day's conversation sent for a digest, after redaction. */
 export const TRANSCRIPT_LIMIT = 24_000;
@@ -29,6 +31,69 @@ export async function findClaudeTranscript(sessionId: string, directory = claude
     try { if ((await stat(file)).isFile()) return file; } catch { /* Not in this project folder. */ }
   }
   return undefined;
+}
+
+/** The folder of a session's subagent transcripts, `projects/<project>/<sessionId>/subagents` (AGENT-HANDOFF-01). */
+export async function findSubagentFolder(sessionId: string, directory = claudeConfigDirectory()): Promise<string | undefined> {
+  if (!SESSION_ID.test(sessionId)) return undefined;
+  let names: string[]; try { names = await readdir(join(directory, 'projects')); } catch { return undefined; }
+  for (const name of names) {
+    const folder = join(directory, 'projects', name, sessionId, 'subagents');
+    try { if ((await stat(folder)).isDirectory()) return folder; } catch { /* Not in this project folder. */ }
+  }
+  return undefined;
+}
+/** Each subagent transcript in the folder and when it was last written. */
+export async function listSubagentTranscripts(folder: string) {
+  let names: string[]; try { names = await readdir(folder); } catch { return []; }
+  const ids = names.flatMap(name => { const id = /^agent-(.+)\.jsonl$/.exec(name)?.[1]; return id && SUBAGENT_ID.test(id) ? [id] : []; });
+  return (await Promise.all(ids.map(async agentId => { try { return [{ agentId, at: (await stat(join(folder, `agent-${agentId}.jsonl`))).mtimeMs }]; } catch { return []; } }))).flat();
+}
+const META_BYTES = 1024 * 1024;
+export async function readSubagentMeta(folder: string, agentId: string): Promise<SubagentMeta | undefined> {
+  if (!SUBAGENT_ID.test(agentId)) return undefined;
+  try {
+    const path = join(folder, `agent-${agentId}.meta.json`);
+    return (await stat(path)).size > META_BYTES ? undefined : parseSubagentMeta(await readFile(path, 'utf8'));
+  } catch { return undefined; }
+}
+/** Bytes `start` to `end` of a file as text. */
+async function readRange(path: string, start: number, end: number) {
+  const file = await open(path, 'r');
+  try { const buffer = Buffer.alloc(end - start), { bytesRead } = await file.read(buffer, 0, buffer.length, start); return buffer.subarray(0, bytesRead).toString('utf8'); }
+  finally { await file.close(); }
+}
+const HEAD_CHUNK_BYTES = 256 * 1024;
+/** The complete lines at the start of a file, read in chunks until one holds a user message or `budget` bytes are read. */
+async function readFirstLines(path: string, budget: number) {
+  let text = '', bytes = 0;
+  while (bytes < budget) {
+    const chunk = await readRange(path, bytes, Math.min(budget, bytes + HEAD_CHUNK_BYTES));
+    if (!chunk) break;
+    text += chunk; bytes += Buffer.byteLength(chunk);
+    const lines = text.split('\n').slice(0, -1);
+    if (summarizeSubagentTranscript(lines).task !== undefined) return { lines, bytes };
+  }
+  return { lines: text.split('\n').slice(0, -1), bytes };
+}
+/** A subagent's meta file and transcript, reading at most `limit` bytes: a longer transcript is read from its end, with its
+ * first lines (up to half the limit) read for its task. `missing` when neither file is there, `unreadable` when either cannot be read. */
+export async function readSubagent(folder: string, agentId: string, limit = TRANSCRIPT_READ_BYTES): Promise<{ meta: SubagentMeta; transcript: SubagentTranscript; transcriptPath: string; partial: boolean } | 'missing' | 'unreadable'> {
+  if (!SUBAGENT_ID.test(agentId)) return 'missing';
+  const transcriptPath = join(folder, `agent-${agentId}.jsonl`), metaPath = join(folder, `agent-${agentId}.meta.json`);
+  const size = await stat(transcriptPath).then(found => found.isFile() ? found.size : undefined, () => undefined);
+  const hasMeta = await stat(metaPath).then(() => true, () => false);
+  if (size === undefined && !hasMeta) return 'missing';
+  const meta = await readSubagentMeta(folder, agentId);
+  if (size === undefined || !meta) return 'unreadable';
+  try {
+    if (size <= limit) return { meta, transcript: summarizeSubagentTranscript((await readRange(transcriptPath, 0, size)).split('\n')), transcriptPath, partial: false };
+    const head = await readFirstLines(transcriptPath, Math.floor(limit / 2));
+    const tail = (await readRange(transcriptPath, size - (limit - head.bytes), size)).split('\n').slice(1);
+    // The task comes only from the first lines: a later user message never stands in for it.
+    const { task } = summarizeSubagentTranscript(head.lines), { stood, touched, commands } = summarizeSubagentTranscript(tail);
+    return { meta, transcript: { ...(task === undefined ? {} : { task }), stood, touched, commands }, transcriptPath, partial: true };
+  } catch { return 'unreadable'; }
 }
 
 const flat = (text: string, limit: number) => { const value = text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '').replace(/<(?:command-[a-z]+|local-command-[a-z]+)>[\s\S]*?<\/[^>]+>/g, '').replace(/\s+/g, ' ').trim(); return value.length > limit ? value.slice(0, limit) + '…' : value; };

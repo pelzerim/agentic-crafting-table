@@ -36,13 +36,15 @@ import { OffscreenAttention } from './offscreen-attention.tsx';
 import type { WaitingBox } from './offscreen-attention.tsx';
 import type { Badge } from '../../../src/graph/badges.ts';
 import { startMarkClock } from './mark-clock.ts';
-import { WorkingAnimalContext, WorkingMark, workingMarkStyle } from './working-mark.tsx';
+import { WorkingAnimalContext, WorkingMark, boxWaitStyle, workingMarkStyle } from './working-mark.tsx';
 import { adventMarkStyle, useAdventWear } from './advent/outfits-mark.tsx';
 import { SnowCap } from './advent/snow-cap.tsx';
 import { useAdventMayDraw } from './advent/advent-gifts.tsx';
 import { FrameGarland } from './advent/christmas-chrome.tsx';
 import { CHRISTMAS_FIELD, CHRISTMAS_PLOT_STYLE, CHRISTMAS_TITLE, ChristmasEdges, useChristmasColours } from './advent/christmas-colours.tsx';
 import type { WorkingMarkSettings } from '../../../packages/core/settings.ts';
+import { boxWaitsShown } from '../../../packages/core/settings.ts';
+import type { BoxWait, CloudTurn } from '../../../src/resource-plugins/items/remote-box/card.ts';
 import { leadPose, markLabel } from './grazing.ts';
 import { queuedMarkLabel } from './agent-messages-view.ts';
 import { fitIndicators } from './card-indicators.ts';
@@ -111,6 +113,9 @@ import type { MirrorArea } from '../../../src/graph/undermap.ts';
 import { UndermapMonths, UndermapPlates } from './undermap-months.tsx';
 import { useColorScheme } from './color-scheme.ts';
 import { ViewCloseGate } from './view-close-gate.ts';
+import { useCoffeeCup } from './use-coffee-cup.ts';
+import type { CoffeePour } from './use-coffee-cup.ts';
+import { alongCard } from './coffee-pointer.ts';
 
 const registry = createResourcePluginRegistry();
 type MapItem = GraphNode & { activity?: string; attention?: string; summary?: string; lastLine?: string; recap?: { text: string; at: string } };
@@ -176,7 +181,10 @@ export interface ProjectMapProps {
   onViewBounds?(shown: ReadonlySet<string>, positions: Record<string, ViewPlace>, sizes: Record<string, ViewSize>): void;
   onViewport?(viewport: Viewport): void;
   /** `avoid` is the item's title row in canvas pixels; its menu must not cover it. */
-  onContext?(target: { screen: { x: number; y: number }; position: { x: number; y: number }; projectId?: string; nodeId?: string; nodeIds?: string[]; linkId?: string; avoid?: { x: number; y: number; width: number; height: number } }): void;
+  /** `along`: where across the right-clicked card the menu opened, from its left edge (0) to its right (1). */
+  onContext?(target: { screen: { x: number; y: number }; position: { x: number; y: number }; projectId?: string; nodeId?: string; nodeIds?: string[]; linkId?: string; avoid?: { x: number; y: number; width: number; height: number }; along?: number }): void;
+  /** A coffee poured on a card while Ctrl and Alt are held (AGENT-COFFEE-01); resolves true when the agent was served. */
+  onCoffee?: CoffeePour;
   onCreate?(target: { screen: { x: number; y: number }; position: { x: number; y: number }; projectId?: string }): void;
   /** A to-do row dropped from the list: map tasks move (project per `itemDropProject`), list tasks become map tasks. */
   onTodoDrop?(target: { id: string; position: { x: number; y: number }; projectId?: string }): void | Promise<void>;
@@ -260,10 +268,12 @@ export interface ProjectMapProps {
   /** Agent items that run on a box (BOX-MAP-01), and the line each one's box puts on its card (BOX-MAP-03). */
   onBox?: ReadonlySet<string>;
   /** The clouds at each box agent's card, by its box's look (BOX-MAP-06); none when the setting is off. */
-  boxClouds?: ReadonlyMap<string, CloudLook>;
+  boxClouds?: ReadonlyMap<string, BoxCloudDrawing>;
   boxLines?: ReadonlyMap<string, string>;
   /** The line an opened box agent shows: where it runs and the round trip (BOX-LINK-05). */
   boxDetails?: ReadonlyMap<string, string>;
+  /** What each box agent's box makes it wait for, drawn on its card's edge (BOX-MAP-08); none when the setting is off. */
+  boxWaits?: ReadonlyMap<string, BoxWait>;
   /** Chips a type's map preset reads from its data, such as GitHub labels on pull requests (Settings → Items → Pull request); off shows none. */
   cardTags?: boolean;
   /** Mute or unmute a project (MAP-25). Without it no project is drawn covered. */
@@ -291,27 +301,31 @@ type HeaderData = { needsMe: number; working: number; muted?: true } & Pick<Atte
 /** The clouds of every box agent on the map, on one layer under every card, so a cloud that reaches a neighbour slips under
  * it; drawn from each card's cached cells, so a pan or a drag only moves them. Decoration only: it takes no pointer. */
 const cloudPaths = new Map<string, { fill: string; edge: string }>();
-function cloudPathsFor(id: string, width: number, height: number, look: CloudLook) {
-  const key = `${id} ${width} ${height} ${look}`;
+function cloudPathsFor(id: string, width: number, height: number, look: CloudLook, span?: readonly [number, number]) {
+  const key = `${id} ${width} ${height} ${look} ${span ?? ''}`;
   let paths = cloudPaths.get(key);
   if (!paths) {
-    const cells = boxClouds(id).map(cloud => cloudLookCells(cloudCells(cloud, width, height), look));
+    const cells = boxClouds(id).map(cloud => cloudLookCells(cloudCells(cloud, width, height), look, span));
     paths = { fill: cellsPath(cells.flatMap(entry => entry.fill)), edge: cellsPath(cells.flatMap(entry => entry.edge)) };
     if (cloudPaths.size > 2000) cloudPaths.clear();
     cloudPaths.set(key, paths);
   }
   return paths;
 }
-const BoxCloudLayer = memo(function BoxCloudLayer({ nodes, looks }: { nodes: readonly CardNode[]; looks: ReadonlyMap<string, CloudLook> }) {
+/** How a box agent's clouds are drawn: its box's look, and while the box changes the look coming in from the left (BOX-MAP-08). */
+export type BoxCloudDrawing = { look: CloudLook; turn?: CloudTurn };
+const BoxCloudLayer = memo(function BoxCloudLayer({ nodes, looks }: { nodes: readonly CardNode[]; looks: ReadonlyMap<string, BoxCloudDrawing> }) {
   const drawn = nodes.filter(node => looks.has(node.id) && !node.hidden && node.className !== COVERED && !node.data.projectLabel && node.width && node.height);
   return <svg className="box-clouds" aria-label="Clouds at agents on boxes" shapeRendering="crispEdges">{drawn.map(node => {
-    const width = Math.round(node.width!), height = Math.round(node.height!), look = looks.get(node.id)!, paths = cloudPathsFor(node.id, width, height, look);
-    return <g key={node.id} data-cloud-item={node.id} data-cloud-look={look} transform={`translate(${Math.round(node.position.x - width / 2)} ${Math.round(node.position.y - height / 2)})`}>
-      {paths.fill && <path className="box-cloud-fill" d={paths.fill} />}{paths.edge && <path className="box-cloud-edge" d={paths.edge} />}</g>;
+    const width = Math.round(node.width!), height = Math.round(node.height!), { look, turn } = looks.get(node.id)!;
+    const parts: [CloudLook | 'none', (readonly [number, number])?][] = turn ? [[turn.to, [0, turn.fraction]], [turn.from, [turn.fraction, 1]]] : [[look]];
+    return <g key={node.id} data-cloud-item={node.id} data-cloud-look={look} data-cloud-turn={turn ? `${turn.from} ${turn.to}` : undefined} transform={`translate(${Math.round(node.position.x - width / 2)} ${Math.round(node.position.y - height / 2)})`}>
+      {parts.map(([part, span]) => { if (part === 'none') return null; const paths = cloudPathsFor(node.id, width, height, part, span);
+        return <g key={`${part} ${span ?? ''}`} data-cloud-look={part}>{paths.fill && <path className="box-cloud-fill" d={paths.fill} />}{paths.edge && <path className="box-cloud-edge" d={paths.edge} />}</g>; })}</g>;
   })}</svg>;
 });
 function OnBoxMark() { return <span className="card-on-box" role="img" aria-label="Runs on a box" title="Runs on a box"><ItemIcon icon="on-box" size={8} /></span>; }
-type CardData = { /** Where an open item lives, for its header breadcrumb. */ location?: ItemPlace; /** Badges from short notes connected to this item, and their font size in map pixels. */ badges?: readonly Badge[]; badgeSize?: number; far: boolean; /** The card stands at its full map size, so its title may take the lines the card leaves it. */ titleFill?: boolean; /** A far-zoom icon under 16px on screen: the tier shape replaces the icon and frames are dropped. */ takeover: boolean; needsMe?: boolean; /** Close and keep in Needs me is offered at this tier. */ keep?: AttentionTier; header?: HeaderData; projectColor?: string; pips?: MapPip[]; /** The count line after pips a type's presentation drew. */ pipsLabel?: string; /** Coloured numbers in the cue row; empty draws a quiet check. */ counts?: MapCount[]; /** Queued messages of an agent, while Settings shows them (QUEUE-13). */ queued?: { count: number; armed: number }; /** An agent session that cracks with age (MAP-33). */ cracks?: boolean; /** Coloured chips the type's map size reads from its data, such as GitHub labels. */ tags?: CardTag[]; frameTitle?: string; /** The short reference the type declares, shown as the card's tag when the title has none. */ reference?: string; viewSurface?: boolean; viewOpen?: boolean; mapSize?: ReturnType<typeof resolveMapSize>; mapFields: string; tiny: boolean; iconOpens: boolean; completionToggle: boolean; undermapWhenComplete?: boolean; resizable: boolean; resizing: boolean; morph?: BubbleBounds; editableTitle: boolean; /** The open view's title is edited in place. */ editableViewTitle: boolean; showFullTitle: boolean; paper?: string; paperText?: string; paperMode?: PaperMode; paperWriter?: string; paperWrittenAt?: string; item: MapItem; icon: string; brand?: string; tint?: boolean; typeName: string; tone: string; width: number; height: number; compact: boolean; expanded: boolean; visited: boolean; scale: number; projectLabel: boolean; labelOverOutline: boolean; attentionSize: number; projectNeedsMe: number; status?: string; /** The agent runs on a box. */ onBox?: boolean; /** Its far-zoom mark carries a tiny cloud (BOX-MAP-06). */ cloudMark?: boolean; boxDetail?: string; dragging: boolean; blocked?: Blocked; linkEnd?: boolean; selected?: boolean; /** Under a closed cover: drawn as an empty box of the card's size. */ covered?: boolean; /** The type draws itself on no card face (`appearance.sprite`): its data, so that a change redraws it. */ sprite?: JsonObject };
+type CardData = { /** Where an open item lives, for its header breadcrumb. */ location?: ItemPlace; /** Badges from short notes connected to this item, and their font size in map pixels. */ badges?: readonly Badge[]; badgeSize?: number; far: boolean; /** The card stands at its full map size, so its title may take the lines the card leaves it. */ titleFill?: boolean; /** A far-zoom icon under 16px on screen: the tier shape replaces the icon and frames are dropped. */ takeover: boolean; needsMe?: boolean; /** Close and keep in Needs me is offered at this tier. */ keep?: AttentionTier; header?: HeaderData; projectColor?: string; pips?: MapPip[]; /** The count line after pips a type's presentation drew. */ pipsLabel?: string; /** Coloured numbers in the cue row; empty draws a quiet check. */ counts?: MapCount[]; /** Queued messages of an agent, while Settings shows them (QUEUE-13). */ queued?: { count: number; armed: number }; /** An agent session that cracks with age (MAP-33). */ cracks?: boolean; /** Coloured chips the type's map size reads from its data, such as GitHub labels. */ tags?: CardTag[]; frameTitle?: string; /** The short reference the type declares, shown as the card's tag when the title has none. */ reference?: string; viewSurface?: boolean; viewOpen?: boolean; mapSize?: ReturnType<typeof resolveMapSize>; mapFields: string; tiny: boolean; iconOpens: boolean; completionToggle: boolean; undermapWhenComplete?: boolean; resizable: boolean; resizing: boolean; morph?: BubbleBounds; editableTitle: boolean; /** The open view's title is edited in place. */ editableViewTitle: boolean; showFullTitle: boolean; paper?: string; paperText?: string; paperMode?: PaperMode; paperWriter?: string; paperWrittenAt?: string; item: MapItem; icon: string; brand?: string; tint?: boolean; typeName: string; tone: string; width: number; height: number; compact: boolean; expanded: boolean; visited: boolean; scale: number; projectLabel: boolean; labelOverOutline: boolean; attentionSize: number; projectNeedsMe: number; status?: string; /** The agent runs on a box. */ onBox?: boolean; /** Its far-zoom mark carries a tiny cloud (BOX-MAP-06). */ cloudMark?: boolean; boxDetail?: string; /** What its box makes it wait for (BOX-MAP-08). */ boxWait?: BoxWait; dragging: boolean; blocked?: Blocked; linkEnd?: boolean; selected?: boolean; /** Under a closed cover: drawn as an empty box of the card's size. */ covered?: boolean; /** The type draws itself on no card face (`appearance.sprite`): its data, so that a change redraws it. */ sprite?: JsonObject };
 type Blocked = { text: string; blockers: { id: string; name: string }[] };
 type ItemPlace = { project?: { id: string; title: string; color: string }; plot?: { id: string; name: string } };
 type CardNode = Node<CardData, 'card'>;
@@ -367,7 +381,7 @@ function CardFace({ data }: { data: CardData }) {
   const done = Boolean(item.completedAt) && !expanded, running = item.activity === 'working' && !expanded, working = running && !done;
   const surface = useRef<HTMLElement>(null);
   // The mark also says what holds an item that is not working: a prompt, an error, an ended session, work left beside its prompt.
-  const markState = { working, helpers: item.helpers, waiting: item.waiting, pose: item.pose, beside: item.beside, tasks: item.tasks, bell: item.bell, pen: item.pen };
+  const markState = { working, helpers: item.helpers, waiting: item.waiting, pose: item.pose, beside: item.beside, tasks: item.tasks, bell: item.bell, pen: item.pen, box: data.boxWait };
   const marked = !expanded && !done && leadPose(markState) !== undefined, markTitle = markLabel(markState);
   useBubbleMotion(surface, data.morph, () => settled(item.id));
   const [paperOpen, setPaperOpen] = useState(false), [paperHeight, setPaperHeight] = useState<number>();
@@ -591,6 +605,7 @@ function MapCanvas(props: ProjectMapProps) {
   const container = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 1000, height: 700 });
   const [focus, setFocus] = useState<string>();
+  const coffee = useCoffeeCup(Boolean(focus), props.layer === 'below' ? undefined : props.onCoffee);
   useEffect(() => { props.onView?.(focus); }, [focus, props.onView]);
   useEffect(() => startMarkClock(container.current!), []);
   const occupiedControls = useMapObstacles(container, size.width, size.height, Boolean(focus));
@@ -990,7 +1005,7 @@ function MapCanvas(props: ProjectMapProps) {
       // A card never pans the map, even while it cannot be dragged (Undermap, a save, a resize).
       className: quiet ? peek?.id === box.item.projectId ? PEEKED : COVERED : projectLabel ? 'nopan project-title-node' : 'nopan',
       zIndex: quiet ? -2 : itemResize.preview?.id === box.item.id ? 5 : projectLabel ? 0 : 1,
-      data: { badges: projectLabel ? undefined : props.badges?.get(box.item.id), badgeSize: Math.min(20, Math.max(11, 11 / viewport.zoom)), far: !projectLabel && level === 'overview', titleFill: !projectLabel && (fullSize || detail >= 1), takeover: !projectLabel && !fullSize && attentionTakesOver(width, viewport.zoom), header: header?.header, projectColor: projectLabel ? christmas.projects.has(box.item.id) ? CHRISTMAS_TITLE : (props.neighborhoodColor ?? (color => color))(projectColor(box.item)) : undefined, pips: box.pips, pipsLabel: box.pipsLabel, counts: props.reviewOpenCounts ? box.counts : undefined, queued: projectLabel ? undefined : props.agentMessageMarks?.[box.item.id], cracks: props.sessionCracks && props.layer !== 'below' && box.record?.pluginId === 'agent.session' || undefined, onBox: props.onBox?.has(box.item.id) || undefined, cloudMark: props.boxClouds?.has(box.item.id) || undefined, status: props.boxLines?.get(box.item.id), boxDetail: props.boxDetails?.get(box.item.id), tags: projectLabel ? undefined : box.tags, frameTitle: box.frameTitle, reference: box.reference, mapSize: box.mapSize, mapFields: box.mapFields, tiny: box.tiny, iconOpens: box.iconOpens, completionToggle: box.completionToggle && Boolean(props.onComplete), undermapWhenComplete: box.undermapWhenComplete, resizable: Boolean(props.onResize && !mirror && !focus && !projectLabel && !quiet && detail >= .35), resizing: itemResize.preview?.id === box.item.id, viewOpen: box.item.id === focus, showFullTitle: box.showFullTitle, editableTitle: box.editableTitle && Boolean(props.onRename), editableViewTitle: box.editableViewTitle && Boolean(props.onRename), paper: box.paper, sprite: box.sprite, paperText: box.paperText, paperMode, paperWriter: box.paperWriter, paperWrittenAt: box.paperWrittenAt, item: box.item, icon: box.icon, brand: box.brand, tint: box.tint, typeName: box.typeName, tone: box.tone, width, height, compact: box.mapSize?.iconOnly || !project && (paperMode ? paperMode === 'far' : detail < .35), expanded: false, visited: false, scale, projectLabel, labelOverOutline: projectLabel, projectNeedsMe: rollups.get(box.item.id)?.needsMe ?? 0, attentionSize: projectLabel ? 14 : Math.max(14, 8 / viewport.zoom), dragging: drag?.id === box.item.id, blocked: projectLabel ? undefined : blocking.blocked.get(box.item.id), linkEnd: inspectedBlock && (inspectedBlock.sourceId === box.item.id || inspectedBlock.targetId === box.item.id), selected: !projectLabel && selection.has(box.item.id), covered } });
+      data: { badges: projectLabel ? undefined : props.badges?.get(box.item.id), badgeSize: Math.min(20, Math.max(11, 11 / viewport.zoom)), far: !projectLabel && level === 'overview', titleFill: !projectLabel && (fullSize || detail >= 1), takeover: !projectLabel && !fullSize && attentionTakesOver(width, viewport.zoom), header: header?.header, projectColor: projectLabel ? christmas.projects.has(box.item.id) ? CHRISTMAS_TITLE : (props.neighborhoodColor ?? (color => color))(projectColor(box.item)) : undefined, pips: box.pips, pipsLabel: box.pipsLabel, counts: props.reviewOpenCounts ? box.counts : undefined, queued: projectLabel ? undefined : props.agentMessageMarks?.[box.item.id], cracks: props.sessionCracks && props.layer !== 'below' && box.record?.pluginId === 'agent.session' || undefined, onBox: props.onBox?.has(box.item.id) || undefined, cloudMark: props.boxClouds?.has(box.item.id) || undefined, status: props.boxLines?.get(box.item.id), boxDetail: props.boxDetails?.get(box.item.id), boxWait: props.boxWaits?.get(box.item.id), tags: projectLabel ? undefined : box.tags, frameTitle: box.frameTitle, reference: box.reference, mapSize: box.mapSize, mapFields: box.mapFields, tiny: box.tiny, iconOpens: box.iconOpens, completionToggle: box.completionToggle && Boolean(props.onComplete), undermapWhenComplete: box.undermapWhenComplete, resizable: Boolean(props.onResize && !mirror && !focus && !projectLabel && !quiet && detail >= .35), resizing: itemResize.preview?.id === box.item.id, viewOpen: box.item.id === focus, showFullTitle: box.showFullTitle, editableTitle: box.editableTitle && Boolean(props.onRename), editableViewTitle: box.editableViewTitle && Boolean(props.onRename), paper: box.paper, sprite: box.sprite, paperText: box.paperText, paperMode, paperWriter: box.paperWriter, paperWrittenAt: box.paperWrittenAt, item: box.item, icon: box.icon, brand: box.brand, tint: box.tint, typeName: box.typeName, tone: box.tone, width, height, compact: box.mapSize?.iconOnly || !project && (paperMode ? paperMode === 'far' : detail < .35), expanded: false, visited: false, scale, projectLabel, labelOverOutline: projectLabel, projectNeedsMe: rollups.get(box.item.id)?.needsMe ?? 0, attentionSize: projectLabel ? 14 : Math.max(14, 8 / viewport.zoom), dragging: drag?.id === box.item.id, blocked: projectLabel ? undefined : blocking.blocked.get(box.item.id), linkEnd: inspectedBlock && (inspectedBlock.sourceId === box.item.id || inspectedBlock.targetId === box.item.id), selected: !projectLabel && selection.has(box.item.id), covered } });
   });
   const nodes = projected.length === previousNodes.current.length && projected.every((node, index) => node === previousNodes.current[index]) ? previousNodes.current : projected;
   // Detail surfaces are screen-space siblings, never graph nodes or edge endpoints.
@@ -1234,8 +1249,9 @@ function MapCanvas(props: ProjectMapProps) {
     const selected = props.nodes.find(node => node.id === nodeId);
     const owner = selected ? selected.projectId ?? (!selected.resourceId ? selected.id : undefined) : containingProject(position, projects), projectId = owner === UNDERMAP_LOOSE ? undefined : owner;
     const title = nodeId ? container.current!.querySelector(`[data-item-id="${CSS.escape(nodeId)}"] :is(.card-heading,.project-title-row,.paper-face)`)?.getBoundingClientRect() : undefined;
+    const card = nodeId ? container.current!.querySelector(`.react-flow__node[data-id="${CSS.escape(nodeId)}"]`)?.getBoundingClientRect() : undefined;
     props.onContext?.({ screen: { x: event.clientX - rect.left, y: event.clientY - rect.top }, position, projectId, nodeId, nodeIds: nodeId && selection.has(nodeId) && selection.size > 1 ? [...selection] : undefined,
-      ...(title ? { avoid: { x: title.left - rect.left, y: title.top - rect.top, width: title.width, height: title.height } } : {}) });
+      ...(title ? { avoid: { x: title.left - rect.left, y: title.top - rect.top, width: title.width, height: title.height } } : {}), ...(card?.width ? { along: alongCard(event.clientX, card) } : {}) });
   };
   useEffect(() => {
     if (!props.reveal) return;
@@ -1625,9 +1641,9 @@ function MapCanvas(props: ProjectMapProps) {
     return () => window.removeEventListener('paste', paste);
   });
   const animal = props.workingMark?.animal ?? 'sheep', kits = props.workingMark?.helpers !== 'same';
-  const wear = useAdventWear(), workingAnimal = useMemo(() => ({ animal, kits, wear }), [animal, kits, wear]);
+  const boxWaits = boxWaitsShown(props.workingMark), wear = useAdventWear(), workingAnimal = useMemo(() => ({ animal, kits, wear, boxWaits }), [animal, kits, wear, boxWaits]);
   const nativeDropTarget = (target: EventTarget) => (target as Element).closest('input,textarea,select,[contenteditable]:not([contenteditable="false"]),.terminal-host');
-  return <DetailContext.Provider value={detailContext}><WorkingAnimalContext.Provider value={workingAnimal}><div ref={container} className="map-area" style={{ '--map-zoom': viewport.zoom, ...workingMarkStyle, ...adventMarkStyle } as React.CSSProperties} data-layer={props.layer ?? 'map'} data-zoom-level={level} data-undermap-layout={props.layer === 'below' ? mirror ? 'mirror' : 'classic' : undefined} data-dashboards={dashboards || undefined} data-todo-drag={props.todoDrag ? true : undefined} onPointerLeave={() => { setHovered(undefined); setHoveredEdge(undefined); }} data-zoom={viewport.zoom} data-level={level} data-resizing={Boolean(itemResize.preview)} data-focus={focus ?? ''} data-overview={overview} data-corner={props.mapCorner ?? 'projects'}
+  return <DetailContext.Provider value={detailContext}><WorkingAnimalContext.Provider value={workingAnimal}><div ref={container} className="map-area" style={{ '--map-zoom': viewport.zoom, ...workingMarkStyle, ...boxWaitStyle, ...adventMarkStyle, ...(coffee.cursor ? { '--coffee-cursor': coffee.cursor } : {}) } as React.CSSProperties} data-layer={props.layer ?? 'map'} data-zoom-level={level} data-undermap-layout={props.layer === 'below' ? mirror ? 'mirror' : 'classic' : undefined} data-dashboards={dashboards || undefined} data-todo-drag={props.todoDrag ? true : undefined} onPointerLeave={() => { setHovered(undefined); setHoveredEdge(undefined); }} data-zoom={viewport.zoom} data-level={level} data-resizing={Boolean(itemResize.preview)} data-focus={focus ?? ''} data-overview={overview} data-corner={props.mapCorner ?? 'projects'}
     onDragOver={event => {
       // A to-do row lands on the map even over an item's text; only other drops may belong to a field.
       const todo = !focus && props.onTodoDrop && event.dataTransfer.types.includes('application/x-crafting-todo-map');
@@ -1671,7 +1687,7 @@ function MapCanvas(props: ProjectMapProps) {
     const rect = container.current!.getBoundingClientRect(), position = screenToFlowPosition({ x: event.clientX, y: event.clientY });
     props.onCreate?.({ screen: { x: event.clientX - rect.left, y: event.clientY - rect.top }, position, projectId: containingProject(position, projects) });
   }} onKeyDownCapture={event => { setKeyboardFocused((event.target as HTMLElement).closest('.react-flow__node')?.getAttribute('data-id') ?? undefined); setFocusedEdge((event.target as HTMLElement).closest('.react-flow__edge')?.getAttribute('data-id') ?? undefined); if (viewGesture.current && event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); cancelViewGesture(); } else if (linkDrag && event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setLinkDrag(undefined); } else keyboard(event); }}
-    onClickCapture={event => { if (suppressClick.current) { suppressClick.current = false; event.preventDefault(); event.stopPropagation(); } }}
+    onClickCapture={event => { if (coffee.click(event)) { suppressClick.current = false; return; } if (suppressClick.current) { suppressClick.current = false; event.preventDefault(); event.stopPropagation(); } }}
     onPointerMove={event => {
       if (marqueeRef.current) {
         event.preventDefault(); event.stopPropagation();
@@ -1722,7 +1738,9 @@ function MapCanvas(props: ProjectMapProps) {
     }}
     onFocusCapture={event => { if (pointerFocus.current && !(event.target as Element).matches(':focus-visible')) return; setKeyboardFocused((event.target as HTMLElement).closest('.react-flow__node')?.getAttribute('data-id') ?? undefined); setFocusedEdge((event.target as HTMLElement).closest('.react-flow__edge')?.getAttribute('data-id') ?? undefined); }}
     onBlurCapture={event => { if (pointerFocus.current) { setKeyboardFocused(undefined); setFocusedEdge(undefined); return; } setKeyboardFocused((event.relatedTarget as HTMLElement | null)?.closest?.('.react-flow__node')?.getAttribute('data-id') ?? undefined); setFocusedEdge((event.relatedTarget as HTMLElement | null)?.closest?.('.react-flow__edge')?.getAttribute('data-id') ?? undefined); }}
+    {...coffee.handlers} data-coffee={coffee.cursor ? true : undefined}
     onPointerDownCapture={event => {
+      if (coffee.pointerDown(event)) return;
       if (event.button !== 0 || dropping) return;
       const target = event.target as HTMLElement;
       if (!focus && !document.querySelector(`.inline-editor:not(${OPEN_ALONGSIDE}),[role=dialog]:not(${OPEN_ALONGSIDE})`) && event.shiftKey && !target.closest('input,textarea,select,.terminal-host,.item-view,button,a,[contenteditable=true]')) {

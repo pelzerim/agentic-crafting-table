@@ -111,7 +111,7 @@ test('QUEUE-08: arming the first armed message while the agent already waits cou
   assert.equal(armedWhileWaiting(before, after, 'working'), undefined);
   assert.equal(armedWhileWaiting(after, edit(after, { operation: 'edit', id: after.messages[0].id, text: 'one!' }), 'idle'), undefined, 'it was already next');
   const ordered = edit(queueOf(['a', false], ['b', false]), { operation: 'order', sendInOrder: true });
-  assert.equal(armedWhileWaiting(queueOf(['a', false], ['b', false]), ordered, 'idle'), ordered.messages[0].id, 'turning Send in order on counts down too');
+  assert.equal(armedWhileWaiting(queueOf(['a', false], ['b', false]), ordered, 'idle'), ordered.messages[0].id, 'turning Automatically send on counts down too');
   const counting = startCountdown(after, after.messages[0].id, iso(start + 1000));
   const ended = running(turn('turn-ended', 3));
   const memory: SenderMemory = { sessionId: 's1', handled: 3, countdown: { messageId: after.messages[0].id, sequence: 3 } };
@@ -146,4 +146,24 @@ test('QUEUE-11: an item that takes over a session already past its start counts 
   assert.equal(decideSend(queue, 'idle', memory, adopted, start + 60_000), undefined);
   const fresh = observeSession(seen('old', [[running(turn('working', 3)), start]]), 'new', running(turn('ready', 1)), start + 1000);
   assert.equal(fresh.handled, 0, 'a session that has only said it is ready still counts from its start');
+});
+
+const marked = (queue: AgentMessages) => ({ ...queue, messages: queue.messages.map(message => ({ ...message, sendWithBackgroundWork: true as const })) });
+
+test('QUEUE-06, AGENT-HANDOFF-01: a message marked to go with background work goes at a turn end that still runs background work; an unmarked one waits; neither while asking or replaying an old turn end', () => {
+  const queue = queueOf(['note', true]), ended = running(turn('turn-ended', 5, 3));
+  let memory = seen('s1', [[running(turn('working', 4)), start]]);
+  memory = observeSession(memory, 's1', ended, start + 10_000);
+  const condition = agentCondition({ session: ended, onBox: false, goalActive: false });
+  assert.equal(condition, 'working');
+  assert.deepEqual(decideSend(marked(queue), condition, memory, ended, start + 10_000 + TURN_SETTLE_MS), { send: queue.messages[0].id, reason: 'turn', sequence: 5 });
+  assert.deepEqual(decideSend(marked(queue), condition, memory, ended, start + 10_000 + TURN_SETTLE_MS - 1), { wait: 1 }, 'the same settle');
+  assert.equal(decideSend(queue, condition, memory, ended, start + 20_000), undefined, 'unmarked: waits for a turn end without background work');
+  const asking = running(turn('asking', 6));
+  assert.equal(decideSend(marked(queue), agentCondition({ session: asking, onBox: false, goalActive: false }), observeSession(memory, 's1', asking, start + 30_000), asking, start + 60_000), undefined);
+  assert.equal(decideSend(marked(queue), condition, { ...memory, handled: 5 }, ended, start + 60_000), undefined, 'an old turn end is not replayed');
+  const fresh = seen('s2', [[ended, start]]);
+  assert.equal(decideSend(marked(queue), condition, fresh, ended, start + 60_000), undefined, 'a turn end from before this run is not replayed');
+  assert.equal(armedWhileWaiting(emptyAgentMessages(), marked(queue), condition, ended), queue.messages[0].id, 'queued while the agent already waits: counts down');
+  assert.equal(armedWhileWaiting(emptyAgentMessages(), queue, condition, ended), undefined);
 });

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { applyBackground } from './agent-background.ts';
 import type { BackgroundState } from './agent-background.ts';
+import { COFFEE_RUN_MS } from '../core/agent-coffee.ts';
 import { COMMAND_AFTER_MS, COMMAND_HOLD_MS, MOMENT_GAP_MS, agentScene, commandShowing, sceneChanges } from './agent-scene.ts';
 
 const working = { activity: 'working', attention: 'none' } as const, idle = { activity: 'idle', attention: 'none' } as const;
@@ -75,4 +76,12 @@ test('a helper that arrives walks in; a stumble or a bump is written at most onc
   assert.equal(sceneChanges({ ...node, moment: { kind: 'stumble' as const, at: 10_000 } }, scene, 10_000 + MOMENT_GAP_MS - 1, 'stumble'), undefined, 'a burst of failures is one stumble');
   assert.deepEqual(sceneChanges({ ...node, moment: { kind: 'stumble' as const, at: 10_000 } }, scene, 10_000 + MOMENT_GAP_MS, 'bump'), { moment: { kind: 'bump', at: 10_000 + MOMENT_GAP_MS } });
   assert.deepEqual(sceneChanges({ helpers: 2 }, scene, 20_000, 'stumble'), { helpers: 1, moment: { kind: 'leave', at: 20_000 } }, 'the helper leaving is the moment');
+});
+
+test('AGENT-COFFEE-01: a coffee is not written over for as long as the animal may run on it', () => {
+  const node = { helpers: 1, moment: { kind: 'coffee' as const, at: 10_000, along: .4 } };
+  const scene = { pose: undefined, helpers: 2, waiting: false, beside: 0, tasks: undefined, bell: false, pen: false };
+  assert.deepEqual(sceneChanges(node, scene, 10_000 + COFFEE_RUN_MS - 1), { helpers: 2 }, 'a helper that arrives does not end the run');
+  assert.deepEqual(sceneChanges(node, { ...scene, helpers: 1 }, 10_000 + COFFEE_RUN_MS - 1, 'stumble'), undefined);
+  assert.deepEqual(sceneChanges(node, scene, 10_000 + COFFEE_RUN_MS), { helpers: 2, moment: { kind: 'enter', at: 10_000 + COFFEE_RUN_MS } });
 });

@@ -95,7 +95,8 @@
 
 .react-flow__node.muted-member:not(.muted-peek) .working-mark,
 .react-flow__node.muted-member:not(.muted-peek) .working-mark>i,
-.react-flow__node.muted-member:not(.muted-peek) .working-mark>b::after {
+.react-flow__node.muted-member:not(.muted-peek) .working-mark>b::after,
+.react-flow__node.muted-member:not(.muted-peek) .working-mark>.box-wait {
   animation-play-state: paused;
 }
 

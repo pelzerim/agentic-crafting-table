@@ -4,7 +4,7 @@ import {
   AGENT_MESSAGES_COLLECTION, ASKING_SEND_QUESTION, GOAL_SEND_QUESTION, PARTLY_TYPED, agentMessageCounts, agentMessagesOperationSchema, applyAgentMessagesEdit, readAgentMessages,
   recoverInterruptedSends, sendFailed, sendFinished, sendNowRefusal, startCountdown, startSending,
 } from '../core/agent-messages.ts';
-import type { AgentCondition, AgentMessageFailure, AgentMessages, AgentMessagesView } from '../core/agent-messages.ts';
+import type { AgentCondition, AgentMessageFailure, AgentMessages, AgentMessagesOperation, AgentMessagesView } from '../core/agent-messages.ts';
 import { SUBMIT_DELAY_MS, messageInput } from '../session-runtime/prompt-input.ts';
 import type { SessionRecord, SessionSnapshot } from '../session-runtime/protocol.ts';
 import type { PluginStorage } from '../plugin-sdk/host.ts';
@@ -13,6 +13,7 @@ import { GOAL_PROVIDERS } from '../../src/agents/goal-text.ts';
 import { providerLabels } from '../../src/agents/display-names.ts';
 import { findById } from '../../src/graph/lookup.ts';
 import { isArchived } from '../../src/graph/archive.ts';
+import { AgentInterrupts, BEING_TOLD_NOTICE } from './agent-interrupts.ts';
 import { agentCondition, alreadyWaiting, armedWhileWaiting, decideSend, endedCountdowns, observeSession } from './agent-message-sender.ts';
 import type { SenderMemory, SessionSight } from './agent-message-sender.ts';
 
@@ -47,6 +48,7 @@ const standingOf = (state: WorkspaceState, nodeId: string, sessionId: string): S
   return !isArchived(node, state.nodes) && resource.data.sessionId === sessionId ? 'here' : 'away';
 };
 const NOT_HERE = 'ITEM_NOT_HERE';
+const QUEUE_OFF = 'The message queue is switched off in Settings → Agents. Switch it on to change or send messages.';
 /** Why a send failed, in plain words that say whether anything was typed (QUEUE-10). */
 function failureOf(error: unknown, typed: boolean): AgentMessageFailure {
   if (typed) return { reason: PARTLY_TYPED, typed: 'partly' };
@@ -72,6 +74,10 @@ export class AgentMessageQueues {
   private newId: () => string;
   private submitDelayMs: number;
   private readMs: number;
+  /** Held while a coffee or a moved subagent's note interrupts or types into an agent: its queue waits until it is released. */
+  private interrupts: AgentInterrupts;
+  /** Whether the person's message queue is on (Settings → Agents, `agentView.messageQueue`); off, only the table's own notes go. */
+  private enabled: () => boolean;
   private memory = new Map<string, SenderMemory>();
   private sending = new Map<string, Promise<void>>();
   /** Per session: the turn a message of any item was last sent on, and whether one is being typed, so two items that show
@@ -81,10 +87,14 @@ export class AgentMessageQueues {
   /** Items with a queue found gone, and when this run first found them so. */
   private missing = new Map<string, number>();
   constructor(storage: PluginStorage, control: { read(): Promise<WorkspaceState> }, runtime: Runtime,
-    options: { changed?: () => Promise<void>; now?: () => number; newId?: () => string; submitDelayMs?: number; readMs?: number } = {}) {
+    options: { changed?: () => Promise<void>; now?: () => number; newId?: () => string; submitDelayMs?: number; readMs?: number; interrupts?: AgentInterrupts; enabled?: () => boolean } = {}) {
     this.storage = storage; this.control = control; this.runtime = runtime; this.changed = options.changed ?? (async () => {});
     this.now = options.now ?? Date.now; this.newId = options.newId ?? randomUUID; this.submitDelayMs = options.submitDelayMs ?? SUBMIT_DELAY_MS;
-    this.readMs = options.readMs ?? SESSION_READ_MS;
+    this.readMs = options.readMs ?? SESSION_READ_MS; this.interrupts = options.interrupts ?? new AgentInterrupts(); this.enabled = options.enabled ?? (() => true);
+  }
+  /** Queues a note the table owes the agent, armed, marked as the table's own so it goes while the person's queue is off. */
+  async addFromTable(nodeId: string, text: string) {
+    await this.edit(nodeId, { operation: 'add', text, armed: true }, { fromTable: true, sendWithBackgroundWork: true });
   }
   /** A message left being typed when the service stopped is failed, maybe partly typed. */
   recover() {
@@ -95,7 +105,13 @@ export class AgentMessageQueues {
   }
   /** The `agent.messages` operation, for the person's window only. */
   async run(nodeId: string, input: unknown): Promise<AgentMessagesReply> {
-    const operation = agentMessagesOperationSchema.parse(input), agent = agentOf(await this.control.read(), nodeId);
+    const operation = agentMessagesOperationSchema.parse(input);
+    if (!this.enabled() && operation.operation !== 'list') throw new Error(QUEUE_OFF);
+    return this.edit(nodeId, operation);
+  }
+  /** `marks` are set on a message the edit adds, before anything decides when it goes: only the service sets them. */
+  private async edit(nodeId: string, operation: AgentMessagesOperation, marks?: { fromTable: true; sendWithBackgroundWork: true }): Promise<AgentMessagesReply> {
+    const agent = agentOf(await this.control.read(), nodeId);
     if (!agent) throw new Error('Queued messages are for Claude and Codex agent items.');
     const sight = await this.sight(agent.sessionId), memory = this.look(nodeId, agent, sight), condition = agentCondition({ session: sight, ...agent });
     const before = this.read(nodeId);
@@ -107,14 +123,16 @@ export class AgentMessageQueues {
       if (refusal) throw new Error(refusal);
       if (agent.archived) throw new Error('Restore this item before sending it a message.');
       if (this.sending.has(nodeId) || this.typingSessions.has(agent.sessionId ?? '')) throw new Error('Another message is being typed; wait until it is sent.');
+      if (this.interrupts.held(nodeId)) throw new Error(BEING_TOLD_NOTICE);
       if (condition === 'asking' && !agent.atPrompt && !operation.askingConfirmed) return { ...this.view(before, condition, memory, sight, agent), askingQuestion: ASKING_SEND_QUESTION(agent.name) };
       if (agent.goalActive && !operation.goalConfirmed) return { ...this.view(before, condition, memory, sight, agent), goalQuestion: GOAL_SEND_QUESTION(agent.name) };
       this.deliver(nodeId, message.id, agent.sessionId!, sight?.turn?.sequence ?? 0);
       return this.view(this.read(nodeId), condition, this.memory.get(nodeId), sight, agent);
     }
     let after = applyAgentMessagesEdit(before, operation, new Date(this.now()).toISOString(), this.newId);
+    if (marks) { const known = new Set(before.messages.map(message => message.id)); after = { ...after, messages: after.messages.map(message => known.has(message.id) ? message : { ...message, ...marks }) }; }
     const arming = operation.operation === 'arm' || (operation.operation === 'add' && operation.armed) || (operation.operation === 'order' && operation.sendInOrder);
-    const counting = arming ? armedWhileWaiting(before, after, condition) : undefined;
+    const counting = arming ? armedWhileWaiting(before, after, condition, sight) : undefined;
     if (counting) {
       after = startCountdown(after, counting, new Date(this.now()).toISOString());
       // The turn end the agent waits on is used by the countdown: Wait for next turn waits for a new one.
@@ -141,12 +159,21 @@ export class AgentMessageQueues {
       // A send that stopped without its outcome written (its item was gone meanwhile) is failed, maybe partly typed.
       const interrupted = this.sending.has(nodeId) ? undefined : recoverInterruptedSends(readAgentMessages(record.value));
       if (interrupted) { this.write(nodeId, interrupted); changed = true; }
-      const queue = interrupted ?? readAgentMessages(record.value), agent = agentOf(state, nodeId);
-      if (!agent || agent.archived || !queue.messages.length) continue;
+      const stored = interrupted ?? readAgentMessages(record.value), agent = agentOf(state, nodeId);
+      // While the person's queue is off its messages are held; only the table's own notes are considered.
+      const enabled = this.enabled();
+      // Switched off, a person's message counting down waits for a turn end again.
+      const counting = enabled ? [] : stored.messages.filter(message => !message.fromTable && message.sendAfter).map(message => message.id);
+      if (counting.length) { this.write(nodeId, counting.reduce((current, id) => applyAgentMessagesEdit(current, { operation: 'wait', id }, new Date(this.now()).toISOString(), this.newId), stored)); changed = true; continue; }
+      const queue = enabled ? stored : { ...stored, sendInOrder: false, messages: stored.messages.filter(message => message.fromTable) };
+      if (!agent || agent.archived || !stored.messages.length) continue;
       const sight = agent.sessionId ? listed.get(agent.sessionId) : undefined, memory = this.look(nodeId, agent, sight);
-      if (this.sending.has(nodeId) || this.typingSessions.has(agent.sessionId ?? '')) continue;
+      // A turn end that passes while the queue is off with nothing of the table's to send is spent: switching on sends
+      // nothing until the next one.
+      if (!queue.messages.length) { if (sight?.turn) this.memory.set(nodeId, { ...memory, handled: Math.max(memory.handled ?? 0, sight.turn.sequence) }); continue; }
+      if (this.sending.has(nodeId) || this.typingSessions.has(agent.sessionId ?? '') || this.interrupts.held(nodeId)) continue;
       const ended = endedCountdowns(queue, memory, sight);
-      if (ended.length) { this.write(nodeId, ended.reduce((current, id) => applyAgentMessagesEdit(current, { operation: 'wait', id }, new Date(this.now()).toISOString(), this.newId), queue)); changed = true; continue; }
+      if (ended.length) { this.write(nodeId, ended.reduce((current, id) => applyAgentMessagesEdit(current, { operation: 'wait', id }, new Date(this.now()).toISOString(), this.newId), stored)); changed = true; continue; }
       const used = this.sessionTurns.get(agent.sessionId ?? '');
       const decision = decideSend(queue, agentCondition({ session: sight, ...agent }), memory.handled !== undefined && used !== undefined ? { ...memory, handled: Math.max(memory.handled, used) } : memory, sight, this.now());
       if (decision && 'send' in decision) this.deliver(nodeId, decision.send, agent.sessionId!, decision.sequence);
@@ -158,10 +185,14 @@ export class AgentMessageQueues {
     const counts: Record<string, { count: number; armed: number }> = {};
     for (const record of this.storage.list(AGENT_MESSAGES_COLLECTION)) {
       const queue = readAgentMessages(record.value);
-      if (queue.messages.length) counts[record.key] = agentMessageCounts(queue);
+      // The person's messages only: a note the table owes the agent is not theirs to count.
+      const own = { ...queue, messages: queue.messages.filter(message => !message.fromTable) };
+      if (own.messages.length) counts[record.key] = agentMessageCounts(own);
     }
     return counts;
   }
+  /** Whether one of the item's queued messages is being typed into it now. */
+  isSending(nodeId: string) { return this.sending.has(nodeId); }
   /** Resolves when no message is being typed. */
   async settled() { while (this.sending.size) await Promise.allSettled([...this.sending.values()]); }
 
@@ -172,7 +203,8 @@ export class AgentMessageQueues {
     this.memory.set(nodeId, memory); return memory;
   }
   private view(queue: AgentMessages, condition: AgentCondition, memory: SenderMemory | undefined, sight: SessionSight | undefined, agent: Agent): AgentMessagesReply {
-    return { sendInOrder: queue.sendInOrder, messages: queue.messages, condition, alreadyWaiting: alreadyWaiting(condition, memory, sight), atPrompt: agent.atPrompt };
+    const background = sight?.turn?.signal === 'turn-ended' ? sight.turn.background : undefined;
+    return { sendInOrder: queue.sendInOrder, messages: queue.messages, condition, alreadyWaiting: alreadyWaiting(condition, memory, sight), atPrompt: agent.atPrompt, ...(background ? { backgroundWork: background } : {}) };
   }
   private async sight(sessionId: string | undefined): Promise<SessionSight | undefined> {
     if (!sessionId) return undefined;

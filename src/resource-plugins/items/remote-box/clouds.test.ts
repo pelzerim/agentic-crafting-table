@@ -49,3 +49,20 @@ test('BOX-MAP-06: the fallback arrangement keeps the rules; the looks thin a sto
   assert.ok(stopped.edge.length === 0 && stopped.fill.length > 0 && stopped.fill.length < cells.fill.length / 3);
   assert.ok(interrupted.fill.length === 0 && interrupted.edge.length > 0 && interrupted.edge.length < cells.edge.length);
 });
+
+test('BOX-MAP-08: a turning cloud is split left to right across its own width: the two parts make the whole, and the left part lies left of the right', () => {
+  for (const cloud of FALLBACK_CLOUDS) {
+    const cells = cloudCells(cloud as CloudSpec, 220, 84), all = [...cells.fill, ...cells.edge];
+    assert.deepEqual(cloudLookCells(cells, 'running', [0, 1]), cells);
+    assert.deepEqual(cloudLookCells(cells, 'running', [0, 0]), { fill: [], edge: [] });
+    for (const fraction of [0.1, 0.4, 0.7]) {
+      const left = cloudLookCells(cells, 'running', [0, fraction]), right = cloudLookCells(cells, 'running', [fraction, 1]);
+      assert.equal(left.fill.length + right.fill.length, cells.fill.length); assert.equal(left.edge.length + right.edge.length, cells.edge.length);
+      assert.ok(Math.max(...[...left.fill, ...left.edge].map(([x]) => x)) < Math.min(...[...right.fill, ...right.edge].map(([x]) => x)), `${fraction}`);
+      const share = (left.fill.length + left.edge.length) / all.length;
+      assert.ok(share > fraction - 0.25 && share < fraction + 0.25, `about ${fraction} of the cloud: ${share}`);
+    }
+    const stopped = cloudLookCells(cells, 'stopped'), half = cloudLookCells(cells, 'stopped', [0.5, 1]);
+    assert.ok(half.fill.every(cell => stopped.fill.some(other => other[0] === cell[0] && other[1] === cell[1])), 'a part keeps the look\'s own pattern');
+  }
+});

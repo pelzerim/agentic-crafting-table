@@ -18,7 +18,7 @@ const registry = createResourcePluginRegistry();
 const ask = (method: string, args: unknown, boxOf = placedOn) => boxCallerRequest(caller, method, args as never, state, boxOf, registry);
 
 test('H1: every MCP tool and every runtime operation is either allowed or denied for a box caller; anything new fails here until it is listed', async () => {
-  const server = createServiceMcpServer({ async call() { return {} as never; } }, { agentNodeId: 'own' });
+  const server = createServiceMcpServer({ async call() { return {} as never; } }, { agentNodeId: 'own' }, { subagentTools: true });
   const client = new Client({ name: 'enumerate', version: '1' }), [a, b] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(b), client.connect(a)]);
   const tools = (await client.listTools()).tools.map(tool => tool.name); await client.close();

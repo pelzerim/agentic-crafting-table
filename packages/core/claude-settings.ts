@@ -12,3 +12,14 @@ export function claudePermissionSettings(settings: { autoMode: boolean; argument
   }
   return { mode: override || (settings.autoMode ? 'auto' : 'default'), override, arguments: args };
 }
+
+/** Claude Code's permission modes, strictest first: plan does nothing, dontAsk refuses what is not allowed already,
+ * default asks, acceptEdits takes edits, auto lets a classifier decide, bypassPermissions asks nothing. */
+export const PERMISSION_MODES = ['plan', 'dontAsk', 'default', 'acceptEdits', 'auto', 'bypassPermissions'] as const;
+export type PermissionMode = typeof PERMISSION_MODES[number];
+export const isPermissionMode = (value: unknown): value is PermissionMode => (PERMISSION_MODES as readonly unknown[]).includes(value);
+/** The stricter of two modes; an unknown second one changes nothing. */
+export function stricterPermissionMode(mode: string, other: string | undefined) {
+  if (!isPermissionMode(other)) return mode;
+  return isPermissionMode(mode) && PERMISSION_MODES.indexOf(mode) <= PERMISSION_MODES.indexOf(other) ? mode : other;
+}

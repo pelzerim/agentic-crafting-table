@@ -121,6 +121,83 @@ default. The rule and its settings switch are SETTINGS-SNAP-GRID.
 context menu; off by default. The rule and its settings switch are
 SETTINGS-GROUND-RING.
 
+**AGENT-COFFEE-01 — A coffee for a working agent.** While Ctrl and Alt are both held, without
+Cmd (Meta) and without Shift, the pointer over the map area is a steaming cup. AltGr is not the
+gesture (on Windows and Linux it reports Ctrl and Alt; `getModifierState('AltGraph')` says so).
+The cup goes away when either key is released, when the window loses focus, and while an item
+view is open or a dialog, a menu or a text field (a terminal included) has the focus. It needs no
+setting: nothing shows unless both keys are held.
+
+- **The pour.** With the cup held, a click on an agent's card pours it. On macOS a Ctrl+click
+  arrives as a context menu event rather than a click: with the gesture held that event is the
+  pour too, and no menu opens (no item menu, ground menu or radial menu, MAP-31), nor do rail
+  sheets close. On other systems a right click with the cup held opens no menu and pours nothing.
+  Only a still click pours: the press began with the cup held and was released within 4 px of
+  where it began, so the end of a drag pours nothing. While the cup is held a click on any card
+  never opens, selects, flies to or renames it, and a press starts no drag or selection.
+- **The pointer.** Three 12×12 pixel glyphs (`coffee-steaming`, `coffee-tipped`, `coffee-empty`),
+  drawn as a cursor image at 2 px a pixel inside a 1 px outline so it reads on light and dark
+  ground, with its hotspot at the cup's lip: the steaming cup while held; the tipped cup for
+  300 ms when a coffee was served; then the same cup empty, without steam or coffee, until the
+  next one may go 5 seconds later, when it steams again. While the cup is empty a click pours
+  nothing. The cursor is built in code from the token values of `--act-working-sheep` (the cup),
+  `--act-working-coffee` (the coffee) and `--act-paper-ink` (the outline), read for the current
+  theme.
+- **Who gets coffee.** A Claude agent item (local or on a remote box) on the map that is working
+  on a turn: its session's last turn signal is working, or, on a supervisor that records no turns,
+  the item says it works. A turn that ended with background work still running is not working
+  here: the agent sits at its prompt. A goal does not change this. Escape is not known to
+  interrupt a Codex turn the way it does Claude's, so Codex is not served: “A coffee does not
+  reach Codex yet.”
+  Not served, each with a notice through the app's ordinary notice (never amber): an agent that is
+  not working, or whose session is starting or has ended, “Claude is not working; it needs no
+  coffee.”; an agent asking the person something or waiting for a permission (its last turn signal
+  is a question, or the item needs input), since Escape would answer its question, “Claude is
+  asking you something; answer it first.”; an agent the person typed to less than 10 seconds ago
+  and after its turn began (the prompt that started the turn does not count), since what stands in
+  its input would be sent with the coffee, “You typed to Claude a moment ago;
+  send or clear that first.”; an agent whose box is not connected, “Claude cannot be reached: its
+  box is not connected.”; an agent whose session does not take the Escape, “Claude cannot be
+  reached; it got no coffee.”, and its card shows no coffee. Served nothing, without a word, and the cup stays full:
+  anything in the Undermap or the archive, a muted project's members, and every item that is not
+  an agent. One coffee per agent every 5 seconds; a second inside that is ignored (the empty cup
+  says why).
+- **What it does.** One operation, `agent.hurry`, for the person's window only: human-only for
+  agents and refused to MCP, to callers other than the window and to a box's agents
+  (BOX-MCP-04). It takes the node id and where across the card the coffee was poured. It sends
+  Escape to the agent's session through the session input the queued messages use (QUEUE-09),
+  writes the coffee as the item's moment (AGENT-07e) once the Escape was taken, waits until the
+  agent is back at its prompt as the queue's sender reads it (its turn ended, ready or failed), at
+  most 3 seconds, and then types the prompt and Enter as a queued message is typed, exactly: “This
+  is taking too long. Please speed this up.” If the agent does not say it is ready in time, the
+  prompt is still typed once. An agent that is seen asking something, starting or stopped after
+  its Escape is typed nothing: Enter would answer its question or go nowhere. The agent's queued messages are left alone: an armed one still goes at the next turn end.
+- **The menu entry.** The item menu of a Claude agent on the map offers **Make it go faster**
+  among the agent's own actions, after Open and Connect to… and before Settings, with the cup's
+  glyph; it is listed under Settings → Items for agent sessions and can be moved or hidden there
+  (MAP-27). While the agent is not working, is asking something or had a coffee less than 5
+  seconds ago, the entry is shown disabled with the reason as its tooltip (“Claude had a coffee a
+  moment ago.” for the last). Choosing it pours at the place along the card where the menu was
+  opened and does the same as the gesture; when the agent's session says otherwise than its item
+  did, the refusal's notice is shown. Codex agents have no such entry. The radial menu
+  (MAP-31) lists the ground's entries only, so it gains nothing.
+- **On the card.** The coffee is one more moment of the Working mark (`moment: coffee` with
+  `along`, 0 at the card's left edge and 1 at its right). At the pour's place a stain of
+  `--act-working-coffee` with a `--act-working-coffee-edge` rim appears on the card, grows for
+  half a second, then shrinks and sinks over 0.9 s into the bottom edge with a few drips; from a
+  second after the pour the grass below it is tinted coffee, the tint running outward both ways
+  along the edge at 60 px a second, a 28 px band with its lighter edge in front that fades behind
+  itself. When the tint reaches the item's own animal, that animal runs its paddock at three times
+  its pace, its leg and facing in step, with two small speed marks behind it, until the agent's
+  turn ends or 20 seconds after the pour, whichever comes first. Helpers' animals keep their pace.
+  The stain is drawn over the card without changing its layout, hit area or text. A card with no
+  room for an animal (the glint variant) or a far-zoom icon gets no stain and no run, nor does a
+  card whose own animal shows a pose rather than grazing. In the Undermap, with reduced motion and
+  under a mute cover nothing is drawn. While its run may last (20 seconds) the coffee is not
+  replaced by another moment.
+- **Where it is listed.** The Controls card lists “Give a working agent a coffee · Ctrl+Alt+click”
+  under Map.
+
 **MAP-32 — Off-screen attention.** An optional reminder, off by default; its settings switch
 is SETTINGS-OFFSCREEN-ATTENTION. Each item that counts in Needs me (STATE-02) with no part
 inside the view raises a solid circle 18 px across on the edge of the view, in the frame's amber
@@ -382,7 +459,8 @@ purple toward Undermap, green back toward the map.
 **MAP-21 — Tool rail and GitHub inbox.** The rail is the one origin of every
 workspace menu: a vertical, Minecraft-style hotbar at the left edge whose
 fixed slots are, top to bottom, **Needs me**, To-dos, Reminders (MAP-REMINDERS), the
-GitHub inbox, Undermap and, below a divider, **Actions** (STANDUP-01) and **Settings**. Tab walks them in that order; each names itself with its
+GitHub inbox, Undermap and, below a divider, **Actions** (STANDUP-01) and **Settings**. In season, with the Advent
+calendar on, one seasonal slot follows Settings as the last (ADVENT-C1); otherwise there is none and no gap. Tab walks them in that order; each names itself with its
 key in a pixel tooltip on its right, shown at once on hover or focus and gone while
 that tool's sheet or dialog is open, so it is readable before hover opens the sheet. Nothing actionable sits top right any more: that
 corner holds only the connection status, which is empty while connected (STATE-02).
@@ -635,7 +713,7 @@ fields, terminals, menus and modal dialogs; rail sheets keep them. The number ke
 count the hotbar slots from the top and act as a click on that slot: **1** Needs me,
 **2** to-dos, **3** GitHub inbox, **4** Undermap, **5** Settings. They are derived
 from the rail's slot list (`rail-slots.ts`), so a slot added there takes the next
-number (nine at most; **0** resets zoom). **N** and **,** still act on the Needs me
+number (nine at most; **0** resets zoom). The seasonal Advent slot is not in that list and has no number key. **N** and **,** still act on the Needs me
 and Settings slots. **T** toggles the
 to-do list, **U** travels to Undermap and back, **/** focuses the Undermap's find field while below (MAP-18), **⌘K** opens the command menu (MAP-34), **+ / − / 0** zoom in,
 out and to 100%, and **?** opens a Controls card that lists every
@@ -1370,12 +1448,13 @@ same sprites.
 | A helper started (E2) | A sheep walks in from the right | `moment: enter` | SubagentStart, or the helper count rose |
 | A tool failed (I1) | The sheep stumbles once and carries on | `moment: stumble` | PostToolUseFailure |
 | A tool was denied (J1) | The sheep walks into a fence and bounces back | `moment: bump` | PermissionDenied |
+| A coffee (AGENT-COFFEE-01) | A stain sinks into the edge, the grass carries it, and the sheep runs at three times its pace | `moment: coffee` | The person gave the agent a coffee |
 | Tasks done (K1) | One flower per finished task at the right end; the newest opens | `tasks: { done, total }` | TaskCreated, TaskCompleted |
 | Another model (L1) | The sheep wears a small bell | `bell` | PostModelSwitch |
 | In a worktree (M1) | The sheep grazes inside a small fenced pen | `pen` | The session's working directory is a Claude worktree |
 
-When several apply, the item's own sheep shows the first of gate, asking, fallen, shearing,
-command, asleep, grazing; ended and the pinwheel apply only when none of those does and
+When several apply, the item's own sheep shows the first of gate, asking, fallen, a box's wait
+(BOX-MAP-08), shearing, command, asleep, grazing; ended and the pinwheel apply only when none of those does and
 the item is not working. The pinwheel, the flowers, the bell and the pen compose with the
 pose where a sheep stands or walks; the moments play once on a grazing card. Only the item's
 own sheep, the first paddock, changes; the helpers' sheep graze. Amber is used for the gate
@@ -1417,7 +1496,9 @@ sheep's. A raccoon needs a 50 px paddock instead of 44 px, so a card fits fewer 
 Sheep chosen every number above is unchanged. **Helpers** (Kits / Same size, default Kits,
 `workingMark.helpers`) is shown only while Raccoon is chosen: kits are 7×4, so a helper's
 paddock has two more places to stand. Reduced motion and Undermap show each raccoon pose's
-resting frame as they do the sheep's.
+resting frame as they do the sheep's. **Show a box's waits on the card's edge** (`workingMark.boxWaits`,
+**on by default**, saved only once switched off) draws an agent's box's waits with the chosen animal on
+the card's edge and in the opened agent (BOX-MAP-08); off, cards, clouds and the view are as without it.
 Agents/terminals show a very short activity summary. Reduced-motion
 preferences retain the still tufts and sheep and other working cues but disable motion
 and shorten/skip camera transitions. Keyboard focus and action alternatives must
@@ -1525,12 +1606,15 @@ season, so each December starts closed. The date comes from an injectable clock:
 unless it pins a day with `ACT_TEST_ADVENT_DATE=YYYY-MM-DD`, so screenshots do not depend on the month they run in. The calendar notices a new local day at midnight and when the window comes back or the system wakes (ADVENT-G9).
 
 **ADVENT-03 — The calendar on screen.** As ADVENT-C1 … C5 in [the Advent calendar document](advent-calendar.md): while the
-calendar is on and in season, the latest closed door stands at the top right of the map as a 16×16 pixel present with its
-number, `+n closed` beside it and **Disable Advent Calendar** under it (a toast with Undo); a click lifts the lid in four
-steps over 0.7 s, opens the door and shows the calendar sheet (the 24 doors, the selected gift with On / Turn off / Settings
-or Start / Later, and the earlier doors still closed); when every available door is open an opened present opens the sheet.
-The map's right-click menu has **Christmas** with a tick per opened gift marked for it and **Open Advent Calendar**. The
-calendar does not show on the Undermap or while an item is open; the bottom left is kept for the wreath.
+calendar is on and in season, the tool rail ends in one more slot, after Settings and without a number key, holding a closed
+16×16 pixel present with the latest closed door's number (none once every door is open) and a neutral count mark for the
+earlier doors still closed; its tooltip reads `Advent Calendar · door n[, m earlier doors closed]`. A click opens the door and at
+once shows the calendar sheet beside the rail (the 24 doors, the selected gift with On / Turn off / Settings or Start / Later, and
+the earlier doors still closed). The lid follows the sheet: it lifts in four steps over 0.7 s as the sheet opens, from the
+slot or the map menu, stays up while it shows, and comes down when it closes. The slot shows wherever the rail does, also on the Undermap and while an item is open, and docks with it. Only
+Settings → Advent Calendar switches the calendar off. The map's right-click menu has **Christmas** with a tick per opened gift
+marked for it and **Open Advent Calendar**, which shows the sheet at the slot. Nothing of the calendar sits at the top right
+of the map; the bottom left is kept for the wreath.
 
 **ADVENT-04 — Starting a gift.** An activity's **Start** runs the gift through its entry in the renderer's gift registry
 (`ADVENT_GIFT_MODULES`): its own start, or the shared gift window (ADVENT-G7). An activity without either shows no Start and
@@ -2330,9 +2414,38 @@ while some are armed, "n next" with the hourglass in the pending tone, or "n hel
 faint ink while a hold (QUEUE-07) applies. The Session menu has **Queued messages…**
 after Goal…, which opens the same editor.
 
-**QUEUE-03 — The editor.** A non-modal popover anchored to the corner button, 420 px wide
+- **Tooltips in the gutter.** Every button in the gutter (this one, the subagents button of
+  AGENT-HANDOFF-01, and any added later) shows its tooltip the moment the pointer is over it
+  and on keyboard focus, with no delay; it hides on leave, on press, on Escape (which then does
+  nothing else) and while the button's popover is open, and it stays while the pointer moves
+  from the button onto it. One shown by hover alone also goes at any key pressed anywhere in
+  the window; the key still reaches whatever has the focus, the terminal too. It is the gutter's own, drawn above the button in the raised
+  surface's tokens, starting at the button and shifted left as far as needed to stay 8 px
+  inside the view, and the buttons have no native `title`, so two tooltips never
+  show; `aria-label` stays the accessible name. Text, one line: “Queued messages”, or
+  “Queued messages · 2 waiting, 1 goes when Claude finishes” (“n held” while a hold applies).
+- **Switching it off.** Settings → Agents → In the agent's view → **Message queue**
+  (`agentView.messageQueue`, on by default, saved only once switched off): “Write messages for
+  later; they are sent when the agent finishes.” Off: the corner button, the editor, the
+  Session menu entry and the card mark (QUEUE-13, whose `agentMessagesOnCards` is then without
+  effect) are not shown. The person's messages are kept and held: none is sent while it is
+  off, the service refuses every change to them (add, edit, arm, send, remove, order) with
+  “The message queue is switched off in Settings → Agents. Switch it on to change or send
+  messages.”, a countdown under way is cancelled (the message waits for a turn end again), and
+  the row says how many of the person's messages wait (“3 messages are waiting and stay
+  held.”). A note the table itself owes an agent (a moved subagent's, AGENT-HANDOFF-01) is
+  marked as the table's (`fromTable`), is not counted as the person's (here or on cards) and
+  still goes. A turn end that passes while it is off is spent, so switching on sends nothing
+  by itself: the next turn end sends as before. The gutter is drawn while a feature that
+  applies to the view is on: the queue for Claude and Codex agents, Subagents for a local
+  Claude agent, whose button stays, dimmed, while it has no subagents, so the gutter does not
+  come and go with the list. With neither (both off, or a view that has neither) it is absent
+  and the terminal takes its 26 px, resized to its new rows. A switch applies to open views at
+  once.
+
+**QUEUE-03 — The editor.** A non-modal popover anchored to the corner button, 460 px wide
 and at most 420 px tall, growing upward. The terminal keeps its size. Its header shows the
-`queue` glyph, "Queued for Claude" (the agent's name), the count, the **Send in order**
+`queue` glyph, "Queued for Claude" (the agent's name), the count, the **Automatically send**
 switch (QUEUE-06) and a close button. Below are a banner while a hold applies, the list
 and a composer. A row shows the text (three lines, then cut), a grip, a cue line and its
 actions: **Send now**, **When finished** (pressed while armed; pressing it again disarms)
@@ -2370,15 +2483,21 @@ The row of the next one says "Next, when Claude finishes this turn" (or "when Cl
 finishes" while it is already idle); later ones say their place, "2nd in line, one per
 turn".
 
-**QUEUE-06 — Finished, and Send in order.** Finished is the turn signal the goal loop
+**QUEUE-06 — Finished, and Automatically send.** Finished is the turn signal the goal loop
 uses, from one source in the session supervisor: a Claude turn end (the Stop hook) or a
 new Codex completion, and, after a start or a Resume, the agent saying it is ready (its
 SessionStart, or Codex's ready). A turn end that still reports the agent's own background
 work running (shells, subagents, workflows) is not finished: the turn that work wakes is
-waited for, however long that work runs. A failed turn (StopFailure) is not finished:
+waited for, however long that work runs, and the armed message is held (QUEUE-07). One
+exception: a message the service marks to go with background work (`sendWithBackgroundWork`,
+only ever set by the service, on a moved subagent's note, AGENT-HANDOFF-01) treats such a
+turn end as finished, with the same settle and quiet times, never while the agent asks, starts
+or is stopped, never while another message is being typed, and never on a turn end from
+before this run or one already used; queued while the agent already waits at such a turn end,
+it counts down (QUEUE-08) and goes. A failed turn (StopFailure) is not finished:
 armed messages wait for the next turn end, and Send now works. The send waits 1.5 seconds after the signal was seen, and 10 seconds after the
 person last typed in that terminal, so the table's text never mixes into a half-typed line;
-any newer signal in that time decides again. **Send in order** in the editor header, off
+any newer signal in that time decides again. **Automatically send** in the editor header, off
 by default and kept per item, treats every unsent message as armed, also ones added later;
 turning it off leaves the messages that were armed on their own armed.
 
@@ -2393,7 +2512,9 @@ on another supervisor after the item moved between this computer and a box, whic
 acts on any more); the session is not
 running: "Session stopped. Resume to send; the first armed message goes when Claude is
 ready."; or the agent runs on a box this computer cannot reach: "Box disconnected. Armed
-messages wait and send after it reconnects and Claude ends a turn." A held message stays
+messages wait and send after it reconnects and Claude ends a turn."; or its last turn end
+reported background work still running (QUEUE-06): "Goes when Claude's background work ends ·
+3 running". A held message stays
 armed and its row says "Armed · held"; nothing is marked failed for a hold. Keys the person
 types while the agent asks never end that hold by themselves (a digit can be part of a
 free-text answer): it ends with the agent's next turn signal. After a box
@@ -2401,7 +2522,7 @@ reconnects, a turn end the supervisor recorded while it was away counts once, as
 turn end does.
 
 **QUEUE-08 — Armed while the agent already waits.** Arming the first armed message (or
-turning Send in order on) while the agent is idle, has finished a turn and nothing holds
+turning Automatically send on) while the agent is idle, has finished a turn and nothing holds
 counts down three seconds instead of waiting for a turn that may never come: "Claude is
 already waiting · sending in 3", with **Wait for next turn**, which keeps it armed for the
 next turn end instead. The countdown belongs to the running app: after a restart it never
@@ -2659,8 +2780,10 @@ transport pass through without knowing the item's type:
   indicators); otherwise it is refused with “This changed elsewhere while you were acting
   on it.” Every refused stale command is recorded in the workspace's
   `revision_conflicts` table (last 1000) with the commits that landed in between.
-- `moment`: `{ kind, at }` with kind `stumble`, `bump`, `enter` or `leave`. A one-shot: the
-  map plays it once when `at` is now, and nothing clears it.
+- `moment`: `{ kind, at }` with kind `stumble`, `bump`, `enter`, `leave` or `coffee`; a
+  coffee also carries `along` (0–1, where across the card it was poured, AGENT-COFFEE-01). A
+  one-shot: the map plays it once when `at` is now, and nothing clears it. No other moment is
+  written over a coffee for 20 seconds.
 
 For a Claude session the service derives all of it after every hook and on the settle
 pass, and writes one `node.update` only when a value differs; a burst of tool hooks writes
@@ -2678,6 +2801,199 @@ session removes it. Hooks forward ids, counts and flags only: no tool input, err
 task subject or path leaves the session. WorktreeCreate is not registered, because Claude
 Code lets that hook replace how a worktree is made. Codex sessions get `asking`, `fallen`
 and `ended` from their native status and nothing else.
+
+**AGENT-HANDOFF-01 — Move a subagent to the map.** A Claude agent's subagent whose work
+grew can become an agent of its own on the map. Claude Code cannot open a subagent's
+conversation as a session, so this is a hand-off: the table starts a new agent whose first
+prompt it builds from the subagent's transcript, and the main agent learns that the work
+moved. Nothing new is drawn on the map: the new agent is an ordinary agent card, and the
+parent loses a helper when its subagent ends, as AGENT-07d counts it. The settings that switch
+it are under “Where the person finds it”.
+
+- **What it reads.** A subagent's conversation is
+  `projects/<project>/<sessionId>/subagents/agent-<agentId>.jsonl` in Claude's folder
+  (`CLAUDE_CONFIG_DIR`, otherwise `~/.claude`), with `agent-<agentId>.meta.json` beside it
+  (`agentType`, `description`, `model`, `requestShape`, `worktreePath`, `worktreeBranch`). Once
+  the session's own transcript has been found, only that project's subagents folder is read.
+  At most 20 MB of a transcript is read: a longer one is read from its end, and its first
+  lines, up to half that bound, for the task; the task is only ever the first user message.
+  Only the service reads these files.
+- **Running or finished, foreground or background.** A subagent (a teammate too) is finished
+  only when that is known: a stop was seen for it (its SubagentStop, or its task left the
+  session's list of background tasks) or the parent's own session has ended; its time is when
+  its transcript was last written. It runs when it is an open background task of the session
+  (matched by its agent id, or by name for a teammate), when a hook of its own agent id arrived
+  within the two-hour stale limit (kept also after the main turn ended), or when its transcript
+  was written in the last 10 minutes. Anything else is listed as “may still be running” with the
+  running ones and moved as a running one: no Escape and the careful ending of the prompt.
+  Only a subagent known to run in the foreground of the active main turn is ended with Escape:
+  its own hooks seen in the last 10 minutes without its SubagentStop (inside a tool call, until
+  the stale limit); the same rule counts the foreground subagents before an Escape. It runs in
+  the background when the session lists it as a task or its meta file says
+  `requestShape: background`. A subagent started with a name
+  in the background is an in-process teammate (`agent-a<name>-<hex>.jsonl`; its meta file
+  adds `name`, `taskKind: in_process_teammate`, `spawnedAgentType` and its own
+  `permissionMode`). It is listed and moved like any other: it runs while the session lists
+  its teammate task without an end (or by the rules above), it is a background one, so its
+  main agent gets no Escape and the note goes through the queue, and the note names it by its
+  description and its name (“The subagent "<description>" (<name>, <agentId>) was moved …”)
+  so the main agent can stop it by name. The type a subagent runs as is `spawnedAgentType`
+  when the meta file has it, otherwise `agentType` unless that is only its name: a
+  teammate's name never goes to `--agent`.
+- **Where the person finds it.** The item menu of a Claude agent on the map (after Give it a
+  coffee) and the Session menu of its opened view offer **Move a subagent to the map**, with a
+  submenu (in the Session menu, rows below the entry) of its subagents, at most 12: those
+  running, newest first, each an entry of its own, then one entry “Finished · N” for those
+  that finished. The item menu's component has one submenu level, so picking “Finished · N”
+  shows the finished ones in the submenu's place behind a Back entry (Right opens, Left goes
+  back), as its confirmation steps replace an entry; the Session menu opens them as rows below
+  that entry. Each row is the subagent's
+  description cut at 60 characters and “running” or “finished <time>” (the time of day; the
+  date too for an earlier day). The item menu reads the list before it opens (waiting at most
+  0.8 s, then opening without the entry), so the entry never appears in an open menu. The
+  opened view's bottom gutter also has a button beside the queue's (QUEUE-02): the 12×12 glyph
+  `subagent-out`, a figure stepping out of a box, and how many subagents run, dim while none
+  does; its name is “Subagents: N running”, its tooltip “Move a subagent to the map”. It opens a
+  popover anchored to it in the queue popover's pattern (non-modal, growing upward, Escape
+  closes it and not the view, one of the two open at a time) with the running subagents as
+  rows, each with **Move to the map**, and below them one row “Finished · N”, closed each time
+  the popover opens, which opens on a click, Enter, Space or Right and closes on Left or a
+  second click to show the finished ones with their times and the same button. With none
+  running, the line “No subagent is running.” stands above that row. The MCP tool
+  `workspace_subagents` still lists both, each marked running or finished. Without subagents the menu entries are not shown; the gutter
+  button stays, dimmed, while the feature is on (QUEUE-02), and its popover then says “No
+  subagent is running.” The button's number and its name (“Subagents: 1 running”) count only the
+  subagents known to run; its tooltip also names those that may still be running and, while
+  none is known to run, the finished ones: “Subagents · 1 running”, “Subagents · 1 running, 1
+  may still be running”, “Subagents · none running, 1 may still be running, 2 finished” or
+  “Subagents · none”. A row reads “running”, “may still be running” or “finished <time>”. Settings → Agents → In the agent's view → **Subagents** (`agentView.subagents`, on
+  by default, saved only once switched off): “Move a subagent to the map as its own agent.”
+  Off: no gutter button, no entry in the item menu or the Session menu, and `agent.subagents`
+  lists nothing and moves nothing. Under it, only while it is on, **Agents may move their own
+  subagents** (`agentView.agentsMoveSubagents`, on by default): “Lets an agent do this through
+  its tools, at most 3 an hour.” Off, or with Subagents off, the two MCP tools stay listed and
+  answer “Moving subagents to the map is switched off in Settings → Agents → In the agent's
+  view.” Not offered
+  for Codex agents, for agents on a box (their transcripts are on the box), or in the Undermap
+  or the archive.
+- **The person's operation.** `agent.subagents`, human-only and for the person's window only,
+  refused to agents, MCP and a box's agents as `agent.hurry` is. `list` returns the rows;
+  `move` takes the parent's node id and the subagent's agent id and answers once the outcome
+  is known: the new agent started or not, and the main agent told or not. A meta file or
+  transcript that is missing or unreadable, an id that is not one of the parent's subagents,
+  a main agent that is asking the person something or cannot be reached, or (for a foreground
+  subagent) one the person typed to a moment ago: nothing is started or typed, and a notice
+  says so plainly. While a coffee (AGENT-COFFEE-01) is being given to the same agent, and the
+  other way round, the second is refused: “Claude is being told something else; try again in a
+  moment.” One lock per agent item covers both, from the first look to the last key, and is
+  released on every path, also when writing the coffee's moment fails. While it is held, the
+  agent's queued messages (QUEUE-09) type nothing into it; an armed message goes once it is
+  released. Every wait in a move is bounded: each call to a session gives up after 10 seconds,
+  the wait for the new agent's start after 15, the wait for the prompt after 3, and the
+  request's abort ends the waiting; a move is answered within 60 seconds. While it waits, the
+  view's row shows “Moving…” and the rows are disabled; a move that went ahead with a caveat
+  says it as a status line, a refusal as an error.
+- **The new agent.** A Claude agent item beside the parent: same project, asked for 260 to
+  its right and moved on by the map until nothing overlaps, linked from the parent with the
+  ordinary context link, titled with the subagent's description. Its folder is the
+  subagent's worktree when the meta file names one that still exists, otherwise the parent's
+  folder; its model is the subagent's (the parent's when it inherited). It is started with
+  `--agent <type>` when the installed Claude's help lists `--agent` and the type is one the
+  Claude Code docs say it takes: a custom or plugin agent (`plugin:name`) or `Explore`;
+  `general-purpose` and the other built-ins are not, and their role is stated in the prompt.
+  Its resumes keep the type. It starts on the parent agent's permission mode as that session
+  runs now (the mode its last main-thread hook reported in `permission_mode`, otherwise the
+  one it was launched on, kept no looser than the mode the parent itself started on), or the
+  subagent's own `permissionMode` from its meta file where that is stricter still, whenever
+  that is stricter than the mode Settings give new agents, and never on a looser one. The mode
+  it started on is saved on its item (`startedPermissionMode`) and every resume and restore
+  starts it on the stricter of that and the current setting, so it never runs looser than it
+  started; strictest first: `plan`, `dontAsk`, `default`, `acceptEdits`,
+  `auto`, `bypassPermissions`. A subagent whose type limits its tools (any type but
+  `general-purpose` and a fork) or whose type is unknown (a named one whose meta file names no
+  `spawnedAgentType`) and is not started as that type with `--agent` may lose those limits: a move the person starts goes ahead and says “It starts with the main agent's
+  permissions; the subagent's own tool limits do not carry over.”; a move an agent starts is
+  refused with “Ask the person to move this one: its tool limits cannot be carried over.” A
+  new agent that does not start (its launch fails, or its session
+  ends before its SessionStart) is removed from the map with its link, and the person is told;
+  the main agent is told nothing.
+- **Its first prompt.** Built by the table without a model call, at most 24,000 characters:
+  a paragraph saying it continues work that began as a subagent of another session, is now
+  its own session the person talks to directly, and must not start over; **The task it was
+  given**, the subagent's first user message verbatim, cut at 8,000 characters; **Where it
+  stood**, its last three assistant texts, newest last, each cut at 2,000; **What it
+  touched**, the files its Write, Edit and NotebookEdit calls named, de-duplicated, the 60
+  most recent, how many commands it ran, its worktree and branch; **Its full transcript**, the
+  file's path and to read it for detail. The new agent is told to read that raw transcript,
+  which holds the subagent's tool output that the main agent only saw summarised. A running subagent's prompt ends “An earlier run of
+  this work may still be finishing. Check the state of the files before changing them. Then
+  continue with the next step.”, a finished one's “Say in three lines where the work stands,
+  then wait.” Text from the transcript loses `<system-reminder>` blocks, terminal escapes,
+  control characters, bidirectional overrides and zero-width characters, and each quoted part
+  (the task, each last message) sits in a fenced block marked with a random word and longer
+  than any run of backticks inside it, so nothing in it can close the fence or read as one of
+  the prompt's own headings. Over the limit, fewer files are listed first, then the task is cut
+  further. As with every host-built launch, the prompt is written to the launch's plan file and
+  passed to Claude as an argument.
+- **The note and its order (the person's move).** The new agent is started first; the main
+  agent is told only once it started (its SessionStart, or still running after 15 seconds).
+  Until then the note is owed in host storage beside the queue's, with the parent, the
+  subagent and the new item; a service that restarts in between queues each owed note as an
+  armed message, or, when the new agent never started, removes its item and gives no note.
+  The record is removed only after the note was typed or queued, so a restart at exactly that
+  instant can give the note twice. The note, exactly: “The subagent "<description>" (<agentId>) was moved
+  to its own agent on the map. Do not wait for it, do not redo or continue its work, and stop
+  it if it is still running. Its results will come from that agent.” For the one subagent
+  running in the foreground, the main agent is checked again right before the Escape: still
+  that subagent's only foreground subagent, its turn working, and nothing typed by the person
+  during the turn. Then it gets Escape, which ends the subagent with its turn, and the note is
+  typed once it is back at its prompt, at most 3 seconds later, as a coffee's prompt is. Seen
+  asking, starting or stopped after the Escape, or typed to, it gets the note as an armed
+  queued message instead, and so does one that failed the check before the Escape. Escape
+  stops every foreground subagent of the turn, so with more than one running in the
+  foreground no Escape is sent: the note is queued, armed, and the answer says the subagent
+  keeps running until the main agent's turn ends. A main agent with no turn running (its last
+  signal ready, a failed turn, or a turn end with or without background work, and not asking,
+  starting or stopped) is typed the note at once, as a queued message is typed and without an
+  Escape, after the same checks: still the item's session, still at rest, the person not typing
+  in the last 10 seconds, no queued message being typed; when one fails the note is queued
+  instead. In every other case (a turn running that is not interrupted: a background or
+  finished subagent, or siblings in the foreground) the note is an armed queued message
+  (QUEUE-01) marked to go at the next turn end even while background work runs (QUEUE-06),
+  since the moved subagent can itself be that work; it is not interrupted. A queued note is
+  marked as the table's and shows a small “From ACT” label in the editor (QUEUE-03); the person
+  can still edit, disarm or delete it. A note that could not be typed or queued is answered with a notice that
+  the main agent was not told.
+- **An agent moves its own.** A local Claude agent's MCP bridge has two tools, **Subagents on
+  the map** (`workspace_subagents`, read-only: id, description, type, `running` or `finished`
+  with the time, and whether it runs in the background) and **Move subagent to the map**
+  (`workspace_move_subagent_to_map`, a subagent id from that list). Their descriptions and the
+  workspace guide (v2026-11-30.1) say to use them when a subagent's work has grown beyond a side
+  task and the person should be able to follow and steer it directly. The bridge binds a caller
+  to its own item: it sends the item of its launch binding (`ACT_NODE_ID`) as both the node and
+  the caller, never an id from the tool's arguments. The service operation
+  `agent.subagents.own` checks that the two ids it is given match and otherwise trusts the
+  bridge and its connection token, as it does for the other agent tools (`secrets_list`);
+  `workspace_run` is redirected to the tools. The move starts the new agent
+  as the person's does, marked as placed by that agent (`placedBy`) and linked to it; nothing
+  is typed or queued into the caller, which is told in the tool's result instead: the subagent
+  now continues as its own agent on the map (the new item's id and title); do not wait for it,
+  do not redo or continue its work; stop it if it is still running; its results will come from
+  that agent. At most 3 moves an hour per calling agent and 6 an hour for the whole workspace,
+  counted by the service in host storage (`agent-moves`, so a restart keeps them). An attempt is
+  counted in the same step as the check, before anything waits, so calls arriving together
+  cannot pass the limit, and it counts whether or not it then starts an agent; more are refused
+  with the time the next is allowed. An agent whose own item a hand-off started by an agent
+  created may not move subagents itself and is told to ask the person. The fields the service
+  sets on a moved agent's item (`handoff`, `agentType`, `startedPermissionMode`) are kept as
+  they are through any update an agent sends, so an agent can neither drop that mark nor
+  loosen its mode. The service also keeps them in its own storage (`moved-agents`, by the new
+  conversation's native session id, where no agent writes) and applies them to any agent item
+  that starts or resumes that conversation, whoever added the item: one added again after the
+  first was deleted, or one an agent creates through `workspace_create_item` to resume it. The person's own moves are not counted or
+  limited. An agent on a box is refused in a plain sentence,
+  and a box's agents are denied both tools and the operation (BOX-MCP-04). Codex agents and
+  other providers get no such tools.
 
 **AGENT-07c — Answered prompts and readiness.** Sending a prompt to an agent
 (rollout validation, review findings, PR comments) types one short request line
@@ -2861,7 +3177,9 @@ that shows no type, in the dim ink; no new colour. It is always shown, like the 
 mark, since it tells where the agent runs: it is part of the card, not an added overlay.
 
 **BOX-MAP-03 — The box's line on the card.** While its box is not simply connected with its
-agent started, the card's summary line is the box's: "Creating the box · <step>",
+agent started, the card's summary line is the box's: "Creating the box · <step>" (the step in
+plain words, never its id: "finding the image", "checking the network", "launching the machine",
+"waiting for it to run", "waiting for it to answer"),
 "Installing · <last install line>", "Review what goes to the box", "Setting up the box",
 "Box setup stopped", "Box not connected", "Box stopped since <time> · Start box in its view", "Interrupted by the provider at <time>", "Moving to a new machine" (a resize of a
 spot box, a market switch, a disk move), "Changing size", "Starting the box", "Growing the
@@ -3022,6 +3340,59 @@ nothing (BOX-COST-02). A goal's line on a box ends "continues while
 the app is closed", and the Goal form on a box says in one line that a goal the agent sets
 itself starts at once, without a proposal, since it runs without permission prompts
 (BOX-GOAL-10 does not apply there). All of these are the box operation's window-only calls.
+
+**BOX-MAP-07 — A started box gets its agent back.** When a start of a stopped or interrupted box has connected it, the
+app resumes the conversation of the agent that ran on it, as the person's Resume / reconnect does: the stop ended the
+agent's process, and a started box with an ended session looks like a running agent that takes no input. Only a start
+does this, after its operation has ended, and only for an agent that was launched before; the resume counts as the
+agent's launch for BOX-SETUP-06, so its two silent minutes begin then. An agent whose goal is running or paused is not
+resumed by the app: the box supervisor continues it when it runs again (a goal paused because the person stopped the
+agent stays as the person left it). An agent whose process already runs is left as it is. A resume that fails (the item
+is archived or in the Undermap, the agent CLI does not start) or does not answer within a minute leaves the box started
+and writes one line to the service log (`box <id> agent not resumed after start: <reason>`); the person's Resume /
+reconnect stays. A resize, a market switch and a disk move do not resume.
+
+**BOX-MAP-08 — A box's waits on the card's edge.** While its box makes an agent wait, the agent's card shows the wait with
+the working animal (Sheep or Raccoon, VIS-03) on its bottom edge, in the mark's own band, colours and 2 px pixels; nothing is
+amber, since none of these waits needs the person. The grass is the box (bare: no box yet; growing in: being made; whole: it
+runs; every third tuft: stopped, the disk kept; gone: terminated) and the animal is the agent's place on it. Drawn from the
+box record alone (`boxMarkPose`, beside the card's line):
+
+| Wait | Pose on the card's edge |
+| --- | --- |
+| Creating (5 steps) | It breaks the ground and the grass comes up behind it, one stretch per finished step |
+| Installing, setting up | It settles in: the sheep sniffs along the grass and back, the raccoon washes its paws |
+| Starting | It lies dimmed on thin grass, gets up and trots on the spot while the grass fills in; loops |
+| Stopping | It walks to its place with its head low, the grass thinning behind it, lies down and dims; once, then holds |
+| Stopped | It lies dimmed on thin grass; nothing moves, no z |
+| Interrupted by the provider | It stands with its head up under a dashed outline of a small cloud whose dashes swap |
+| Moving, changing size (9 steps for a move) | It carries its disk in a 3×2 pack from a dashed post to a solid one, one stretch per finished step |
+| Terminating | It walks off past the right end and the grass is gone where it has been; once, then a bare edge |
+| Growing the disk | The grass at the right end grows a pixel or two taller, tuft by tuft; whatever else the mark shows continues |
+| Not connected, connecting, restarting the box supervisor | It stands at a gap in the grass; now and then one pixel shows in the gap |
+
+Only a create and a move report true progress; inside a step the picture creeps at most 70 % of that step's stretch and jumps
+when the step ends. A start, a stop and a terminate report no steps, so they loop or play once and hold. A box pose comes
+after the gate, asking and fallen poses and before every pose the agent takes itself (an ended session included); growing the
+disk keeps the other poses and walks an idle agent's animal. A failed box operation, an expired sign-in, a gone box and
+"Review what goes to the box" keep what they showed before. The cloud over an interrupted box needs 14 px above the edge; a
+card whose text comes closer shows the animal alone. The mark's accessible name and the card's tooltip say the wait in
+words, with the step where there is one: "Creating the box, step 3 of 5", "Moving to a new machine, step 7 of 9", "Box
+stopped", "Starting the box", "Box not connected". Reduced motion, the Undermap and a card under a mute cover show each pose's
+resting frame (stopping's is the stopped picture); far-zoom icons, a card with no room for an animal and a card that is not
+an agent on a box get nothing new. The opened agent shows the same pictures in a strip above the box's text, 54 px tall at 3 px a pixel, for creating,
+installing, setting up, starting, stopping, stopped, moving and terminating: in the view that waits for its box, and above the
+terminal of a started agent with the box's line under it (a stopped box keeps its sentence and Start box). Creating there has a
+small cloud that waters the edge ahead of the animal, which looks up at it, and seven posts named Image, Network, Launch,
+Running, Reachable, Install, Set up; a move has nine, Stop, New machine, Pause it, Clear its disk, Old one ends, Disk free,
+Attach, Start, Tags; the others have none, since they report no steps. Each name sits under its stretch: finished ones in ink,
+the current one in the accent (`aria-current`), later ones dim; the picture itself is hidden from assistive technology.
+The box's clouds (BOX-MAP-06) turn with it, each cloud left to right: they form as a create finishes its steps, come back from
+dots while it starts, thin to dots while it stops and go while it is terminated; a start, a stop and a terminate bring the new
+look in with the time they have run, over a minute and never past 70 %, read with the boxes every four seconds. Resting looks
+are unchanged. Setting: Settings → Map → Working → **Show a box's waits on the card's edge**
+(`workingMark.boxWaits`), **on by default**: these are the existing mark showing more states on cards that are otherwise
+blank while their agent waits. Off, cards and the opened agent are as without it; the plain step words on the line stay.
 
 **BOX-MAP-06 — Clouds at an agent on a box.** The card of an agent that runs on a box has three clouds around it, one small
 and two tiny, placed by rules from a seed made of a hash of the item's id, so a card keeps its clouds for good, at every size
@@ -4885,7 +5256,8 @@ ends on the first pass after it; a question or permission prompt waits on
 the person and does not count. A validation that hears nothing from its agent for
 15 minutes (no report since it was requested, the last report or Ask to report) also
 becomes No report, whatever the agent seems to be doing, since agents report progress
-at least every 2 minutes. **Ask to report** re-prompts that agent, and a late report,
+at least every 2 minutes; at the speed it was requested with that silence is 6 minutes for
+Quick and 30 for Slow and critical (VALIDATION-SPEED). **Ask to report** re-prompts that agent, and a late report,
 progress or final, is still accepted. Validations and the rollout's transitions (attempt started, gate
 waiting, gate approved by you in the app or on GitHub, run completed, one job snapshot
 per attempt) are stored locally (`rollout_validations`, `rollout_events`) and survive
@@ -5061,6 +5433,58 @@ trigger, and listed as “automatic” in the rollout's validations. Unchecking 
 future automatic triggers and cancels nothing running.
 An agent triggers only under MCP-ACT-01; the checkbox is the person's standing
 instruction.
+
+**VALIDATION-SPEED — How thorough a validation is.** Beside Auto validate sits a small
+dropdown, **Quick**, **Normal** or **Slow and critical**, in the view header's select style, its
+tooltip the one sentence of the chosen speed. It is enabled while Auto validate is unticked too.
+It gives way before the title row's blocked chips shrink: as the header narrows it first turns compact,
+its short labels (Quick, Normal, Critical) at a fixed width, and when that still leaves the title row
+short of room it folds into the Actions menu as **Validation speed**, which opens the three options
+(the view header's `yieldRoom`, `giveRoom`). It shows the pull request's data, value and tooltip,
+whenever that changes, wherever the change came from.
+The pull request stores `validationSpeed: 'quick' | 'critical'` in its data beside `autoValidate`;
+absent is Normal, so pull requests saved before read Normal; changing it, or Auto validate, never remounts the view
+and keeps the pull request's cached read (both are `settingsData` of the type, left out of its identity).
+Every validation of that pull request's rollouts uses it: from a click, from Auto validate and
+from Auto deploy. A rollout no pull request on the map discovered stays Normal; one several
+discovered takes the most thorough of their speeds. A pull request archived or in the Undermap still
+counts while its Auto deploy is armed, so an armed Auto deploy's validations never fall back to Normal
+because the item left the map. The dropdown and the window show the pull request's own choice as the
+value; when another pull request of its rollouts asks for a more thorough speed, the window says in one
+line under Speed, and the dropdown's tooltip adds, “Another pull request of this rollout asks for Slow
+and critical; its validations use that.” (`others` of the `settings` and `status` operations). What each speed changes is one table,
+`VALIDATION_SPEEDS` in `src/resource-plugins/items/github-rollout/validation-speed.ts`:
+
+| | Quick | Normal | Slow and critical |
+| --- | --- | --- | --- |
+| Told to finish within | 3 minutes | nothing added | no limit; take the time it needs |
+| Depth | superficial: the deployment finished, the service answers, nothing obviously broken; no deep log or metric analysis | as before | every check it can make, including ones that need waiting; says what it could not check |
+| Skills | told to use none | not mentioned | given the names of the skills the validating agent finds in its folder for its provider (the discovery the skills list uses), at most 50 in code-point order with how many more exist, and told to use each that applies to verifying a rollout |
+| Silence before No report | 6 minutes | 15 minutes | 30 minutes |
+| Auto deploy's wait for a verdict | 10 minutes | an hour | 2 hours |
+| Effort of a validation agent started for it | low | the agent's own | high |
+
+Only skills are named, never custom slash commands. Claude's discovery returns both as one list with
+nothing to tell them apart, so a Claude agent is named none and told instead to “Use every skill you have
+that applies to verifying a rollout.”, as is any agent whose discovery fails or takes over 10 seconds.
+A Normal validation's prompt is byte for byte the prompt from before speeds existed. Quick and
+Normal keep “never sleep longer than 30 seconds” and “do not wait for things that need hours”;
+Slow and critical replaces the latter with “You may wait up to 30 minutes for a signal you need,
+looking again at least every 30 seconds.”. The effort is passed only to a validation agent the
+service starts (`--effort` on its Claude launch, in place of one in Settings), and only when the
+installed Claude is known to take it: its `--help` lists `--effort`. Otherwise, and on a box, whose
+pinned CLI is not probed, the agent launches as Settings say, so no speed fails a launch Normal would
+not. An agent already on the map that is asked keeps its own. Stage delays (“live +10 min”) are the same at every speed.
+Each validation stores the speed it was requested with (`rollout_validations.speed`, NULL for
+Normal and for rows saved before), so a changed speed applies to validations asked afterwards,
+never to one already running. The rollout's validation cards, a phase's tooltip on the track and
+Auto deploy's status line say “quick check” or “critical check”; Normal says nothing. Only the
+person sets the speed, through this dropdown and the Auto deploy settings window: the operation
+`speed` of `github.rollout.autoDeploy` is human-only and refused to any caller but the window.
+Agents may read `autoValidate` and `validationSpeed`, but a batch from any actor other than the person
+(an agent, a provider or a service acting by itself) that changes either on a pull request is refused
+with “Only the person sets Auto validate and the validation speed of a pull request, in its view. You
+may read them.”; an update that leaves both as they are lands.
 
 **Staged runs.** A run of a staged workflow is validated once per stage instead of
 once per attempt, for example when its preview environment finishes and 10 minutes
@@ -5328,22 +5752,32 @@ again.”). Success returns the refreshed snapshot, so the map card follows the 
 provider title. The PR transport accepts PATCH only for that path with exactly a
 non-empty `title` of at most 256 characters. The action is `actsForPerson` (MCP-ACT-01).
 
-**PR-AUTO-DEPLOY — Ship it and see it through.** **Auto deploy** in the PR view's
-Actions ▾ (after Merge) and in the PR's right-click menu arms one auto deploy for the
-pull request. The menu asks “Deploy #42 automatically?” and its one entry, **Start auto
-deploy**, asks again in place: “Auto deploy #42 “Batch exports”?” with what will happen
+**PR-AUTO-DEPLOY — Ship it and see it through.** **Auto deploy…** in the PR view's
+Actions ▾ (after Merge) and **Start auto deploy** in the PR's right-click menu (under Auto deploy,
+which asks “Deploy #42 automatically?”) open the **Auto deploy settings window** for the pull
+request, a small modal dialog (`role="dialog"`, focus moved in, Escape and Cancel close it
+without changes, focus back on what opened it, or on the view's header when that is gone or disabled, one at a time; the map's entry opens the pull
+request first, at once when its view is already open and active, and each request from the map opens it once). It asks “Auto deploy #42 “Batch exports”?” with what will happen
 (“Tags it [ship], rebases it onto main when needed, has an agent fix blocking Claude review
 findings and failing CI, merges it into main once ready, validates every rollout phase and
 approves the next one only after a pass. Any doubt halts.”; without Show/Ship turned on it
 starts “Rebases it …” and the title is left alone; on a draft it starts “Marks it ready for
-review, tags it [ship], rebases it …”), Back and **Start auto deploy**. A closed pull request offers the entry disabled with
+review, tags it [ship], rebases it …”), the **Speed** (VALIDATION-SPEED: three choices, each
+with its line, the pull request's speed checked), Cancel and **Start auto deploy**, which saves
+a changed speed and then arms. When arming then fails, the speed before is put back (or, if that fails
+too, the window says the speed is still the new one) and the window stays open with the failure. A closed pull request offers the entry disabled with
 the reason; a merged one does too (“Already merged.”) unless a rollout its merge discovered is
 on the map and still running (see “From here” below). Arming is the person's standing consent for the service to
 write and to spend agent tokens for this one pull request; it acts for the person (MCP-ACT-01), while agents
 may read its status (`github.rollout.autoDeploy`, operations `status` and `options`).
 Arming an armed pull request keeps the running one. While armed the menu instead offers
 **Stop auto deploy** (“Nothing further is tagged, merged or approved. A write already
-sent is not undone.”).
+sent is not undone.”) and **Auto deploy settings…**, which opens the same window titled Auto
+deploy settings with the catch-up that was chosen shown read-only, the Speed changeable,
+and Cancel and **Save**. The window's Speed is the pull request's `validationSpeed`, the same
+value as the header's dropdown. A saved speed applies to validations asked afterwards, never
+to one that is running. The window reads `settings` (allowed to agents, like `status`); the
+operation that saves the speed, `speed`, is the person's only (VALIDATION-SPEED).
 
 The service, not the renderer, then works through the steps, once per pass (15 seconds,
 and after workspace changes), and records each in a persisted record (the rollout
@@ -5438,7 +5872,9 @@ again under the same id when it does not, which the findings path delivers at mo
 **Any doubt halts.** The record ends `halted` with a reason, raises Needs me (“Action
 required”, note “Auto deploy halted”, source `auto-deploy`) on the pull request and writes
 nothing more; nothing is rolled back. It halts when: a validation fails, finds concerns, is
-inconclusive, sends no report or has no verdict within an hour; checks still fail after
+inconclusive, sends no report or has no verdict in time (within an hour; 10 minutes for a quick
+check and 2 hours for a critical one, VALIDATION-SPEED; a passed quick check lets it go on, as
+the person chose it, and anything but passed halts at every speed); checks still fail after
 two fix attempts, or a fixing agent pushes no new commit within 45 minutes; the branch still
 has merge conflicts after two rebase attempts, the agent asked to rebase (or GitHub's branch
 update) brings no new head within 45 minutes, or GitHub declines the update; the fixer sent
@@ -5496,8 +5932,9 @@ require human supervision; tests use fixtures only.
 view's Actions ▾ (after Validate with…, behind a rule) and the rollout card's right-click
 menu offer **Auto deploy from here…**, and a merged pull request's Auto deploy entry offers
 **Auto deploy its rollout** (“run #1842”) or **Auto deploy its N rollouts** while a rollout its
-merge discovered is on the map and running. Each asks in place, “Auto deploy run #1842 from
-here?”, with two choices, the first checked: **Validate what shipped first** (“Phases with no
+merge discovered is on the map and running. Each opens the Auto deploy settings window (see
+PR-AUTO-DEPLOY), “Auto deploy run #1842 from here?”, with **Phases that already ran**, two
+choices, the first checked: **Validate what shipped first** (“Phases with no
 passing validation are validated before the next gate.”) and **Start from the next phase**
 (“What already deployed counts as accepted; only phases that finish from now on are
 validated.”). Under them the plan for the checked one, one line per phase that ran or waits at
@@ -5505,7 +5942,11 @@ its gate (“preview · V1 passed at 14:09 · counts”, “staging · deployed 
 “· V2 validating · counts once it passes” or “· counts as accepted, not validated” in amber, “production · approve after staging
 passes, then validate once deployed” or “· approve now, then validate once deployed”), and a
 foot line (“One validation (staging) before production. Validates production after it
-deploys. Any doubt halts.”, or “Waits for V2 (staging) before production. …”). The entry is disabled with a reason on a run that finished
+deploys. Any doubt halts.”, or “Waits for V2 (staging) before production. …”), then the
+Speed of the pull request that discovered the rollout (a rollout no pull request discovered
+says its validations are Normal), Cancel and **Start auto deploy**. **Auto deploy again…** on
+a halted track opens it too. While a record that a pull request owns follows the rollout,
+**Auto deploy settings…** sits beside Stop auto deploy in the header. The entry is disabled with a reason on a run that finished
 (“Already deployed.”), failed or was cancelled (“The run failed. Re-run it on GitHub
 first.”) or has not started (“Waiting for the deploy run.”); while a record follows the
 rollout it reads **Stop auto deploy** (the menu says “Under auto deploy from #418 · <step>”).

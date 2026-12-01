@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { TRANSCRIPT_LIMIT, claudeTranscript, readTranscriptDays, sliceTranscript, transcriptEvidence } from './transcripts.ts';
+import { TRANSCRIPT_LIMIT, claudeTranscript, findSubagentFolder, listSubagentTranscripts, readSubagent, readTranscriptDays, sliceTranscript, transcriptEvidence } from './transcripts.ts';
 import { redactSecrets } from './activity-summary.ts';
 
 const inUtc = async <T>(run: () => T | Promise<T>) => {
@@ -74,3 +74,61 @@ test('the transcript is found by session id in any project folder and read for t
     assert.deepEqual([...days.keys()].sort(), ['2026-10-13', '2026-10-14']); assert.equal(days.get('2026-10-14')!.prompts, 1);
   } finally { await rm(directory, { recursive: true, force: true }); }
 }));
+
+test('AGENT-HANDOFF-01: a session’s subagents folder is found in its project; a subagent is read from its meta file and transcript, and a missing or unreadable one says so', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'act-subagents-')), session = '6f0c2a4e-6d0b-4b71-9a3c-1b2c3d4e5f60';
+  try {
+    assert.equal(await findSubagentFolder(session, directory), undefined);
+    const folder = join(directory, 'projects', '-repo', session, 'subagents');
+    await mkdir(folder, { recursive: true }); await mkdir(join(directory, 'projects', '-other'));
+    assert.equal(await findSubagentFolder(session, directory), folder);
+    assert.equal(await findSubagentFolder('../x', directory), undefined);
+    const line = (type: string, content: unknown) => JSON.stringify({ type, message: { content }, timestamp: '2026-11-30T10:00:00.000Z', agentId: 'a1', isSidechain: true });
+    await writeFile(join(folder, 'agent-a1.jsonl'), [line('user', 'Fix it'), line('assistant', [{ type: 'text', text: 'Done.' }])].join('\n') + '\n');
+    await writeFile(join(folder, 'agent-a1.meta.json'), JSON.stringify({ agentType: 'Explore', description: 'Fix it', model: 'haiku' }));
+    await writeFile(join(folder, 'agent-a2.jsonl'), line('user', 'Other') + '\n');
+    await writeFile(join(folder, 'agent-a2.meta.json'), '{ not json');
+    await writeFile(join(folder, 'agent-a3.meta.json'), JSON.stringify({ description: 'No transcript' }));
+    await writeFile(join(folder, 'notes.txt'), 'x');
+    assert.deepEqual((await listSubagentTranscripts(folder)).map(entry => entry.agentId).sort(), ['a1', 'a2']);
+    assert.deepEqual(await readSubagent(folder, 'a1'), { meta: { agentType: 'Explore', description: 'Fix it', model: 'haiku' }, transcript: { task: 'Fix it', stood: ['Done.'], touched: [], commands: 0 }, transcriptPath: join(folder, 'agent-a1.jsonl'), partial: false });
+    assert.equal(await readSubagent(folder, 'a2'), 'unreadable');
+    assert.equal(await readSubagent(folder, 'a3'), 'unreadable');
+    assert.equal(await readSubagent(folder, 'a9'), 'missing');
+    assert.equal(await readSubagent(folder, '../a1'), 'missing');
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test('AGENT-HANDOFF-01: a transcript longer than the read limit is read from its end, keeping its first message', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'act-subagents-long-'));
+  try {
+    const line = (type: string, content: unknown) => JSON.stringify({ type, message: { content }, isSidechain: true });
+    const filler = line('assistant', [{ type: 'text', text: 'f'.repeat(1_000) }]);
+    await writeFile(join(directory, 'agent-big.meta.json'), JSON.stringify({ description: 'Big' }));
+    await writeFile(join(directory, 'agent-big.jsonl'), [line('user', 'The first ask'), line('assistant', [{ type: 'tool_use', name: 'Write', input: { file_path: '/early.ts' } }]), ...Array.from({ length: 60 }, () => filler), line('assistant', [{ type: 'text', text: 'The end' }])].join('\n') + '\n');
+    const read = await readSubagent(directory, 'big', 20_000);
+    assert.ok(typeof read === 'object');
+    assert.equal(read.partial, true);
+    assert.equal(read.transcript.task, 'The first ask');
+    assert.equal(read.transcript.stood.at(-1), 'The end');
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test('AGENT-HANDOFF-01: the task is the first user message read in full when it is longer than the first lines read, and never a later message', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'act-subagents-task-'));
+  try {
+    const line = (type: string, content: unknown) => JSON.stringify({ type, message: { content }, isSidechain: true });
+    const filler = line('assistant', [{ type: 'text', text: 'f'.repeat(1_000) }]);
+    await writeFile(join(directory, 'agent-long.meta.json'), JSON.stringify({ description: 'Long' }));
+    await writeFile(join(directory, 'agent-long.jsonl'), [line('user', `Ask ${'a'.repeat(5_000)} end`), ...Array.from({ length: 60 }, () => filler), line('user', 'A later message')].join('\n') + '\n');
+    const read = await readSubagent(directory, 'long', 20_000);
+    assert.ok(typeof read === 'object');
+    assert.equal(read.transcript.task, `Ask ${'a'.repeat(5_000)} end`);
+    await writeFile(join(directory, 'agent-huge.meta.json'), JSON.stringify({ description: 'Huge' }));
+    await writeFile(join(directory, 'agent-huge.jsonl'), [line('user', 'h'.repeat(15_000)), ...Array.from({ length: 60 }, () => filler), line('user', 'A later message')].join('\n') + '\n');
+    const huge = await readSubagent(directory, 'huge', 20_000);
+    assert.ok(typeof huge === 'object');
+    assert.equal(huge.transcript.task, undefined, 'a first message past half the bound is not read, and no later one stands in for it');
+    assert.equal(huge.partial, true);
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});

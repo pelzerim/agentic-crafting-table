@@ -13,7 +13,7 @@ export const BOX_CALLER_TOOLS = {
   allowed: ['workspace_read', 'workspace_apply', 'workspace_run', 'goal_set', 'goal_status', 'goal_stop', 'secrets_list', 'secrets_request', 'box_status', 'box_resize', 'box_disk_grow', 'box_idle_set'],
   denied: ['workspace_diagnostics', 'workspace_recordings', 'workspace_delete_recording', 'workspace_settings', 'workspace_connections', 'workspace_sync_connections', 'workspace_plugins',
     'workspace_creation_options', 'workspace_sessions', 'workspace_skills', 'workspace_run_skill', 'workspace_runtime_sessions', 'workspace_manage_session', 'workspace_stop_session',
-    'workspace_create_item', 'workspace_report_review_fixes', 'workspace_report_validation', 'box_setup_status', 'box_setup_retry', 'box_setup_use_subnets'],
+    'workspace_create_item', 'workspace_subagents', 'workspace_move_subagent_to_map', 'workspace_report_review_fixes', 'workspace_report_validation', 'box_setup_status', 'box_setup_retry', 'box_setup_use_subnets'],
 } as const;
 
 /** Runtime operations: an allowed one lists the `arguments.operation` values it takes, or `any`. */
@@ -22,7 +22,7 @@ export const BOX_CALLER_ACTIONS = {
     'agent.goal': ['set', 'status', 'stop'], 'agent.secrets': ['list', 'request'], 'box.boxes': ['own-status', 'own-resize', 'own-grow', 'own-idle'],
     'agent.context': 'any', 'agent.context.ack': 'any',
   } as Readonly<Record<string, readonly string[] | 'any'>>,
-  denied: ['agent.start', 'agent.resume', 'agent.reply', 'agent.context.inject', 'agent.title', 'agent.messages', 'secrets', 'terminal.start', 'terminal.startup', 'terminal.input', 'session.read', 'skill.run',
+  denied: ['agent.start', 'agent.resume', 'agent.reply', 'agent.context.inject', 'agent.title', 'agent.messages', 'agent.hurry', 'agent.subagents', 'agent.subagents.own', 'secrets', 'terminal.start', 'terminal.startup', 'terminal.input', 'session.read', 'skill.run',
     'pr.comments', 'pr.review.options', 'pr.review.status', 'review.result', 'review.retry', 'review.findings', 'pr.review.codex', 'pr.review.claude', 'pr.review.workflow', 'review.loop',
     'pr.architecture', 'resource.read', 'resource.actions', 'resource.action', 'resource.content', 'resource.context', 'resource.viewed', 'resource.opened', 'plot', 'map.undo', 'map.tidy',
     'video.notes', 'rollout.validation', 'github.rollout.autoDeploy', 'linear.ticket.pulls', 'notion.page.comments', 'github.issue.pulls'],

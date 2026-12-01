@@ -209,6 +209,17 @@ marked through `placedByAgent`), writes the item's `secrets`, `secret-request` a
 service refuses every caller but the window) and `agent.secrets` (the calling agent's own
 item, behind the MCP tools `secrets_list` and `secrets_request`) operations; the window's
 Settings → Secrets page (`secrets-settings.tsx`) uses the first through `runtimeRun`.
+Moving a subagent to the map (AGENT-HANDOFF-01) is `SubagentHandoff`
+(`packages/workspace-service/subagent-handoff.ts`): `agent.subagents` for the window, and
+`agent.subagents.own` behind the MCP tools `workspace_subagents` and
+`workspace_move_subagent_to_map`, which the bridge registers for a local Claude agent
+(`ACT_AGENT_PROVIDER=claude` in its MCP config) and calls with its own `ACT_NODE_ID`. It reads
+the session's `subagents` folder through `packages/session-runtime/transcripts.ts`, takes
+running state from the hook state (`liveSubagents`, `isTeammateAgent` in `agent-background.ts`),
+builds the prompt with the pure functions of `packages/core/subagent-handoff.ts`, starts the
+agent through `AgentCoordinator.launchHosted`, owes the main agent's note in host storage
+`host.agent-messages` (collection `owed-notes`) until it is typed or queued, and shares one
+`AgentInterrupts` lock per item with `AgentHurry`.
 `SessionCoordinator.provideSecrets` runs for `agent.create` and `agent.resume` launches,
 also from launch recovery: it resolves, sends `secrets.provide` to the session's
 supervisor before `sessions.launch`, and records the result, every name "not delivered"
@@ -950,7 +961,7 @@ exposes a keyboard-accessible icon button while the rest of the bubble still dra
 The calendar's rules are pure functions in `packages/core/advent/advent.ts` (door list, season, grid, Settings summary, map menu,
 Advent Sundays); its state is `settings.advent` (`enabled`, `opened` per season, `switchedOff`, `giftOptions`). On screen,
 everything on screen lives in `apps/desktop/renderer/advent/`: `advent-host.tsx` is the map's one hook into it (`useAdventHost`),
-`advent-calendar.tsx` draws the present and the sheet, `advent-settings.tsx` the Settings page, and `advent-gifts.tsx` holds
+`advent-calendar.tsx` draws the rail slot with its present and the sheet (the rail places it with `seasonalRailSlot`), `advent-settings.tsx` the Settings page, and `advent-gifts.tsx` holds
 the gift registry, the shared context and the gift window. `ADVENT_CALENDAR_BUILT_IN` switches all of it off; how to remove
 the calendar is in `docs/advent-calendar.md` section 6. A gift plugs in at these seams, with no branch per gift elsewhere:
 

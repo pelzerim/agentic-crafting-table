@@ -10,6 +10,7 @@ process.env.ACT_TEST_NEIGHBORHOOD_STYLE ??= 'plain';
 
 export default defineConfig({
   testDir: './tests/e2e', timeout: 30_000, workers: 1, fullyParallel: false,
+  globalSetup: './tests/e2e/stop-leftover-services.ts',
   forbidOnly: Boolean(process.env.CI), retries: 0, updateSnapshots: 'none',
   snapshotPathTemplate: '{testDir}/../visual/baselines/{platform}/{arg}{ext}',
   expect: { toHaveScreenshot: { animations: 'disabled', caret: 'hide', scale: 'css', threshold: .2, maxDiffPixels: 50 } },

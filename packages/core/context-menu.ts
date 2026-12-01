@@ -5,14 +5,20 @@ import { isHexColor } from '../../src/graph/colors.ts';
 import type { PlotColor, PlotView } from '../../src/graph/plots.ts';
 import type { GraphNode } from '../../src/graph/graph.ts';
 import { plotMapOrder } from '../../src/graph/project-column.ts';
+import { COFFEE_SERVED, coffeeRefusal } from './agent-coffee.ts';
+import { AGENT_ITEM_TYPE } from './agent-item-type.ts';
+import type { CoffeeAgent } from './agent-coffee.ts';
+import { groupSubagentRows } from './subagent-handoff.ts';
+import type { SubagentRow } from './subagent-handoff.ts';
 
 export type MenuScope = 'board' | 'neighborhood' | 'item' | 'project' | 'link';
-export type MenuActionId = 'open' | 'connect' | 'new-item' | 'new-project' | 'archive-browser' | 'edit' | 'complete' | 'reopen' | 'archive' | 'below' | 'surface' | 'remove-link' | 'make-blocking' | 'make-normal' | 'reverse-link' | 'open-web' | 'copy-url' | 'add-todo' | 'remove-todo' | 'auto-title' | 'move-plot' | 'plot-new' | 'plot-unpin' | `plot-pin:${string}` | 'plot-select' | 'plot-rename' | 'plot-auto' | 'plot-color' | 'plot-color-auto' | 'plot-hide' | 'plot-leave' | 'plot-below' | 'plot-lock' | `plot-merge:${string}` | 'project-into' | `project-into:${string}` | 'delete' | 'delete-cancel' | 'delete-confirm' | 'plots-toggle' | 'plots-unhide' | 'send-project' | 'context-show' | 'context-hide' | 'context-add' | 'context-clear' | 'archive-stale' | 'mute' | 'unmute' | 'settings' | 'size-default' | 'standup-report' | 'tidy' | 'show-hidden' | 'hide-item' | 'advent-menu' | 'advent-open' | `advent:${string}` | `send:${string}` | `convert:${string}` | `plugin:${string}` | `field:${string}`;
+export type MenuActionId = 'open' | 'connect' | 'new-item' | 'new-project' | 'archive-browser' | 'edit' | 'complete' | 'reopen' | 'archive' | 'below' | 'surface' | 'remove-link' | 'make-blocking' | 'make-normal' | 'reverse-link' | 'open-web' | 'copy-url' | 'add-todo' | 'remove-todo' | 'auto-title' | 'move-plot' | 'plot-new' | 'plot-unpin' | `plot-pin:${string}` | 'plot-select' | 'plot-rename' | 'plot-auto' | 'plot-color' | 'plot-color-auto' | 'plot-hide' | 'plot-leave' | 'plot-below' | 'plot-lock' | `plot-merge:${string}` | 'project-into' | `project-into:${string}` | 'delete' | 'delete-cancel' | 'delete-confirm' | 'plots-toggle' | 'plots-unhide' | 'send-project' | 'context-show' | 'context-hide' | 'context-add' | 'context-clear' | 'archive-stale' | 'mute' | 'unmute' | 'settings' | 'size-default' | 'standup-report' | 'tidy' | 'show-hidden' | 'hide-item' | 'coffee' | 'subagents' | `subagent:${string}` | 'subagents-finished' | 'menu-back' | 'advent-menu' | 'advent-open' | `advent:${string}` | `send:${string}` | `convert:${string}` | `plugin:${string}` | `field:${string}`;
 /** One choice of a row: `swatch` is the colour it is drawn in. */
 export interface MenuRowChoice { value: string; label: string; swatch?: string; checked: boolean }
 /** `remote` marks actions that write to a provider (drawn with a remote glyph). An action with a `row` is a labelled
  * row of choices side by side (one radio group); a pick reaches `act` with its `value`. */
-export interface MenuAction { id: MenuActionId; label: string; /** Menu ids a pick of this entry runs together instead of itself. */ runs?: MenuActionId[]; description?: string; divider?: boolean; destructive?: boolean; remote?: boolean; children?: MenuAction[]; choices?: ChoiceSource; selection?: { label: string; children: readonly string[] }; mutation?: { actionId: string; input: JsonObject; label?: string; runtime?: string }; checked?: boolean; disabled?: boolean; highlight?: ChoiceHighlight; confirm?: ChoiceConfirm; row?: MenuRowChoice[]; /** A row of colours that also takes a custom `#rrggbb` (picked as its `value`); `shown` is the custom colour the item shows. */ customColor?: { shown?: string }; value?: string }
+export interface MenuAction { id: MenuActionId; label: string; /** Menu ids a pick of this entry runs together instead of itself. */ runs?: MenuActionId[]; description?: string; divider?: boolean; destructive?: boolean; remote?: boolean; children?: MenuAction[]; choices?: ChoiceSource; selection?: { label: string; children: readonly string[] }; mutation?: { actionId: string; input: JsonObject; label?: string; runtime?: string }; checked?: boolean; disabled?: boolean; highlight?: ChoiceHighlight; confirm?: ChoiceConfirm; row?: MenuRowChoice[]; /** A row of colours that also takes a custom `#rrggbb` (picked as its `value`); `shown` is the custom colour the item shows. */ customColor?: { shown?: string }; value?: string; /** A pick opens the item's view with this request instead of applying a mutation. */ view?: string;
+  /** In a submenu: picking it shows these entries in the submenu's place, behind a Back entry. */ inPlace?: MenuAction[] }
 
 /** Entries that replace each other by state share one slot, so a saved order places both variants alike. The Settings
  * submenu holds the `edit` slot, the place of the entry it contains. */
@@ -131,9 +137,10 @@ export interface ItemMenuRow { id: string; label: string; separator?: true; hidd
 /** The rows Settings lists for an item type: every entry its menu can show, one per slot, and the separators between
  * them, in the saved layout. Entries that depend on the item's state or on another setting are included, since their
  * place is kept either way, and so are hidden ones. */
-export function itemMenuEntries(type: { name: string; generatedTitle?: unknown; fields?: ResourceFields; contextMenu?: readonly ResourceMenuGroup[]; webLink?: { label: string }; todoSupport?: unknown; activityTitle?: unknown; creation?: { urlFallback?: boolean } }, custom: ItemMenuCustom = {}): ItemMenuRow[] {
+export function itemMenuEntries(type: { id?: string; name: string; generatedTitle?: unknown; fields?: ResourceFields; contextMenu?: readonly ResourceMenuGroup[]; webLink?: { label: string }; todoSupport?: unknown; activityTitle?: unknown; creation?: { urlFallback?: boolean } }, custom: ItemMenuCustom = {}): ItemMenuRow[] {
   const actions = contextMenuActions('item', false, itemEditLabel(type), type.contextMenu, type.todoSupport ? { enabled: false } : undefined, undefined, type.webLink, Boolean(type.activityTitle), undefined, moveToProjectAction([]), undefined,
-    type.creation?.urlFallback ? [{ id: 'convert:', label: '' }] : [], {}, undefined, {}, fieldMenuActions(type.fields), [moveToPlotAction([]), removeFromPlotAction()]);
+    type.creation?.urlFallback ? [{ id: 'convert:', label: '' }] : [], {}, undefined, {}, fieldMenuActions(type.fields), [moveToPlotAction([]), removeFromPlotAction()], type.id === AGENT_ITEM_TYPE ? COFFEE_ENTRY : undefined,
+    type.id === AGENT_ITEM_TYPE ? { ...SUBAGENTS_ENTRY, children: [] } : undefined);
   const labels = new Map(actions.map(action => { const id = menuSlot(action.id); return [id, SLOT_LABELS[id] ?? action.label]; }));
   const off = new Set(slotsOf(custom.hidden ?? []));
   return menuLayout(actions.flatMap(action => action.divider ? [MENU_SEPARATOR, action.id] : [action.id]), custom)
@@ -146,7 +153,7 @@ export function itemMenuEntries(type: { name: string; generatedTitle?: unknown; 
  * applies to an item on the map only; every other menu draws its default layout, a separator between its groups.
  * `size.disabled` is why Use size as default has nothing to change for this item. `plot` holds an item's Move to plot and
  * Remove from plot entries, which follow Move to project. */
-export function contextMenuActions(scope: MenuScope, completed = false, editLabel = 'Item settings…', groups: readonly ResourceMenuGroup[] = [], todo?: { enabled: boolean }, below?: { blocker?: string }, web?: { label: string }, autoTitle = false, plots?: { shown: boolean; hidden: number }, send?: MenuAction, mute?: MenuAction, convert: readonly MenuAction[] = [], custom: ItemMenuCustom = {}, size?: { disabled?: string }, visibility: { show?: string; hide?: string } = {}, fields: readonly MenuAction[] = [], plot: readonly MenuAction[] = []): MenuAction[] {
+export function contextMenuActions(scope: MenuScope, completed = false, editLabel = 'Item settings…', groups: readonly ResourceMenuGroup[] = [], todo?: { enabled: boolean }, below?: { blocker?: string }, web?: { label: string }, autoTitle = false, plots?: { shown: boolean; hidden: number }, send?: MenuAction, mute?: MenuAction, convert: readonly MenuAction[] = [], custom: ItemMenuCustom = {}, size?: { disabled?: string }, visibility: { show?: string; hide?: string } = {}, fields: readonly MenuAction[] = [], plot: readonly MenuAction[] = [], coffee?: MenuAction, subagents?: MenuAction): MenuAction[] {
   const open = web && scope === 'item' ? [{ id: 'open-web' as const, label: web.label }, { id: 'copy-url' as const, label: 'Copy URL' }] : [];
   if (scope === 'link') return [{ id: 'remove-link', label: 'Remove connection' }];
   if (below) {
@@ -164,9 +171,9 @@ export function contextMenuActions(scope: MenuScope, completed = false, editLabe
   // Items group their verbs: basics, provider actions, opening elsewhere, then map housekeeping.
   const sections: MenuAction[][] = [
     project ? [] : [{ id: 'open', label: 'Open' }, { id: 'connect', label: 'Connect to…' }, ...(visibility.show ? [{ id: 'show-hidden' as const, label: `Show ${visibility.show}` }] : [])],
-    project ? [] : groups.map(group => ({ id: `plugin:${group.id}` as const, label: group.choices?.irreversible ? `${group.label}…` : group.label, remote: true,
+    project ? [] : [...groups.map(group => ({ id: `plugin:${group.id}` as const, label: group.choices?.irreversible ? `${group.label}…` : group.label, remote: true,
       ...(group.choices ? { choices: group.choices } : {}), ...(group.selection ? { selection: { label: group.selection.label, children: group.selection.children.map(id => `plugin:${id}`) } } : {}),
-      children: group.children.map(({ runs, ...action }) => ({ ...action, id: `plugin:${action.id}` as const, ...(runs ? { runs: runs.map(id => `plugin:${id}` as const) } : {}) })) })),
+      children: group.children.map(({ runs, ...action }) => ({ ...action, id: `plugin:${action.id}` as const, ...(runs ? { runs: runs.map(id => `plugin:${id}` as const) } : {}) })) })), ...(coffee ? [coffee] : []), ...(subagents ? [subagents] : [])],
     [...open, ...(project ? [{ id: 'edit' as const, label: 'Project settings…' }] : [...convert, ...fields, { id: 'settings' as const, label: 'Settings', children: [{ id: 'edit' as const, label: editLabel },
       { id: 'size-default' as const, label: 'Use size as default', ...(size?.disabled ? { disabled: true, description: size.disabled } : {}) }] }])],
     [
@@ -189,6 +196,24 @@ export function contextMenuActions(scope: MenuScope, completed = false, editLabe
     for (const action of actions) if (menuSlot(action.id) === id) { menu.push(divider ? { ...action, divider: true } : action); divider = false; }
   }
   return menu;
+}
+
+const COFFEE_ENTRY = { id: 'coffee', label: 'Make it go faster' } as const satisfies MenuAction;
+/** Make it go faster (AGENT-COFFEE-01), for an agent a coffee is served to: disabled with the reason while it is not
+ * working, is asking something, or had one a moment ago. The item's own status stands in for its session's. */
+export function coffeeMenuAction(agent: CoffeeAgent | undefined, now: number): MenuAction | undefined {
+  if (!agent || !COFFEE_SERVED.includes(agent.provider)) return undefined;
+  const refusal = coffeeRefusal(agent, 'unknown', now);
+  return refusal ? { ...COFFEE_ENTRY, disabled: true, description: refusal.notice ?? `${agent.name} had a coffee a moment ago.` } : { ...COFFEE_ENTRY };
+}
+
+const SUBAGENTS_ENTRY = { id: 'subagents', label: 'Move a subagent to the map' } as const satisfies MenuAction;
+/** Move a subagent to the map (AGENT-HANDOFF-01): one row per running subagent, its description and “running”, then
+ * “Finished · N”, which shows the finished ones in its place with when each finished. Not offered without subagents. */
+export function subagentsMenuAction(rows: readonly SubagentRow[]): MenuAction | undefined {
+  if (!rows.length) return undefined;
+  const entry = (row: SubagentRow): MenuAction => ({ id: `subagent:${row.agentId}`, label: `${row.description} · ${row.detail}` }), { running, finished } = groupSubagentRows(rows);
+  return { ...SUBAGENTS_ENTRY, children: [...running.map(entry), ...(finished ? [{ id: 'subagents-finished' as const, label: finished.label, inPlace: finished.rows.map(entry) }] : [])] };
 }
 
 /** A type that names its own way off the map (`archiveLabel`, such as Remove sled) gets it as the menu's last entry; it

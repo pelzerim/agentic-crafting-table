@@ -114,6 +114,8 @@ export function reducedMotionStore(media: (query: string) => MotionQuery) {
 }
 const REDUCED_MOTION = reducedMotionStore(query => matchMedia(query));
 /** Ids without the hidden Advent items (`undrawn`): what a selection or a bulk action may take (ADVENT-G4). */
+/** The present in the calendar's rail slot (ADVENT-C2): its lid is up exactly while the calendar sheet shows. */
+export const presentLid = (sheetOpen: boolean): 'open' | 'closed' => sheetOpen ? 'open' : 'closed';
 export const drawnIds = (ids: readonly string[], undrawn: ReadonlySet<string>) => undrawn.size ? ids.filter(id => !undrawn.has(id)) : [...ids];
 /** Plots as the map shows them: their members without the hidden Advent items, so a plot's Select items, Leave plot or Send to
  * Undermap never reaches one; the plots themselves are kept as they are. */

@@ -12,12 +12,13 @@ import { dirname, isAbsolute, join } from 'node:path';
 import { createHash } from 'node:crypto';
 import * as z from 'zod/v4';
 import { canonical } from '../core/control.ts';
+import { launchableAgentType } from '../core/subagent-handoff.ts';
 import { creationConnections, creationNear, requestConnections } from '../core/resource-creation.ts';
 import type { PreparedSession } from '../workspace-service/sessions.ts';
 import { buildAgentLaunch } from '../../src/agents/project-context.ts';
 import { buildAgentToolContext } from '../../src/agents/tool-context.ts';
 import { CLAUDE_ORIENTATION_PROMPT } from '../../src/agents/claude-orientation.ts';
-import { claudePermissionSettings } from '../core/claude-settings.ts';
+import { claudePermissionSettings, stricterPermissionMode } from '../core/claude-settings.ts';
 import { BOX_DIRECTORY, BOX_HOME, isBoxFolder } from '../remote-boxes/install.ts';
 import { BOX_SUPERVISOR_DIRECTORY } from '../remote-boxes/link.ts';
 import { launchFolder } from './agent-hook-event.ts';
@@ -30,6 +31,10 @@ export function supportsClaudeAutoMode(help: string) {
   const mode = help.match(/--permission-mode\b[^\n]*(?:\n(?!\s+--)[^\n]*)*/)?.[0];
   return Boolean(mode && /["']auto["']/.test(mode));
 }
+/** Whether this Claude takes `--effort`, from its help. */
+export const supportsClaudeEffort = (help: string) => /(^|\s)--effort\b/m.test(help);
+/** Whether this Claude takes `--agent`, from its help; `--agents` alone is another option. */
+export const supportsClaudeAgent = (help: string) => /(^|\s)--agent(?![\w-])/m.test(help);
 export function probeClaude(): Promise<ClaudeCapability> {
   if (!capability) capability = (async () => {
     const env = { ...process.env, PATH: await sessionPath() };
@@ -38,7 +43,7 @@ export function probeClaude(): Promise<ClaudeCapability> {
     const exec = promisify(execFile);
     const [version, help] = await Promise.all([exec(executable, ['--version'], { timeout: 5000, env }), exec(executable, ['--help'], { timeout: 5000, env })]);
     if (requiredFlags.some(flag => !help.stdout.includes(flag))) throw new Error('This Claude Code version lacks required native launch/resume features. Update Claude Code and retry.');
-    return { executable: realpathSync(executable), version: version.stdout.trim().slice(0, 100), remoteControl: help.stdout.includes('--remote-control'), autoMode: supportsClaudeAutoMode(help.stdout) };
+    return { executable: realpathSync(executable), version: version.stdout.trim().slice(0, 100), remoteControl: help.stdout.includes('--remote-control'), autoMode: supportsClaudeAutoMode(help.stdout), effort: supportsClaudeEffort(help.stdout), agent: supportsClaudeAgent(help.stdout) };
   })().catch(error => { capability = undefined; throw error; });
   return capability;
 }
@@ -53,6 +58,8 @@ export async function stopClaudeBackground(id: string) {
 export const claudeCreateFields = z.object({ provider: z.literal('claude').default('claude'), cwd: z.string().min(1, 'Select a working directory for this session or its project').max(4096), model: z.string().trim().min(1).max(100).default('opus'), task: z.string().trim().max(32_000).default(''), summary: z.string().max(4000).optional() });
 export interface ClaudePreparation extends AgentPreparation { settings?: AppSettings['claude']; thinking?: AppSettings['agentThinking'] }
 
+/** Launch arguments without any `--effort` and its value. */
+const withoutEffort = (args: readonly string[]) => args.filter((arg, index) => !arg.startsWith('--effort=') && arg !== '--effort' && !(args[index - 1] === '--effort' && !arg.startsWith('-')));
 /** Only the host builds this plan. User text is never interpolated into a shell. */
 export function prepareClaude(input: ClaudePreparation): PreparedSession {
   const { request, state, runtime, capability } = input;
@@ -96,6 +103,7 @@ export function prepareClaude(input: ClaudePreparation): PreparedSession {
   if (runsOn) pluginFiles['mcp.json'] = JSON.stringify({ mcpServers: { crafting_table: { type: 'stdio', command: '/usr/local/bin/node', args: [`${BOX_DIRECTORY}/bundle/box-mcp-pipe.cjs`, nodeId] } } });
   if (!runsOn) save(mcpConfig, { mcpServers: { crafting_table: { type: 'stdio', command: runtime.executable, args: [join(runtimeDirectory, 'mcp-bridge.cjs')], env: {
     ...(runtime.electronRuntime ? { ELECTRON_RUN_AS_NODE: '1' } : {}), ACT_DATA_DIR: input.directory, ACT_NODE_ID: nodeId, ACT_WORKSPACE_ID: workspaceId, ...(projectId ? { ACT_PROJECT_ID: projectId } : {}),
+    ACT_AGENT_PROVIDER: 'claude',
     ...(input.hosted?.tools ? { ACT_TOOLS: input.hosted.tools.join(',') } : {}),
   } } } });
   pluginFiles['plugin/.claude-plugin/plugin.json'] = JSON.stringify({ name: 'agent-crafting-table', version: '0.1.0', description: 'Keep this native Claude session in sync with its crafting table.' }, null, 2);
@@ -113,7 +121,15 @@ export function prepareClaude(input: ClaudePreparation): PreparedSession {
   const pluginDirectory = runsOn ? `${launchFolder(BOX_SUPERVISOR_DIRECTORY, request.requestId)}/plugin` : join(launchDirectory, 'plugin');
   const launchSettings = input.settings ?? settingsSchema.parse({}).claude;
   if (launchSettings.remoteControl && capability.remoteControl === false) throw new Error('This Claude Code version does not support Remote Control. Update Claude or turn it off in Settings.');
-  const permission = claudePermissionSettings(launchSettings);
+  // An effort the installed Claude is not known to take is left out, so the launch is the one Settings describe.
+  // A floor: the mode a moved agent was started on stays its strictest on every resume (AGENT-HANDOFF-01).
+  const floor = resumed ? (typeof resumed.data.startedPermissionMode === 'string' ? resumed.data.startedPermissionMode : undefined) : input.hosted?.permissionMode;
+  // The service's own record of a moved conversation holds too, whoever added the item that starts or resumes it.
+  const settled = claudePermissionSettings(launchSettings), configured = { ...settled, mode: stricterPermissionMode(stricterPermissionMode(settled.mode, floor), input.moved?.startedPermissionMode) }, effort = capability.effort === true ? input.hosted?.effort : undefined;
+  const permission = effort ? { ...configured, arguments: [...withoutEffort(configured.arguments), '--effort', effort] } : configured;
+  // A subagent moved to the map runs as its type (AGENT-HANDOFF-01), and so does every resume of it, on a Claude that takes the option.
+  const requestedType = input.moved?.agentType ?? (resumed ? resumed.data.agentType : input.hosted?.agentType);
+  const agentType = capability.agent === true && !runsOn ? launchableAgentType(typeof requestedType === 'string' ? requestedType : undefined) : undefined;
   if (permission.mode === 'auto' && capability.autoMode === false) throw new Error('This Claude Code version does not support Auto mode. Update Claude or turn off Auto mode in Settings → Agents → Claude.');
   // BOX-GOAL-08: on a box the agent runs without permission prompts and without Remote Control; so does a host's launch
   // that asks for it on this computer (BOX-SETUP-AGENT-02).
@@ -128,13 +144,15 @@ export function prepareClaude(input: ClaudePreparation): PreparedSession {
   const settingsArgs = remoteControl && customSettings ? [] : ['--settings', JSON.stringify(sessionSettings)];
   const args = [resumed || input.native ? '--resume' : '--session-id', nativeSessionId, ...(fields.model === 'native' ? [] : ['--model', fields.model]), '--append-system-prompt', context.systemPrompt,
     '--system-prompt-snapshot', 'off', '--mcp-config', mcpConfig, '--plugin-dir', pluginDirectory, '--allowedTools', 'mcp__crafting_table', ...permission.arguments,
-    '--permission-mode', unprompted ? 'bypassPermissions' : permission.mode, ...verbose, ...settingsArgs, ...(remoteControl ? ['--remote-control'] : [])];
+    '--permission-mode', unprompted ? 'bypassPermissions' : permission.mode, ...verbose, ...settingsArgs, ...(remoteControl ? ['--remote-control'] : []), ...(agentType ? ['--agent', agentType] : [])];
   // The same conversation, bindings and options, without an opening prompt: how a goal starts this process again.
   const continueArgs = ['--resume', ...args.slice(1)];
   if (!resumed && !input.native && !input.blank) args.push('--', input.skill?.prompt ?? input.hosted?.prompt ?? launchContext.initialPrompt);
   if (resumed && input.continueWork) args.push('--', RECOVERY_PROMPT);
   // Host provenance never overrides the session identity fields that follow.
-  const data = { ...(resumed?.data ?? {}), ...(!resumed ? input.hosted?.data ?? {} : {}), sessionId: request.requestId, nativeSessionId, provider: 'claude', workspaceId, cwd, model: fields.model, ...(runsOn ? { runsOn } : {}),
+  const data = { ...(resumed?.data ?? {}), ...(!resumed ? input.hosted?.data ?? {} : {}), sessionId: request.requestId, nativeSessionId, provider: 'claude', workspaceId, cwd, model: fields.model, ...(runsOn ? { runsOn } : {}), ...(agentType ? { agentType } : {}),
+    ...(!resumed && input.hosted?.permissionMode && !runsOn ? { startedPermissionMode: configured.mode } : {}),
+    ...(input.moved?.handoff !== undefined ? { handoff: input.moved.handoff } : {}), ...(input.moved?.startedPermissionMode ? { startedPermissionMode: configured.mode } : {}),
     // A box's setup agent belongs to the box's own item: kept on the item, it is what its secrets and placement are checked by.
     ...(runsOn && !resumed && typeof request.data.boxSetupFor === 'string' ? { boxSetupFor: request.data.boxSetupFor } : {}),
     cliVersion: capability.version, launchSettings, guideVersion: context.toolContext.version, projectSummary: context.projectSummary, ...(fields.summary ? { briefOverride: fields.summary } : {}), launchDirectory,

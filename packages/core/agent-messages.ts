@@ -20,6 +20,11 @@ export const agentMessageSchema = z.looseObject({
   sendAfter: isoTime.optional(),
   sendingSince: isoTime.optional(),
   failure: failureSchema.optional(),
+  /** Written by the table itself (a moved subagent's note, AGENT-HANDOFF-01): sent also while the person's queue is off. */
+  fromTable: z.literal(true).optional(),
+  /** Goes at the next turn end even while the agent's background work still runs (set only by the service: a moved
+   * subagent's note, which asks to stop work that may be that background work). */
+  sendWithBackgroundWork: z.literal(true).optional(),
 });
 export const agentMessagesSchema = z.looseObject({ version: z.number().int().positive(), sendInOrder: z.boolean().default(false), messages: z.array(agentMessageSchema).max(AGENT_MESSAGES_PER_ITEM) });
 export type AgentMessage = z.infer<typeof agentMessageSchema>;
@@ -89,7 +94,7 @@ export function applyAgentMessagesEdit(queue: AgentMessages, edit: AgentMessages
     }
     case 'arm': return change(queue, edit.id, message => ({ ...without(message, 'failure'), armedAt: at }));
     case 'disarm': return change(queue, edit.id, message => {
-      if (!message.armedAt && queue.sendInOrder && !message.failure) throw new Error('Send in order sends every message. Turn it off to hold this one back.');
+      if (!message.armedAt && queue.sendInOrder && !message.failure) throw new Error('Automatically send sends every message. Turn it off to hold this one back.');
       return without(message, 'armedAt', 'sendAfter');
     });
     case 'wait': return change(queue, edit.id, message => without(message, 'sendAfter'), true);
@@ -111,9 +116,11 @@ export function recoverInterruptedSends(queue: AgentMessages): AgentMessages | u
 
 /** What the agent is doing, as far as its queued messages are concerned. */
 export type AgentCondition = 'starting' | 'working' | 'idle' | 'asking' | 'goal' | 'stopped' | 'box' | 'unknown';
-export type AgentMessageHold = { kind: 'asking' | 'goal' | 'stopped' | 'box'; banner: string };
-/** Why armed messages are not sent by themselves now (QUEUE-07). */
-export function holdOf(condition: AgentCondition, name: string): AgentMessageHold | undefined {
+export type AgentMessageHold = { kind: 'asking' | 'goal' | 'stopped' | 'box' | 'background'; banner: string };
+/** Why armed messages are not sent by themselves now (QUEUE-07). `backgroundWork` is how much background work the agent's
+ * last turn end reported: while it runs an armed message waits for a turn end without it. */
+export function holdOf(condition: AgentCondition, name: string, backgroundWork?: number): AgentMessageHold | undefined {
+  if (condition === 'working' && backgroundWork) return { kind: 'background', banner: `Goes when ${name}’s background work ends · ${backgroundWork} running` };
   switch (condition) {
     case 'box': return { kind: 'box', banner: `Box disconnected. Armed messages wait and send after it reconnects and ${name} ends a turn.` };
     case 'stopped': return { kind: 'stopped', banner: `Session stopped. Resume to send; the first armed message goes when ${name} is ready.` };
@@ -140,7 +147,9 @@ export const GOAL_SEND_QUESTION = (name: string) => `${name} is working on a goa
 
 /** What the editor shows: the queue, the agent's condition, and whether its current idle turn end was already used or
  * came before the service started (`alreadyWaiting`), so an armed message waits for a new one. */
-export interface AgentMessagesView extends Pick<AgentMessages, 'sendInOrder' | 'messages'> { condition: AgentCondition; alreadyWaiting: boolean; atPrompt: boolean }
+export interface AgentMessagesView extends Pick<AgentMessages, 'sendInOrder' | 'messages'> { condition: AgentCondition; alreadyWaiting: boolean; atPrompt: boolean;
+  /** Background work the agent's last turn end reported, while it is still running. */
+  backgroundWork?: number }
 const ordinal = (n: number) => n % 10 === 1 && n % 100 !== 11 ? `${n}st` : n % 10 === 2 && n % 100 !== 12 ? `${n}nd` : n % 10 === 3 && n % 100 !== 13 ? `${n}rd` : `${n}th`;
 /** The cue line of one row (QUEUE-05, -08, -10). */
 export function agentMessageCue(view: AgentMessagesView, message: AgentMessage, now: number, name: string) {
@@ -148,9 +157,9 @@ export function agentMessageCue(view: AgentMessagesView, message: AgentMessage, 
   if (state === 'sending') return 'Sending…';
   if (state === 'failed') return message.failure!.reason;
   if (state === 'waiting') return view.condition === 'working' ? 'Send now joins the current turn' : '';
-  if (holdOf(view.condition, name)) return 'Armed · held';
+  if (holdOf(view.condition, name, message.sendWithBackgroundWork ? undefined : view.backgroundWork)) return 'Armed · held';
   const position = armedMessages(view).indexOf(message);
-  const inOrder = view.sendInOrder && !message.armedAt ? ' · Send in order' : '';
+  const inOrder = view.sendInOrder && !message.armedAt ? ' · Automatically send' : '';
   if (position > 0) return `${ordinal(position + 1)} in line, one per turn${inOrder}`;
   if (message.sendAfter && Date.parse(message.sendAfter) > now) return `${name} is already waiting · sending in ${Math.ceil((Date.parse(message.sendAfter) - now) / 1000)}`;
   if (view.condition === 'idle' && view.alreadyWaiting) return `${name} is already waiting · Send now?`;

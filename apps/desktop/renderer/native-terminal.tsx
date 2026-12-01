@@ -23,6 +23,11 @@ import { costDetail, costLine } from '../../../packages/remote-boxes/cost.ts';
 import type { BoxMenuEntry } from '../../../src/resource-plugins/items/remote-box/card.ts';
 import type { AgentProviderId } from '../../../packages/core/settings.ts';
 import { PixelGlyph } from './ui/pixel-glyph.tsx';
+import { SubagentsButton, SubagentsPopover, useSubagents } from './subagents.tsx';
+import { finishedGroupKey, gutterButtons, moveButton } from './subagents-view.ts';
+import { useAgentViewFeatures } from './agent-view-settings.ts';
+import { groupSubagentRows } from '../../../packages/core/subagent-handoff.ts';
+import type { SubagentRow } from '../../../packages/core/subagent-handoff.ts';
 
 /** Recent output for a fresh view, sized to the scrollback it can keep; older output is skipped. */
 const replayTail = (onBox: boolean) => replayTailBytes(terminalPreferences().scrollback, onBox);
@@ -116,8 +121,10 @@ class NativeChannel implements TerminalChannel {
 
 type TerminalOptions = NativeTerminalOptions;
 
-function SessionMenu({ open, setOpen, resume, resumeDisabled, prompt, promptDisabled, message, goal, messages, stop, stopDisabled, box, boxEntry, health, setupAgent }: {
+function SessionMenu({ open, setOpen, resume, resumeDisabled, prompt, promptDisabled, message, goal, messages, subagents, stop, stopDisabled, box, boxEntry, health, setupAgent }: {
   open: boolean; setOpen(open: boolean): void;
+  /** Move a subagent to the map (AGENT-HANDOFF-01), while the agent has one: its rows open below the entry. */
+  subagents?: { rows: readonly SubagentRow[]; move(agentId: string): void; moving?: string };
   resume?(): void; resumeDisabled: boolean; prompt(): void; promptDisabled: boolean; message: string; goal?(): void; messages?(): void; stop(): void; stopDisabled: boolean;
   box?: BoxView; boxEntry?(entry: BoxMenuEntry['id']): void;
   /** Show or Hide box health, while the box has health to hide. */
@@ -126,6 +133,10 @@ function SessionMenu({ open, setOpen, resume, resumeDisabled, prompt, promptDisa
   setupAgent?: { label: string; run(): void };
 }) {
   const trigger = useRef<HTMLButtonElement>(null), menu = useRef<HTMLDivElement>(null);
+  const [subagentsShown, setSubagentsShown] = useState(false), [finishedShown, setFinishedShown] = useState(false);
+  useEffect(() => { if (!open) { setSubagentsShown(false); setFinishedShown(false); } }, [open]);
+  const grouped = groupSubagentRows(subagents?.rows ?? []);
+  const subagentItem = (row: SubagentRow) => { const button = moveButton(row.agentId, subagents!.moving); return <button key={row.agentId} role="menuitem" disabled={button.disabled} aria-busy={button.busy || undefined} onClick={() => { close(true); subagents!.move(row.agentId); }}>{row.description}<small>{button.busy ? button.label : row.detail}</small></button>; };
   const close = (focus = false) => { setOpen(false); if (focus) trigger.current?.focus(); };
   useLayoutEffect(() => {
     if (!open) return;
@@ -157,6 +168,15 @@ function SessionMenu({ open, setOpen, resume, resumeDisabled, prompt, promptDisa
       <button role="menuitem" disabled={resumeDisabled || !resume} onClick={() => { close(true); resume?.(); }}>Resume / reconnect</button>
       {goal && <button role="menuitem" onClick={() => { close(); goal(); }}>Goal…</button>}
       {messages && <button role="menuitem" onClick={() => { close(); messages(); }}>Queued messages…</button>}
+      {subagents && subagents.rows.length > 0 && <>
+        <button role="menuitem" aria-haspopup="menu" aria-expanded={subagentsShown} onClick={() => setSubagentsShown(!subagentsShown)}>Move a subagent to the map</button>
+        {subagentsShown && <div className="native-session-submenu" role="group" aria-label="Move a subagent to the map">
+          {grouped.running.map(subagentItem)}
+          {grouped.finished && <button role="menuitem" aria-haspopup="menu" aria-expanded={finishedShown} onClick={() => setFinishedShown(!finishedShown)}
+            onKeyDown={event => { const next = finishedGroupKey(finishedShown, event.key); if (next !== undefined && event.key.startsWith('Arrow')) { event.preventDefault(); setFinishedShown(next); } }}>{grouped.finished.label}</button>}
+          {grouped.finished && finishedShown && <div className="native-session-submenu" role="group" aria-label={grouped.finished.label}>{grouped.finished.rows.map(subagentItem)}</div>}
+        </div>}
+      </>}
       <button role="menuitem" disabled={promptDisabled} aria-describedby="agent-prompt-explanation" onClick={() => { close(true); prompt(); }}>Add system prompt</button>
       <p id="agent-prompt-explanation">{message}</p>
       {box && boxEntry && <><hr /><BoxMenuItems box={box} part="changes" choose={entry => { close(true); boxEntry(entry); }} /></>}
@@ -207,9 +227,28 @@ function NativeTerminal({ sessionId, active, options }: { sessionId: string; act
   const [goal, setGoal] = useState<AgentGoalView>(), [goalOpen, setGoalOpen] = useState(false), [goalRevision, refreshGoal] = useState(0);
   const { box, refresh: refreshBox } = useBox(options.boxId), [boxForm, setBoxForm] = useState<BoxFormKind>();
   const [messagesOpen, setMessagesOpen] = useState(false), [messageDraft, setMessageDraft] = useState(''), messagesButton = useRef<HTMLButtonElement>(null);
-  const agentMessages = useAgentMessages(options.messages, active, messagesOpen);
-  useNoticesAside(Boolean(options.messages) && active, messagesOpen, messagesButton);
+  // Settings → Agents → In the agent's view: a feature switched off takes its button, popover and menu entry with it.
+  const features = useAgentViewFeatures(), queueMessages = features.messageQueue ? options.messages : undefined, subagentOptions = features.subagents ? options.subagents : undefined;
+  const agentMessages = useAgentMessages(queueMessages, active, messagesOpen);
+  useNoticesAside(Boolean(queueMessages) && active, messagesOpen, messagesButton);
   const closeMessages = () => { setMessagesOpen(false); messagesButton.current?.focus(); };
+  // The subagents popover and the queue's are open one at a time.
+  const [subagentsOpen, setSubagentsOpen] = useState(false), subagentsButton = useRef<HTMLButtonElement>(null);
+  const subagents = useSubagents(subagentOptions, active);
+  const gutter = gutterButtons({ queue: Boolean(queueMessages), subagents: Boolean(subagentOptions) });
+  useEffect(() => { if (!queueMessages) setMessagesOpen(false); if (!gutter.includes('subagents')) setSubagentsOpen(false); }, [queueMessages, gutter.join()]);
+  const closeSubagents = () => { setSubagentsOpen(false); subagentsButton.current?.focus(); };
+  // A refusal is shown as an error; a move that went ahead with a caveat as a status line.
+  const [handoffStatus, setHandoffStatus] = useState('');
+  const moveSubagent = (agentId: string) => {
+    const description = subagents.rows.find(row => row.agentId === agentId)?.description ?? 'the subagent';
+    setHandoffStatus(`Moving “${description}” to the map…`);
+    void action(async () => {
+      try { const reply = await subagents.move(agentId); setHandoffStatus(reply.moved ? reply.notice ?? '' : ''); if (!reply.moved) setError(reply.notice ?? 'Nothing was moved.'); }
+      catch (error) { setHandoffStatus(''); throw error; }
+      finally { setSubagentsOpen(false); }
+    });
+  };
   const onBox = Boolean(options.boxId);
   const [healthShown, setHealthShown] = useBoxHealthShown(options.boxId);
   const boxEntry = (entry: BoxMenuEntry['id']) => {
@@ -220,7 +259,7 @@ function NativeTerminal({ sessionId, active, options }: { sessionId: string; act
   const metadata = useRef(''), opening = useRef(true);
   const channel = useMemo(() => new NativeChannel(sessionId, setError), [sessionId]);
   useEffect(() => () => channel.dispose(), [channel]);
-  useEffect(() => { if (!active) { setMenuOpen(false); setMessagesOpen(false); } else opening.current = true; }, [active]);
+  useEffect(() => { if (!active) { setMenuOpen(false); setMessagesOpen(false); setSubagentsOpen(false); } else opening.current = true; }, [active]);
   useEffect(() => {
     if (!active || !options.prompt || (!menuOpen && promptStatus?.state !== 'queued')) return;
     let cancelled = false, timer: ReturnType<typeof setTimeout>;
@@ -344,7 +383,8 @@ function NativeTerminal({ sessionId, active, options }: { sessionId: string; act
           promptDisabled={busy || !options.prompt || session?.state !== 'running' || !!session.stopRequestedAt || promptStatus?.state === 'queued' || promptStatus?.state === 'unavailable'}
           message={options.prompt ? promptStatus?.message ?? 'Adds the workbench guide and current project context with your next prompt. Claude’s own system instructions stay intact.' : 'Adding context to a running session is available for Claude and Codex.'}
           goal={options.goal && (() => setGoalOpen(true))}
-          messages={options.messages && (() => setMessagesOpen(true))}
+          messages={queueMessages && (() => { setSubagentsOpen(false); setMessagesOpen(true); })}
+          subagents={subagentOptions && { rows: subagents.rows, move: moveSubagent, moving: subagents.moving }}
           stop={() => { void requestStop(); }} stopDisabled={stopDisabled} box={box} boxEntry={boxEntry}
           health={box && boxHealthToggle(box) ? { shown: healthShown, toggle: () => setHealthShown(!healthShown) } : undefined}
           setupAgent={box && setupAgentControl(box) ? { label: setupAgentControl(box)!.label, run: () => { void action(async () => { await runBoxes({ operation: setupAgentControl(box)!.operation, boxId: box.id }); refreshBox(); }); } } : undefined} />
@@ -357,7 +397,7 @@ function NativeTerminal({ sessionId, active, options }: { sessionId: string; act
         disabled={session?.state !== 'running' || !!session.stopRequestedAt || !!session.readOnly || session.displayThroughSequence !== undefined}
         send={key => { channel.write(key); terminalContent.current?.querySelector('textarea')?.focus({ preventScroll: true }); }} />}
     </div>;
-  return <div className="native-terminal" data-session-state={session?.state ?? 'connecting'} data-agent-messages={options.messages ? true : undefined}>
+  return <div className="native-terminal" data-session-state={session?.state ?? 'connecting'} data-agent-messages={gutter.length ? true : undefined}>
     {options.toolbar ? active && createPortal(toolbar, options.toolbar) : toolbar}
     {confirmStop && session?.state === 'running' && !session.stopRequestedAt && <div className="terminal-stop-confirm">
       <InlineConfirm confirmLabel="Stop" keepLabel="Keep running" busy={busy} cancel={() => setConfirmStop(false)} confirm={stop}
@@ -365,6 +405,7 @@ function NativeTerminal({ sessionId, active, options }: { sessionId: string; act
     </div>}
     {(error || readError || promptError) && <div className="terminal-error" role="alert">{error || readError || promptError}</div>}
     {promptStatus && ['queued', 'acknowledged'].includes(promptStatus.state) && <div className="terminal-prompt-status" role="status">{promptStatus.message}</div>}
+    {handoffStatus && <div className="terminal-prompt-status" role="status">{handoffStatus}</div>}
     {box && <BoxProgress box={box} healthShown={healthShown} start={() => { void action(async () => { await runBoxes({ operation: 'start', boxId: box.id }); refreshBox(); }); }} />}
     {box && boxForm && <BoxForm box={box} kind={boxForm} close={() => setBoxForm(undefined)} done={() => { setBoxForm(undefined); refreshBox(); }} />}
     {goal && <GoalStatus goal={goal} onBox={Boolean(options.boxId)} />}
@@ -374,10 +415,13 @@ function NativeTerminal({ sessionId, active, options }: { sessionId: string; act
       resume={() => { void action(async () => { await options.goal!.resume(); setGoalOpen(false); refreshGoal(revision => revision + 1); }); }}
       stop={() => { void action(async () => { await options.goal!.stop(); setGoalOpen(false); refreshGoal(revision => revision + 1); }); }} />}
     <div ref={terminalContent} className="terminal-content" aria-busy={replaying || undefined}><TerminalSurface channel={channel} active={active} nativeShiftEnter={options.agentMenu} nativePaste={options.nativePaste} selectionCut={options.selectionCut} readOnly={Boolean(session?.readOnly) || session?.state !== 'running'} /></div>
-    {options.messages && <div className="agent-messages-gutter">
-      <AgentMessagesButton view={agentMessages.view} open={messagesOpen} button={messagesButton} name={options.agentName ?? 'the agent'} toggle={() => { if (messagesOpen) closeMessages(); else setMessagesOpen(true); }} />
+    {gutter.length > 0 && <div className="agent-messages-gutter">
+      {gutter.includes('queue') && <AgentMessagesButton view={agentMessages.view} open={messagesOpen} button={messagesButton} name={options.agentName ?? 'the agent'} toggle={() => { if (messagesOpen) closeMessages(); else { setSubagentsOpen(false); setMessagesOpen(true); } }} />}
+      {gutter.includes('subagents') && <SubagentsButton rows={subagents.rows} open={subagentsOpen} button={subagentsButton} toggle={() => { if (subagentsOpen) closeSubagents(); else { setMessagesOpen(false); setSubagentsOpen(true); } }} />}
     </div>}
-    {options.messages && active && messagesOpen && <AgentMessagesEditor view={agentMessages.view} run={agentMessages.run} error={agentMessages.error} name={options.agentName ?? 'the agent'}
+    {gutter.includes('subagents') && active && subagentsOpen && <SubagentsPopover rows={subagents.rows} name={options.agentName ?? 'the agent'} left={subagentsButton.current?.offsetLeft ?? 0}
+      moving={subagents.moving} close={closeSubagents} move={agentId => { moveSubagent(agentId); }} />}
+    {queueMessages && active && messagesOpen && <AgentMessagesEditor view={agentMessages.view} run={agentMessages.run} error={agentMessages.error} name={options.agentName ?? 'the agent'}
       close={closeMessages} draft={messageDraft} setDraft={setMessageDraft} />}
   </div>;
 }

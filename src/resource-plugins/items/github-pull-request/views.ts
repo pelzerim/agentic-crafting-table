@@ -9,7 +9,7 @@ import { mountWorkflowAction } from '../github-review-run/action.ts';
 import { runArchitectureAction, runReviewContextAction } from './context-actions.ts';
 import { openResourceChoices } from '../../choices.ts';
 import { titleTag } from './show-ship.ts';
-import { AUTO_DEPLOY_OPERATION } from '../github-rollout/auto-deploy.ts';
+import { AUTO_DEPLOY_OPERATION, AUTO_DEPLOY_SETTINGS_VIEW } from '../github-rollout/auto-deploy.ts';
 import { mountReviewLoop } from './review-loop-line.ts';
 import { actionRows } from './auto-deploy-actions.ts';
 import type { ListedAction } from './auto-deploy-actions.ts';
@@ -18,6 +18,10 @@ import { previewPull } from './preview.ts';
 import { formatWhen } from '../../format-when.ts';
 import { emptyState, mountViewHeader, skeleton, staleNotice } from '../../view-header.ts';
 import { autoValidates, pullHeader, pullViewIdentity } from './header.ts';
+import { mountValidationSpeed } from './validation-speed-control.ts';
+import { followViewRequest } from '../../view-request.ts';
+import type { ValidationSpeed } from '../github-rollout/validation-speed.ts';
+import { openAutoDeploySettings } from '../github-rollout/auto-deploy-settings.ts';
 import { cardTags, tagInk } from '../../indicators.ts';
 import type { JsonObject, ResourcePluginViews, ResourceSnapshot, RelatedResourceItem } from '../../types.ts';
 import type { GitHubPullRequest, MergeWhenReady } from '../../../../packages/provider-runtime/github.ts';
@@ -84,14 +88,22 @@ export const githubPullRequestViews: ResourcePluginViews = {
     draftToggle.onclick = () => openState(draftToggle, draftToggle.dataset.change ?? '');
     closeToggle.onclick = () => openState(closeToggle, closeToggle.dataset.change ?? '');
     draftToggle.dataset.menuGroup = closeToggle.dataset.menuGroup = 'state';
-    const autoDeploy = element('button', 'Auto deploy', 'pr-auto-deploy'); autoDeploy.type = 'button'; autoDeploy.setAttribute('aria-label', 'Auto deploy'); autoDeploy.setAttribute('aria-haspopup', 'menu'); autoDeploy.setAttribute('aria-expanded', 'false');
+    const autoDeploy = element('button', 'Auto deploy…', 'pr-auto-deploy'); autoDeploy.type = 'button'; autoDeploy.setAttribute('aria-label', 'Auto deploy…'); autoDeploy.setAttribute('aria-haspopup', 'dialog'); autoDeploy.setAttribute('aria-expanded', 'false');
     autoDeploy.title = 'Tag, merge, deploy, validate and approve every phase, halting on any doubt';
-    let closeAutoDeploy: (() => void) | undefined;
+    let closeAutoDeploy: (() => void) | undefined, closeSettings: (() => void) | undefined;
+    /** The Auto deploy settings window; focus returns to the Actions menu when the button is folded into it. */
+    const openSettings = () => {
+      if (!active || disposed) return;
+      closeAutoDeploy?.();
+      const opener = autoDeploy.hasAttribute('data-view-overflow') ? autoDeploy.closest('.view-header-tools')?.querySelector<HTMLElement>('.view-more') ?? autoDeploy : autoDeploy;
+      closeSettings = openAutoDeploySettings(opener, services, async () => { if (active && !disposed) await readAutoDeploy(); });
+    };
     autoDeploy.onclick = () => {
       if (!active || disposed) return;
+      if (seenState !== 'armed') { openSettings(); return; }
       if (autoDeploy.getAttribute('aria-expanded') === 'true') { closeAutoDeploy?.(); return; }
       closeAutoDeploy = openResourceChoices(autoDeploy, services, { load: 'options', apply: 'set', runtime: AUTO_DEPLOY_OPERATION }, () => active && !disposed ? readAutoDeploy() : Promise.resolve(),
-        report, { menu: 'Auto deploy', loading: 'Checking auto deploy…', pending: 'Updating auto deploy…', reportLoad: true });
+        report, { menu: 'Auto deploy', loading: 'Checking auto deploy…', pending: 'Updating auto deploy…', reportLoad: true, view: openSettings });
     };
     const deployText = element('span', '', 'pr-auto-deploy-text'), stopDeploy = element('button', 'Stop', 'pr-auto-deploy-stop'); stopDeploy.type = 'button';
     stopDeploy.setAttribute('aria-label', 'Stop auto deploy'); stopDeploy.title = 'Nothing further is tagged, merged or approved. A write already sent is not undone.';
@@ -127,8 +139,9 @@ export const githubPullRequestViews: ResourcePluginViews = {
     /** The status line follows the service's record: armed with Stop, then its last word (done or halted) until the next start.
      * Arming seen while the view is open unfolds the action list. */
     async function readAutoDeploy() {
-      const value = await services.runAction(AUTO_DEPLOY_OPERATION, { operation: 'status' }).catch(() => undefined) as { state?: string; line?: string; events?: ListedAction[] } | undefined;
+      const value = await services.runAction(AUTO_DEPLOY_OPERATION, { operation: 'status' }).catch(() => undefined) as { state?: string; line?: string; events?: ListedAction[]; speed?: { others?: ValidationSpeed } } | undefined;
       if (disposed) return;
+      speed.setOthers(value?.speed?.others);
       const state = value?.state ?? 'off', events = value?.events ?? [];
       if (seenState !== undefined && seenState !== 'armed' && state === 'armed') { actionsOpen = true; deployToggle.setAttribute('aria-expanded', 'true'); }
       seenState = state;
@@ -136,7 +149,7 @@ export const githubPullRequestViews: ResourcePluginViews = {
       deployToggle.hidden = !events.length; deployToggle.textContent = `${events.length} action${events.length === 1 ? '' : 's'}`;
       deployToggle.setAttribute('aria-label', `${deployToggle.textContent} of auto deploy`); renderDeployActions(events, state); deployActions.hidden = !actionsOpen || deployStatus.hidden || !events.length;
       deployText.textContent = value?.line ?? ''; stopDeploy.hidden = state !== 'armed';
-      autoDeploy.textContent = state === 'armed' ? 'Auto deploy · on' : 'Auto deploy'; autoDeploy.setAttribute('aria-label', autoDeploy.textContent);
+      autoDeploy.textContent = state === 'armed' ? 'Auto deploy · on' : 'Auto deploy…'; autoDeploy.setAttribute('aria-label', autoDeploy.textContent); autoDeploy.setAttribute('aria-haspopup', state === 'armed' ? 'menu' : 'dialog');
     }
     const reviewLoop = mountReviewLoop(document, services, resource, message => report(message));
     primary.append(reviewToggle, reviewLoop.entry, showShip, merge, autoDeploy, draftToggle, closeToggle); tools.append(descriptionPanel);
@@ -193,7 +206,9 @@ export const githubPullRequestViews: ResourcePluginViews = {
       catch (failure) { autoValidateBox.checked = !on; if (!disposed) notify((failure as Error).message); }
       finally { autoValidateBox.disabled = false; }
     };
-    header.actions.append(autoValidate, primary); header.update({ meta: pullHeader(undefined, undefined, repository).meta, link });
+    // The speed of every validation of this pull request's rollouts: manual, Auto validate and Auto deploy (VALIDATION-SPEED).
+    const speed = mountValidationSpeed(document, services, resource, message => notify(message));
+    header.actions.append(autoValidate, speed.select, speed.entry, primary); header.yieldRoom(speed); header.update({ meta: pullHeader(undefined, undefined, repository).meta, link });
     let pull: GitHubPullRequest | undefined, disposed = false, active = false, generation = 0, observedAt: string | undefined;
     let statusTimer: ReturnType<typeof setTimeout> | undefined;
     let loading = false, renderedPull = '', renderedDiscussion = '';
@@ -504,6 +519,8 @@ export const githubPullRequestViews: ResourcePluginViews = {
     }
     // The map's saved state of this item changed (a pending change confirmed or taken back, a poll): read the service's copy again.
     let saved = '', again = false;
-    return { update(snapshot) { const key = JSON.stringify([snapshot.label, snapshot.indicators]); if (key === saved) return; const first = !saved; saved = key; if (!first && active && !disposed) void load(); }, setActive(value) { if (value === active) return; const entered = value && !active; active = value; offRelated?.(); offRelated = undefined; offPreferences?.(); offPreferences = undefined; if (value) offPreferences = services.observePreferences?.(preferences => { applyTitleTags(preferences); const saved = preferences.pullRequestConversation; if (saved && typeof saved === 'object' && !Array.isArray(saved)) { visibility = { ...DEFAULT_CONVERSATION, ...saved } as typeof visibility; renderComments(latestComments, latestTotal); } }); if (value) offRelated = services.observeRelated?.(items => { related = items; renderRelated(); }); workflowAction.setActive(value); reviewLoop.setActive(value); reviewEpoch++; clearTimeout(reviewTimer); clearTimeout(statusTimer); if (entered) { void load(); void loadReviewOptions(); void pollReviews(); } }, dispose() { explaining?.abort(); offRework?.(); closeMerge?.(); closeAutoDeploy?.(); reviewLoop.dispose(); closeShowShip?.(); closeState?.(); header.dispose(); offPreferences?.(); offRelated?.(); workflowAction.dispose(); disposed = true; clearTimeout(reviewTimer); clearTimeout(statusTimer); generation++; root.remove(); } };
+    // A pick on the map that opens the Auto deploy settings window asks for it through the view state.
+    const settingsRequest = followViewRequest(services, AUTO_DEPLOY_SETTINGS_VIEW, openSettings);
+    return { update(snapshot) { const key = JSON.stringify([snapshot.label, snapshot.indicators]); if (key === saved) return; const first = !saved; saved = key; if (!first && active && !disposed) void load(); }, setActive(value) { if (value === active) return; const entered = value && !active; active = value; offRelated?.(); offRelated = undefined; offPreferences?.(); offPreferences = undefined; if (value) offPreferences = services.observePreferences?.(preferences => { applyTitleTags(preferences); const saved = preferences.pullRequestConversation; if (saved && typeof saved === 'object' && !Array.isArray(saved)) { visibility = { ...DEFAULT_CONVERSATION, ...saved } as typeof visibility; renderComments(latestComments, latestTotal); } }); if (value) offRelated = services.observeRelated?.(items => { related = items; renderRelated(); }); workflowAction.setActive(value); reviewLoop.setActive(value); reviewEpoch++; clearTimeout(reviewTimer); clearTimeout(statusTimer); if (entered) { void load(); void loadReviewOptions(); void pollReviews(); } settingsRequest.setActive(value); }, dispose() { explaining?.abort(); offRework?.(); closeMerge?.(); closeAutoDeploy?.(); closeSettings?.(); settingsRequest.dispose(); speed.dispose(); reviewLoop.dispose(); closeShowShip?.(); closeState?.(); header.dispose(); offPreferences?.(); offRelated?.(); workflowAction.dispose(); disposed = true; clearTimeout(reviewTimer); clearTimeout(statusTimer); generation++; root.remove(); } };
   },
 };

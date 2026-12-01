@@ -28,6 +28,8 @@ export const agentViews: ResourcePluginViews = {
         stop: () => services.runAction('agent.goal', { operation: 'stop' }),
       } : undefined,
       messages: GOAL_PROVIDERS.includes(String(resource.data.provider)) ? { run: input => services.runAction('agent.messages', input) } : undefined,
+      // A box agent's subagent transcripts are on its box (AGENT-HANDOFF-01).
+      subagents: resource.data.provider === 'claude' && !resource.data.runsOn ? { run: input => services.runAction('agent.subagents', input) } : undefined,
       resume: async () => {
         requestId ??= crypto.randomUUID();
         try { await services.runAction('agent.resume', { requestId }); requestId = undefined; }

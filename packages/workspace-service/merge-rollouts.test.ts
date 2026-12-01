@@ -101,3 +101,19 @@ test('a merged PR whose REST read carries no merge commit still finds its deploy
     await poll(); assert.equal(github.mergeCommitReads, 1, 'outside the window nothing more is read');
   } finally { await coordinator.close(); store.close(); rmSync(directory, { recursive: true, force: true }); }
 });
+
+test('changing a pull request\'s Auto validate or validation speed keeps its cached read', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'craft-pull-settings-cache-')), store = new SqliteStore(join(directory, 'workspace.sqlite')), control = new WorkspaceControl(store);
+  const github = githubFixture(); let now = Date.now();
+  const coordinator = new ResourceCoordinator(store, control, github.host(control.registry), github.connections, async () => {}, () => now);
+  const apply = async (commands: any[]) => { await control.dispatch({ commandId: randomUUID(), expectedRevision: (await control.read()).revision, actor: { kind: 'user', id: 'fixture' }, commands }); };
+  try {
+    await apply([{ type: 'project.create', id: 'project', title: 'Billing', summary: '', position: { x: 0, y: 0 } }]);
+    const { nodeId } = await coordinator.attach({ requestId: randomUUID(), nodeId: randomUUID(), resourceId: randomUUID(), expectedRevision: 0, pluginId: 'github.pull-request', title: 'PR', projectId: 'project', position: { x: 100, y: 100 }, data: { url: 'https://github.com/fixture/billing/pull/42' } }) as { nodeId: string };
+    now += 61_000; await coordinator.poll();
+    assert.ok(await coordinator.cached(nodeId));
+    const data = async () => { const state = await control.read(); return state.resources.find(resource => resource.id === state.nodes.find(node => node.id === nodeId)!.resourceId)!.data; };
+    await apply([{ type: 'item.update', id: nodeId, data: { ...await data(), validationSpeed: 'quick', autoValidate: false } }]);
+    assert.ok(await coordinator.cached(nodeId), 'the read survives the person\'s settings');
+  } finally { await coordinator.close(); store.close(); rmSync(directory, { recursive: true, force: true }); }
+});

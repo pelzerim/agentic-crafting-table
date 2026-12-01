@@ -38,6 +38,8 @@ function fixture(settings: { agentChangeDelayMs?: number; boxSetupAgent?: boolea
   let setupStartFails = false, tokenCopyFails = false;
   let launchFails = false, commandFailure: ((script: string) => string | undefined) | undefined;
   const logged: string[] = [];
+  const resumed: string[] = [], itemGoals = new Map<string, { state: string }>();
+  let resumeFails = false, resumeHangs = false;
   let doctorSays = 'ok supervisor\nok terminal\nok agent-cli\n', quietSince: number | undefined, goalRunning = false, activityAnswers = true;
   let skillFolders = [{ name: 'review', folder: '/fixture/home/.claude/skills/review', files: [{ path: 'SKILL.md', size: Buffer.byteLength('content of /fixture/home/.claude/skills/review/SKILL.md') }, { path: '.env', size: 5 }] }];
   /** The box setup agent's side: what it was started with, told and asked, and whether its item is hidden. */
@@ -98,7 +100,9 @@ function fixture(settings: { agentChangeDelayMs?: number; boxSetupAgent?: boolea
     ownBox: async nodeId => owners.get(nodeId),
     turnEndedAt: async nodeId => turnEnds.get(nodeId), agentChangeDelayMs: settings.agentChangeDelayMs ?? 20,
     log: (line: string) => { logged.push(line); },
-    agents: { place: async request => { shown.push(request); }, launchPlaced: async request => { started.push(request); if (launchFails) throw new Error('The box supervisor refused the launch'); } },
+    agents: { place: async request => { shown.push(request); }, launchPlaced: async request => { started.push(request); if (launchFails) throw new Error('The box supervisor refused the launch'); },
+      resume: async nodeId => { if (resumeHangs) await new Promise(() => {}); if (resumeFails) throw new Error('Bring this item back from Undermap before resuming it.'); resumed.push(nodeId); } },
+    itemGoal: async nodeId => itemGoals.get(nodeId), resumeWaitMs: 40,
     goalState: async sessionId => goalStates.get(sessionId),
     sessionHeard: async nodeId => heard.has(nodeId),
     sessionLines: async () => screen,
@@ -123,7 +127,7 @@ function fixture(settings: { agentChangeDelayMs?: number; boxSetupAgent?: boolea
   let boxes = make();
   boxes.run({ operation: 'configure', profile: 'person', region: 'xx-test-1', instanceProfile: 'box-profile' });
   return {
-    deletedItems, setupAgent, order, owners, endpoints, goalStates, shown, started, attention, doctor(text: string) { doctorSays = text; }, failLaunches(value: boolean) { launchFails = value; }, failCommands(rule: typeof commandFailure) { commandFailure = rule; }, failForwards(value: boolean) { forwardFails = value; }, heard, showScreen(lines: string[]) { screen = lines; }, identityReads(value: string) { identityOnBox = value; }, failSetupStartOnce() { setupStartFails = true; }, failTokenCopyOnce() { tokenCopyFails = true; }, logged, quiet(since: number | undefined, goal = false, answers = true) { quietSince = since; goalRunning = goal; activityAnswers = answers; }, get clock() { return clock; }, turnEnds, machines, otherAccount, disks, diskOf, supervisors, links, knownHosts, store, copies, setupAgents, goals, placed, skills(next: typeof skillFolders) { skillFolders = next; }, get boxes() { return boxes; },
+    resumed, itemGoals, failResumes(value: boolean) { resumeFails = value; }, hangResumes(value: boolean) { resumeHangs = value; }, deletedItems, setupAgent, order, owners, endpoints, goalStates, shown, started, attention, doctor(text: string) { doctorSays = text; }, failLaunches(value: boolean) { launchFails = value; }, failCommands(rule: typeof commandFailure) { commandFailure = rule; }, failForwards(value: boolean) { forwardFails = value; }, heard, showScreen(lines: string[]) { screen = lines; }, identityReads(value: string) { identityOnBox = value; }, failSetupStartOnce() { setupStartFails = true; }, failTokenCopyOnce() { tokenCopyFails = true; }, logged, quiet(since: number | undefined, goal = false, answers = true) { quietSince = since; goalRunning = goal; activityAnswers = answers; }, get clock() { return clock; }, turnEnds, machines, otherAccount, disks, diskOf, supervisors, links, knownHosts, store, copies, setupAgents, goals, placed, skills(next: typeof skillFolders) { skillFolders = next; }, get boxes() { return boxes; },
     advance(ms: number) { clock += ms; },
     newBuild(hash: string) { currentBundle = { ...bundle, hash }; },
     setLiveSessions(count: number) { liveSessions = count; },
@@ -669,6 +673,55 @@ test('BOX-MAP-02: an agent placed on an existing box that is set up starts at on
     assert.equal(f.boxes.get(free.id)!.state, 'connected', 'the stopped box was started');
     assert.equal(f.boxes.get(free.id)!.itemId, 'second');
     assert.equal(f.setupAgents.length, 2, 'a box never set up is set up first');
+  } finally { await f.close(); }
+});
+
+test('BOX-MAP-07: starting a stopped box resumes the agent that ran on it; one whose goal is under way is left to the box supervisor, and one never launched is not resumed', async () => {
+  const f = fixture();
+  try {
+    const box = await f.create({ agent: agentRequest('first') });
+    f.goalStates.set('setup-session', { state: 'met' }); await f.boxes.refresh(); await f.boxes.settled();
+    assert.ok(f.boxes.get(box.id)!.agent?.launchedAt, 'the agent was launched');
+    assert.deepEqual(f.resumed, [], 'a first launch is no resume');
+    await f.boxes.run({ operation: 'stop', boxId: box.id }); await f.boxes.settled();
+    await f.boxes.run({ operation: 'start', boxId: box.id }); await f.boxes.settled();
+    assert.equal(f.boxes.get(box.id)!.state, 'connected');
+    assert.deepEqual(f.resumed, ['first']);
+    assert.ok(f.logged.includes(`box ${box.id.slice(0, 8)} agent resumed after start`), f.logged.join('\n'));
+    const resumedAgent = f.boxes.get(box.id)!.agent!;
+    assert.equal(resumedAgent.launchedAt, new Date(f.clock).toISOString(), 'the resume counts as its launch, so two silent minutes are counted from now');
+    assert.equal(resumedAgent.silent, undefined);
+    assert.ok(!f.attention.some(line => /has not started/.test(line)), 'a resumed agent is not flagged as silent at once');
+
+    f.itemGoals.set('first', { state: 'proposed' });
+    await f.boxes.run({ operation: 'stop', boxId: box.id }); await f.boxes.settled();
+    await f.boxes.run({ operation: 'start', boxId: box.id }); await f.boxes.settled();
+    assert.deepEqual(f.resumed, ['first', 'first'], 'no supervisor continues a goal that is only proposed');
+    f.resumed.pop();
+
+    f.itemGoals.set('first', { state: 'paused' });
+    await f.boxes.run({ operation: 'stop', boxId: box.id }); await f.boxes.settled();
+    await f.boxes.run({ operation: 'start', boxId: box.id }); await f.boxes.settled();
+    assert.deepEqual(f.resumed, ['first'], 'the box supervisor continues a goal under way');
+
+    f.itemGoals.set('first', { state: 'met' }); f.failResumes(true);
+    await f.boxes.run({ operation: 'stop', boxId: box.id }); await f.boxes.settled();
+    await f.boxes.run({ operation: 'start', boxId: box.id }); await f.boxes.settled();
+    assert.equal(f.boxes.get(box.id)!.state, 'connected', 'a resume that fails leaves the box started');
+    assert.equal(f.boxes.get(box.id)!.error, undefined);
+    assert.ok(f.logged.some(line => line === `box ${box.id.slice(0, 8)} agent not resumed after start: Bring this item back from Undermap before resuming it.`), f.logged.join('\n'));
+
+    f.failResumes(false); f.hangResumes(true);
+    await f.boxes.run({ operation: 'stop', boxId: box.id }); await f.boxes.settled();
+    await f.boxes.run({ operation: 'start', boxId: box.id }); await f.boxes.settled();
+    assert.equal(f.boxes.get(box.id)!.operation, undefined, 'a resume that does not answer does not keep the box busy');
+    assert.ok(f.logged.includes(`box ${box.id.slice(0, 8)} agent not resumed after start: the resume did not answer in time`), f.logged.join('\n'));
+    f.hangResumes(false);
+
+    const free = await f.create({ itemId: 'none' });
+    await f.boxes.run({ operation: 'stop', boxId: free.id }); await f.boxes.settled();
+    await f.boxes.run({ operation: 'start', boxId: free.id }); await f.boxes.settled();
+    assert.deepEqual(f.resumed, ['first'], 'a box without an agent resumes nothing');
   } finally { await f.close(); }
 });
 

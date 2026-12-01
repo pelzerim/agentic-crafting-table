@@ -26,7 +26,7 @@ test('QUEUE-02: the gutter of an agent view reserves the corner control’s whol
   assert.ok(gap >= 0);
   assert.doesNotMatch(gutter, /margin|position/, 'it takes its own room in the view, never borrowed from the edge');
   assert.equal(px(rule(css, '.agent-messages-button'), 'height'), 20);
-  assert.equal(px(rule(css, '.agent-messages-editor'), 'width'), 420);
+  assert.equal(px(rule(css, '.agent-messages-editor'), 'width'), 460);
 });
 
 test('QUEUE-03: in the composer Enter is a new line, Cmd+Enter adds and Cmd+Shift+Enter adds armed', () => {
@@ -52,8 +52,8 @@ test('QUEUE-03: dragging a row over another puts it there', () => {
   assert.deepEqual(dragOrder(['a', 'b', 'c'], 'b', 1), ['a', 'b', 'c'], 'over its own place');
 });
 
-test('QUEUE-03, -06: When finished says why it cannot be pressed while Send in order arms every message', () => {
-  assert.equal(armButtonTitle(view([message('a')], { sendInOrder: true }), message('a'), 'Claude'), 'Send in order arms every message');
+test('QUEUE-03, -06: When finished says why it cannot be pressed while Automatically send arms every message', () => {
+  assert.equal(armButtonTitle(view([message('a')], { sendInOrder: true }), message('a'), 'Claude'), 'Automatically send arms every message');
   assert.equal(armButtonTitle(view([message('a')]), message('a'), 'Claude'), 'Send when Claude has finished its turn');
 });
 
@@ -90,7 +90,7 @@ test('QUEUE-03: a row keeps its cue and actions on one line: the cue takes what 
   assert.match(rule('.agent-messages-cue'), /min-width: 0;/);
   assert.match(rule('.agent-messages-cue > span'), /text-overflow: ellipsis;[\s\S]*white-space: nowrap;|white-space: nowrap;[\s\S]*text-overflow: ellipsis;/);
   const width = Number(/width: (\d+)px;/.exec(rule('.agent-messages-editor'))?.[1]);
-  assert.ok(width >= 384 && width <= 420, String(width));
+  assert.ok(width >= 384 && width <= 460, String(width));
   const editor = readFileSync(new URL('./agent-messages.tsx', import.meta.url), 'utf8');
   assert.match(editor, /<span className="agent-messages-cue" title=\{cue \|\| undefined\}>/);
 });
@@ -109,4 +109,27 @@ test('QUEUE-02, -03: the bottom-left notices move aside while the corner control
 test('QUEUE-13: on a card in Needs me the card mark is drawn in neutral ink, never a tone that reads as amber', () => {
   const css = readFileSync(new URL('./styles/agent-messages.css', import.meta.url), 'utf8');
   assert.match(css, /\.map-card\[data-tier\] \.item-indicators \.card-agent-messages,\s*\.map-card\[data-tier\] \.item-indicators \.card-agent-messages\[data-armed\] \{\s*color: var\(--act-ink-dim\);/);
+});
+
+test('QUEUE-02: the queue button’s tooltip says what it is and how many wait or go when the agent finishes', async () => {
+  const { queueTooltip } = await import('./agent-messages-view.ts');
+  assert.equal(queueTooltip(undefined, 'Claude'), 'Queued messages');
+  assert.equal(queueTooltip(view([message('a'), message('b'), message('c', { armedAt: '2026-11-29T10:00:00.000Z' })]), 'Claude'), 'Queued messages · 2 waiting, 1 goes when Claude finishes');
+  assert.equal(queueTooltip(view([message('a', { armedAt: '2026-11-29T10:00:00.000Z' }), message('b', { armedAt: '2026-11-29T10:00:00.000Z' })]), 'Claude'), 'Queued messages · 2 go when Claude finishes');
+  assert.equal(queueTooltip(view([message('a', { armedAt: '2026-11-29T10:00:00.000Z' })], { condition: 'asking' }), 'Claude'), 'Queued messages · 1 held');
+});
+
+test('QUEUE-07: an armed message held by background work at a turn end says so, and the tooltip counts it as held', async () => {
+  const { holdOf } = await import('../../../packages/core/agent-messages.ts');
+  const { queueTooltip } = await import('./agent-messages-view.ts');
+  assert.deepEqual(holdOf('working', 'Claude', 3), { kind: 'background', banner: 'Goes when Claude’s background work ends · 3 running' });
+  assert.equal(holdOf('working', 'Claude'), undefined);
+  assert.equal(queueTooltip(view([message('a', { armedAt: '2026-11-29T10:00:00.000Z' })], { condition: 'working', backgroundWork: 3 }), 'Claude'), 'Queued messages · 1 held');
+  assert.equal(cornerState(view([message('a', { armedAt: '2026-11-29T10:00:00.000Z' })], { condition: 'working', backgroundWork: 3 }), 'Claude').armed?.held, true);
+});
+
+test('QUEUE-03, AGENT-HANDOFF-01: a message the table queued is labelled as ACT’s; the person’s own are not', async () => {
+  const { messageOrigin } = await import('./agent-messages-view.ts');
+  assert.equal(messageOrigin(message('a', { fromTable: true })), 'From ACT');
+  assert.equal(messageOrigin(message('b')), undefined);
 });

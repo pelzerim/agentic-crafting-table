@@ -19,8 +19,13 @@ test('the guide without package snippets stays within 3,200 characters', () => {
 });
 
 test('the guide that tells agents not to print secrets carries its own version, so resumed sessions receive it', () => {
-  assert.equal(AGENT_TOOL_CONTEXT_VERSION, '2026-11-29.2');
-  assert.ok(buildAgentToolContext(binding, []).prompt.startsWith('Agentic Crafting Table · workspace guide v2026-11-29.2\n'));
+  assert.equal(AGENT_TOOL_CONTEXT_VERSION, '2026-11-30.1');
+  assert.ok(buildAgentToolContext(binding, []).prompt.startsWith('Agentic Crafting Table · workspace guide v2026-11-30.1\n'));
+});
+
+test('AGENT-HANDOFF-01: the guide names the tools that move a grown subagent to the map', () => {
+  assert.match(AGENT_TOOL_GUIDE, /workspace_move_subagent_to_map/);
+  assert.match(AGENT_TOOL_GUIDE, /workspace_subagents/);
 });
 
 test('the compact guide keeps every behavioural rule', () => {

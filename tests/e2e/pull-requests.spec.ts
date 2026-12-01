@@ -207,7 +207,7 @@ test('Review desk shows connected summaries and revision context, adapts to narr
     await expect(page.locator('[data-expanded-item-id=pr]')).toHaveScreenshot('pull-request-review-desk-frame.png');
     // One Actions menu holds what used to be a row of header buttons; the state-chosen action is marked.
     const actions = prActions(page); await actions.open();
-    await expect(actions.menu.getByRole('menuitem')).toHaveText(['Review', 'Review loop', 'Show/Ship', 'Merge', 'Auto deploy', 'Convert to draft', 'Close…']);
+    await expect(actions.menu.getByRole('menuitem')).toHaveText(['Review', 'Review loop', 'Show/Ship', 'Merge', 'Auto deploy…', 'Convert to draft', 'Close…']);
     await expect(actions.menu.getByRole('separator')).toHaveCount(1);
     await expect(actions.item('Merge')).toHaveAttribute('data-primary', '');
     await expect(actions.menu).toHaveScreenshot('pull-request-actions-menu.png');

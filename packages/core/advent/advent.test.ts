@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ADVENT_DOORS, activeGiftIds, closedDoorsLine, adventDoorGrid, adventMapMenu, adventSettingsSummary, adventDoorNote, adventSundays, candleRowsShorter, lightableCandles, litCandles, lightCandle, christmasColoured, setChristmasColoured, adventCalendar, adventSeason, availableDoors, openDoor, openedDoorIds, setGiftSwitchedOn, christmasGreetingDue, christmasGreetingOn, christmasGreetingShown, setChristmasGreeting, untilNextAdventDay, adventSettingsSections, type AdventSettings } from './advent.ts';
+import { ADVENT_DOORS, activeGiftIds, adventRailSlot, closedDoorsLine, adventDoorGrid, adventMapMenu, adventSettingsSummary, adventDoorNote, adventSundays, candleRowsShorter, lightableCandles, litCandles, lightCandle, christmasColoured, setChristmasColoured, adventCalendar, adventSeason, availableDoors, openDoor, openedDoorIds, setGiftSwitchedOn, christmasGreetingDue, christmasGreetingOn, christmasGreetingShown, setChristmasGreeting, untilNextAdventDay, adventSettingsSections, type AdventSettings } from './advent.ts';
 
 const on = (year: number, month: number, day: number, hour = 9) => new Date(year, month - 1, day, hour);
 const fresh: AdventSettings = { enabled: true, opened: {}, switchedOff: [] };
@@ -195,6 +195,23 @@ test('Christmas plots and projects are kept by id in their gift’s options, so 
   const project = setChristmasColoured(two, 'christmas-project-colour', 'project-1', true);
   assert.deepEqual(project.giftOptions?.['christmas-plot-colour'], { ids: ['plot-1', 'plot-2'] }, 'each gift keeps its own');
   assert.deepEqual([...christmasColoured({ ...fresh, giftOptions: { 'christmas-plot-colour': { ids: ['a', 3, 'b'] } } }, 'christmas-plot-colour')], ['a', 'b']);
+});
+
+test('the rail slot shows the latest closed door, counts the earlier ones and names them in its tooltip', () => {
+  assert.deepEqual(adventRailSlot(fresh, on(2026, 12, 5)), { day: 5, earlierClosed: 4, label: 'Advent Calendar · door 5, 4 earlier doors closed' });
+  assert.deepEqual(adventRailSlot(fresh, on(2026, 12, 1)), { day: 1, earlierClosed: 0, label: 'Advent Calendar · door 1' });
+  const firstOpened = ADVENT_DOORS.slice(1, 3).reduce((settings, door) => openDoor(settings, 2026, door.id), fresh);
+  assert.deepEqual(adventRailSlot(firstOpened, on(2026, 12, 3)), { day: 1, earlierClosed: 0, label: 'Advent Calendar · door 1' });
+  const oneEarlier = openDoor(fresh, 2026, ADVENT_DOORS[0].id);
+  assert.equal(adventRailSlot(oneEarlier, on(2026, 12, 3))!.label, 'Advent Calendar · door 3, 1 earlier door closed');
+  const allOpened = ADVENT_DOORS.slice(0, 3).reduce((settings, door) => openDoor(settings, 2026, door.id), fresh);
+  assert.deepEqual(adventRailSlot(allOpened, on(2026, 12, 3)), { day: undefined, earlierClosed: 0, label: 'Advent Calendar' });
+});
+
+test('the rail has no calendar slot while the calendar is off or out of season', () => {
+  assert.equal(adventRailSlot({ ...fresh, enabled: false }, on(2026, 12, 3)), undefined);
+  assert.equal(adventRailSlot(fresh, on(2026, 11, 30)), undefined);
+  assert.equal(adventRailSlot(fresh, on(2027, 1, 1)), undefined);
 });
 
 test('the sheet names the earlier doors still closed in one line', () => {

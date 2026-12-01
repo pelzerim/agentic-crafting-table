@@ -289,6 +289,9 @@ test('a pose lives only while it can be true, and an ended session keeps no deco
   assert.deepEqual([ended.pose, 'beside' in ended, 'tasks' in ended, 'bell' in ended, 'pen' in ended], ['ended', false, false, false, false]);
   await update({ activity: 'working' }); assert.equal('pose' in (await node()), false);
   await assert.rejects(update({ pose: 'dancing' })); await assert.rejects(update({ tasks: { done: 3, total: 2 } })); await assert.rejects(update({ moment: { kind: 'leap', at: 1 } }));
+  // A coffee carries where along the card it was poured (AGENT-COFFEE-01).
+  await update({ moment: { kind: 'coffee', at: 1_700_000_000_000, along: .25 } }); assert.deepEqual((await node()).moment, { kind: 'coffee', at: 1_700_000_000_000, along: .25 });
+  await assert.rejects(update({ moment: { kind: 'coffee', at: 1, along: 1.5 } }));
 });
 
 test('a link can be kept off the map until one of its ends is in view, and only by hover', async () => {

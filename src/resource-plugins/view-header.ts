@@ -74,11 +74,20 @@ export function skeleton(document: Document) {
   return block;
 }
 
+/** A header control that gives way before the title row shrinks: first compact, then folded into the actions menu, where a button
+ * that `fold` shows stands in for it. */
+export interface RoomYielding { compact(on: boolean): void; fold(on: boolean): void }
+/** Makes `controls` compact, then folds them, one step at a time, until `overflows` says the row fits; they start at full size. */
+export function giveRoom(controls: readonly RoomYielding[], overflows: () => boolean) {
+  for (const control of controls) { control.fold(false); control.compact(false); }
+  for (const step of ['compact', 'fold'] as const) for (const control of controls) { if (!overflows()) return; control[step](true); }
+}
+
 /** Secondary header actions that no longer fit in `row` move behind a "More actions" button. A
  * collapsed action stays in place, invisible under that button, so a menu it opens anchors there.
  * With `always`, every action lives in that one menu: the primary one is marked, a disabled one
  * says why, and a rule separates actions whose `data-menu-group` differs. */
-function overflowActions(document: Document, actions: HTMLElement, more: HTMLButtonElement, row: HTMLElement, always?: string) {
+function overflowActions(document: Document, actions: HTMLElement, more: HTMLButtonElement, row: HTMLElement, always: string | undefined, yielding: readonly RoomYielding[]) {
   const window = document.defaultView;
   let collapsed: HTMLElement[] = [], frame = 0, menu: HTMLElement | undefined;
   const label = (control: HTMLElement) => control.getAttribute('aria-label') || control.textContent?.trim() || '';
@@ -122,19 +131,28 @@ function overflowActions(document: Document, actions: HTMLElement, more: HTMLBut
     const before = collapsed.map(label).join('\n');
     for (const control of collapsed) control.removeAttribute('data-view-overflow');
     collapsed = []; more.hidden = true; row.removeAttribute('data-view-tight');
+    for (const control of yielding) { control.fold(false); control.compact(false); }
+    const shown = () => [...actions.querySelectorAll<HTMLElement>('button, a[href]')].filter(control => !control.hasAttribute('data-view-overflow') && control.checkVisibility());
     if (always) {
-      collapsed = [...actions.querySelectorAll<HTMLElement>('button, a[href]')].filter(control => control.checkVisibility());
+      collapsed = shown();
       for (const control of collapsed) control.setAttribute('data-view-overflow', '');
-      more.hidden = !collapsed.length; row.toggleAttribute('data-view-tight', row.isConnected && overflows());
+      more.hidden = !collapsed.length;
     } else if (row.isConnected && overflows()) {
-      const candidates = [...actions.querySelectorAll<HTMLElement>('button, a[href]')]
-        .filter(control => !control.hasAttribute('data-primary') && control.checkVisibility()).reverse();
-      for (const control of candidates) {
+      for (const control of shown().filter(entry => !entry.hasAttribute('data-primary')).reverse()) {
         control.setAttribute('data-view-overflow', ''); collapsed.unshift(control); more.hidden = false;
         if (!overflows()) break;
       }
+    }
+    if (row.isConnected) {
+      giveRoom(yielding, overflows);
+      // A folded control's stand-in joins the menu.
+      for (const control of shown()) { control.setAttribute('data-view-overflow', ''); collapsed.push(control); more.hidden = false; }
       row.toggleAttribute('data-view-tight', overflows());
     }
+    collapsed = [...actions.querySelectorAll<HTMLElement>('[data-view-overflow]')].filter(control => collapsed.includes(control));
+    more.hidden = !collapsed.length;
+    // What this pass changed in the actions is its own doing, not a reason for another pass.
+    changed?.takeRecords();
     if (collapsed.map(label).join('\n') !== before) close();
     if (always) more.toggleAttribute('data-primary', collapsed.some(control => control.hasAttribute('data-primary') && !control.matches(':disabled')));
   };
@@ -144,13 +162,14 @@ function overflowActions(document: Document, actions: HTMLElement, more: HTMLBut
   const changed = window?.MutationObserver ? new window.MutationObserver(schedule) : undefined;
   changed?.observe(actions, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['hidden', 'disabled', 'data-primary', 'class'] });
   schedule();
-  return { dispose() { close(); resized?.disconnect(); changed?.disconnect(); if (frame) window?.cancelAnimationFrame(frame); } };
+  return { schedule, dispose() { close(); resized?.disconnect(); changed?.disconnect(); if (frame) window?.cancelAnimationFrame(frame); } };
 }
 
 /** The host-owned header, written into the expanded frame's title bar or at the top of `fallback`
  * when there is no frame. Its controls (actions · ⋯ · ↗ · ↻) share the title row; its status
  * (chip · meta · freshness) is a second row under it. `menu` names a single menu button that
- * holds every action instead of a row of buttons. */
+ * holds every action instead of a row of buttons. A control registered with `yieldRoom` turns compact, then folds into that menu,
+ * before the title row (and the blocked chips in it) shrinks. */
 export function mountViewHeader(document: Document, services: Pick<ResourceViewServices, 'frameToolbar' | 'openUrl'>, fallback: HTMLElement, options: { chip?: HTMLElement; onRefresh?: () => void; menu?: string } = {}) {
   const element = document.createElement('div'), status = document.createElement('div'), tools = document.createElement('div');
   const meta = document.createElement('span'), actions = document.createElement('span'), way = document.createElement('span'), more = document.createElement('button');
@@ -166,11 +185,13 @@ export function mountViewHeader(document: Document, services: Pick<ResourceViewS
   refresh.type = 'button'; refresh.className = 'view-refresh'; refresh.append(pixelGlyphElement(document, 'refresh')); refresh.setAttribute('aria-label', 'Refresh'); refresh.hidden = !options.onRefresh;
   refresh.onclick = () => options.onRefresh?.();
   way.append(open, refresh); status.append(chip, meta, freshness.element); tools.append(actions, more, way); element.append(status, tools);
-  const frame = services.frameToolbar?.();
+  const frame = services.frameToolbar?.(), yielding: RoomYielding[] = [];
   if (frame) { element.classList.add('in-frame'); frame.append(element); } else fallback.prepend(element);
-  const overflow = frame?.parentElement || options.menu ? overflowActions(document, actions, more, frame?.parentElement ?? element, options.menu) : undefined;
+  const overflow = frame?.parentElement || options.menu ? overflowActions(document, actions, more, frame?.parentElement ?? element, options.menu, yielding) : undefined;
   return {
     element, chip, meta, actions, refresh,
+    /** `control`, one of the actions, gives way before the title row shrinks (`giveRoom`). */
+    yieldRoom(control: RoomYielding) { yielding.push(control); overflow?.schedule(); },
     update(data: ViewHeaderData) {
       if (!options.chip) statusChip(document, data.status, chip);
       const parts = (data.meta ?? []).filter((part): part is string => typeof part === 'string' && part.length > 0);

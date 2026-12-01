@@ -16,7 +16,7 @@ import { join } from 'node:path';
 import { WorkspaceControl } from '../core/control.ts';
 import type { CommandResult, WorkspaceState } from '../core/control.ts';
 import { revisionGuard } from '../core/revision-policy.ts';
-import { APP_PRESET_TARGET } from '../core/settings.ts';
+import { APP_PRESET_TARGET, agentViewFeatures } from '../core/settings.ts';
 import { trustClaudeFolder } from '../session-runtime/claude-trust.ts';
 import { applyAtHead } from './apply-at-head.ts';
 import { SqliteStore } from './sqlite-store.ts';
@@ -74,6 +74,9 @@ import { Tidy } from './tidy.ts';
 import { ProjectSummaries } from './project-summaries.ts';
 import { Reminders } from './reminders.ts';
 import { AgentMessageQueues } from './agent-messages.ts';
+import { AgentHurry } from './agent-hurry.ts';
+import { SubagentHandoff, movedMarks } from './subagent-handoff.ts';
+import { AgentInterrupts } from './agent-interrupts.ts';
 import { AGENT_MESSAGES_STORAGE } from '../core/agent-messages.ts';
 import type { ReminderClockOptions } from './reminders.ts';
 import { reminderDoneSchema, reminderSaveSchema, reminderSnoozeSchema } from '../core/reminders.ts';
@@ -241,8 +244,10 @@ export async function startWorkspaceService(directory: string, registry?: Resour
   };
   const agents = terminals && runtimeOptions ? new AgentCoordinator(directory, runtimeOptions, control, terminals, context, broadcast, store) : undefined;
   if (agents && terminals) terminals.onHook = event => agents.hook(event);
+  /** One holder per agent item for whatever interrupts or types into it: a coffee, a moved subagent's note, and the queue waits. */
+  const agentInterrupts = new AgentInterrupts();
   if (terminals) {
-    const queues = agentMessages = new AgentMessageQueues(store.pluginStorage(AGENT_MESSAGES_STORAGE), control, terminals.runtime, { changed: () => broadcast() });
+    const queues = agentMessages = new AgentMessageQueues(store.pluginStorage(AGENT_MESSAGES_STORAGE), control, terminals.runtime, { changed: () => broadcast(), interrupts: agentInterrupts, enabled: () => agentViewFeatures(store.readSettings().value).messageQueue });
     queues.recover();
     terminals.onSessionsObserved = async (sessions, state) => { if (!closing && lifecycle.allowsBackgroundWork) await queues.observe(sessions, state); };
   }
@@ -262,7 +267,7 @@ export async function startWorkspaceService(directory: string, registry?: Resour
   // An injected provider set is isolated: omitted capabilities must never fall
   // through to a real account or native provider during fixture execution.
   const reviewSources = providers ? providers.reviews ?? {} : nativeReviewSources(connections);
-  const hostedAgents: HostedAgents | undefined = agents && terminals ? { ready: () => agentProvider('claude').probe(), launch: (request, hosted) => agents.launchHosted(request, hosted), place: request => agents.place(request), launchPlaced: request => agents.launchPlaced(request), fallbackDirectory: () => terminals.fallbackDirectory() } : undefined;
+  const hostedAgents: HostedAgents | undefined = agents && terminals ? { ready: () => agentProvider('claude').probe(), launch: (request, hosted) => agents.launchHosted(request, hosted), place: request => agents.place(request), launchPlaced: request => agents.launchPlaced(request), resume: nodeId => agents.resume(nodeId, randomUUID()), fallbackDirectory: () => terminals.fallbackDirectory() } : undefined;
   const architecture = new ArchitectureRequests(directory, store, control, reviewSources, agents ? (request, hosted) => agents.launchHosted(request, hosted) : undefined, folder => { trustClaudeFolder(folder); });
   const reviews = terminals && Object.keys(reviewSources).length ? new ReviewCoordinator(directory, store, control, terminals, reviewSources, broadcast, providers?.reviewRuntime) : undefined;
   const checkouts = new ComparisonPruner(directory, store, terminals, () => !closing && lifecycle.allowsBackgroundWork);
@@ -341,9 +346,25 @@ export async function startWorkspaceService(directory: string, registry?: Resour
     operation('skill.run', context => lifecycle.execute(() => agents.runSkill(context.nodeId, context.arguments)));
   }
   if (goals) operation('agent.goal', context => goals.run(context.nodeId, context.arguments), { windowOnly: { operations: ['confirm'] } });
+  let subagentHandoff: SubagentHandoff | undefined;
   if (agentMessages && terminals) {
-    const queues = agentMessages;
+    const queues = agentMessages, interrupts = agentInterrupts;
     operation('agent.messages', async context => { terminals.monitor(); return queues.run(context.nodeId, context.arguments); }, { windowOnly: true });
+    const hurry = new AgentHurry(control, terminals.runtime, { changed: () => broadcast(), interrupts });
+    operation('agent.hurry', context => hurry.run(context.nodeId, context.arguments), { windowOnly: true });
+    if (agents) {
+      const handoff = subagentHandoff = new SubagentHandoff(control, terminals.runtime, { changed: () => broadcast(), background: sessionId => store.agentBackground(sessionId), interrupts,
+        storage: store.pluginStorage(AGENT_MESSAGES_STORAGE), queue: (nodeId, text) => queues.addFromTable(nodeId, text), sending: nodeId => queues.isSending(nodeId), features: () => agentViewFeatures(store.readSettings().value),
+        takesAgentType: async () => (await agentProvider('claude').probe()).agent === true,
+        // An agent item an agent starts is not one the person put in its project (SECRET-09).
+        launch: async (request, hosted) => {
+          if (request.placedBy) secrets.placedByAgent(request.nodeId);
+          try { return await agents.launchHosted(request, hosted); } finally { if (request.placedBy) secrets.placedByAgent(request.nodeId, false); }
+        } });
+      agents.movedAgent = nativeSessionId => movedMarks(store.pluginStorage(AGENT_MESSAGES_STORAGE), nativeSessionId);
+      operation('agent.subagents', async context => { terminals.monitor(); return handoff.run(context.nodeId, context.arguments, context.signal); }, { windowOnly: true });
+      operation('agent.subagents.own', context => handoff.runOwn(context.nodeId, context.arguments, context.signal));
+    }
   }
   operation('secrets', context => secrets.settings(context.arguments), { requiresNode: false, windowOnly: true });
   operation('agent.secrets', context => secrets.agent(context.nodeId, context.arguments));
@@ -682,6 +703,7 @@ export async function startWorkspaceService(directory: string, registry?: Resour
     if (lifecycle.allowsBackgroundWork) startupArchitecture = architecture.recover();
     void startupArchitecture?.catch(() => {});
     if (lifecycle.allowsBackgroundWork) await workflows.recover();
+    if (lifecycle.allowsBackgroundWork) await subagentHandoff?.recover().catch(error => { process.stderr.write(`Owed subagent notes could not be delivered: ${(error as Error).message}\n`); });
     assertStarting();
     summaries?.start();
     titles?.start();

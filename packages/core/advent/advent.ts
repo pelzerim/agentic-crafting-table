@@ -181,6 +181,16 @@ export function adventMapMenu(settings: AdventSettings, now: Date, builtIn = ADV
   const rows = calendar.doors.filter(door => door.inMapMenu && door.ready && door.opened).map(door => ({ id: `advent:${door.id}` as const, label: door.title, checked: door.switchedOn }));
   return { id: 'advent-menu', label: 'Christmas', children: [...rows, { id: 'advent-open', label: 'Open Advent Calendar', ...(rows.length ? { divider: true } : {}) }] };
 }
+/** The calendar's slot at the end of the tool rail (ADVENT-C1) while the calendar is on and in season: the door the present
+ * carries (none once every available door is open), the earlier doors still closed, and the slot's name and tooltip. */
+export type AdventRailSlot = { day: number | undefined; earlierClosed: number; label: string };
+export function adventRailSlot(settings: AdventSettings, now: Date, builtIn = ADVENT_CALENDAR_BUILT_IN): AdventRailSlot | undefined {
+  const calendar = adventCalendar(settings, now, builtIn);
+  if (!calendar) return undefined;
+  const day = calendar.shownDoor?.day, earlierClosed = calendar.earlierClosedDoors.length;
+  const earlier = earlierClosed ? `, ${earlierClosed} earlier ${earlierClosed === 1 ? 'door' : 'doors'} closed` : '';
+  return { day, earlierClosed, label: day === undefined ? 'Advent Calendar' : `Advent Calendar · door ${day}${earlier}` };
+}
 /** The sheet's line under the selected door (ADVENT-C3) naming the earlier doors still closed. */
 export function closedDoorsLine(days: readonly number[]): string {
   const named = days.map(day => `Day ${day}`);

@@ -23,7 +23,7 @@ import { HIDDEN_AGENT_IDLE_MS } from './rollout-validation.ts';
 const NOT_INSTALLED = 'Claude Code is not installed. Install and sign in to the Claude CLI, then retry.';
 /** A rollout in a project, discovered by a merged pull request in another project, with no agent connected. The
  * starter commits a launch as the Claude provider does: one item placed by its anchors, with its connections. */
-async function fixture(options: { starter?: boolean; floating?: boolean } = {}) {
+async function fixture(options: { starter?: boolean; floating?: boolean; speed?: 'quick' | 'critical'; deploying?: (pullResourceId: string) => boolean } = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'craft-validation-start-')), store = new SqliteStore(join(directory, 'workspace.sqlite')), control = new WorkspaceControl(store);
   const apply = async (commands: WorkspaceCommand[]) => control.dispatch({ commandId: randomUUID(), expectedRevision: (await control.read()).revision, actor: { kind: 'user', id: 'test' }, commands });
   const home = options.floating ? {} : { projectId: 'web' };
@@ -31,7 +31,7 @@ async function fixture(options: { starter?: boolean; floating?: boolean } = {}) 
     { type: 'project.create', id: 'web', title: 'Web', summary: '', position: { x: 0, y: 0 }, workingDirectory: '/work/web' },
     { type: 'project.create', id: 'changes', title: 'Changes', summary: '', position: { x: 4000, y: 0 }, workingDirectory: '/work/changes' },
     { type: 'item.add', id: 'rollout', resourceId: 'rollout-r', pluginId: 'github.rollout', title: 'App / Deploy', ...home, position: { x: 300, y: 200 }, data: { owner: 'acme', repo: 'app', runId: 101 } },
-    { type: 'item.add', id: 'pr', resourceId: 'pr-r', pluginId: 'github.pull-request', title: 'Ship the reading list', projectId: 'changes', position: { x: 4300, y: 200 }, data: { owner: 'acme', repo: 'app', number: 42 } },
+    { type: 'item.add', id: 'pr', resourceId: 'pr-r', pluginId: 'github.pull-request', title: 'Ship the reading list', projectId: 'changes', position: { x: 4300, y: 200 }, data: { owner: 'acme', repo: 'app', number: 42, ...(options.speed ? { validationSpeed: options.speed } : {}) } },
     { type: 'link.save', link: { id: discoveredLinkId('pr-r', rolloutDiscoveryKey(101)), sourceId: 'pr', targetId: 'rollout', kind: 'reference', label: '' } },
   ]);
   const inputs: unknown[] = [];
@@ -55,13 +55,15 @@ async function fixture(options: { starter?: boolean; floating?: boolean } = {}) 
         ...creationConnections(requestConnections(request), request.nodeId)] });
     } };
   let now = Date.parse('2026-10-07T13:10:00Z');
-  const validations = new RolloutValidations(store, control, resources, sessions, async () => {}, { now: () => now, ...(options.starter === false ? {} : { starter }) });
+  const skillLists: [string, string][] = [];
+  const skills = async (provider: string, cwd: string) => { skillLists.push([provider, cwd]); return ['grafana', 'kubectl-logs']; };
+  const validations = new RolloutValidations(store, control, resources, sessions, async () => {}, { now: () => now, skills, ...(options.deploying ? { deploying: options.deploying } : {}), ...(options.starter === false ? {} : { starter }) });
   const run = (input: object) => validations.run('rollout', input);
   const start = (requestId = randomUUID()) => run({ operation: 'trigger', sourceResourceId: 'rollout-r', value: NEW_VALIDATION_AGENT, requestId });
   const listed = async () => (await run({ operation: 'list' }) as any).validations as any[];
   const validate = (requestId = randomUUID()) => run({ operation: 'trigger', sourceResourceId: 'rollout-r', value: VALIDATION_AGENT, requestId });
   const node = async (id: string) => (await control.read()).nodes.find(candidate => candidate.id === id)!;
-  return { control, store, apply, run, start, validate, node, listed, validations, starter, launches, inputs, calls, observation, tick(ms: number) { now += ms; }, close() { store.close(); rmSync(directory, { recursive: true, force: true }); } };
+  return { control, store, apply, run, start, validate, node, listed, validations, starter, launches, inputs, calls, observation, skillLists, tick(ms: number) { now += ms; }, close() { store.close(); rmSync(directory, { recursive: true, force: true }); } };
 }
 
 test('the agent list ends with Start a new agent, which is the only entry when no agent is connected', async () => {
@@ -315,5 +317,104 @@ test('a hidden validation agent idle at its prompt is archived once its validati
     assert.equal(await archived(), false, 'hiding starts the grace');
     await pass(60_000);
     assert.equal(await archived(), true);
+  } finally { f.close(); }
+});
+
+test('a validation of a pull request\'s rollout is asked at the pull request\'s speed: Quick on low effort, Slow and critical on high effort with every skill, Normal as before', async () => {
+  const normal = await fixture(), quick = await fixture({ speed: 'quick' }), critical = await fixture({ speed: 'critical' });
+  try {
+    for (const f of [normal, quick, critical]) await f.start();
+    const [plain] = normal.launches, [fast] = quick.launches, [slow] = critical.launches;
+    assert.equal(plain.hosted.effort, undefined); assert.doesNotMatch(plain.hosted.prompt, /skill|time limit|within 3 minutes/i);
+    assert.deepEqual(normal.skillLists, [], 'Normal does not look for skills');
+    assert.equal(fast.hosted.effort, 'low'); assert.match(fast.hosted.prompt, /Finish this validation within 3 minutes\.\nMake a superficial check/); assert.match(fast.hosted.prompt, /Use no skills for this validation\./);
+    assert.equal(slow.hosted.effort, 'high'); assert.match(slow.hosted.prompt, /Skills available to you: grafana, kubectl-logs\./);
+    assert.deepEqual(critical.skillLists, [['claude', '/work/web']], 'the skills of the folder and provider the agent starts with');
+    assert.deepEqual([(await normal.listed())[0].speed, (await quick.listed())[0].speed, (await critical.listed())[0].speed], [undefined, 'quick', 'critical']);
+  } finally { normal.close(); quick.close(); critical.close(); }
+});
+
+test('a validation hears nothing for 6 minutes at Quick, 15 at Normal and 30 at Slow and critical before it counts as no report', async () => {
+  for (const [speed, minutes] of [['quick', 6], [undefined, 15], ['critical', 30]] as const) {
+    const f = await fixture(speed ? { speed } : {});
+    try {
+      const { agentNodeId } = await f.start() as { agentNodeId: string };
+      await f.apply([{ type: 'node.update', id: agentNodeId, activity: 'working' }]);
+      f.tick(minutes * 60_000 - 1); await f.validations.reconcile();
+      assert.equal((await f.listed())[0].state, 'requested', `${speed ?? 'normal'} before its deadline`);
+      f.tick(1); await f.validations.reconcile();
+      assert.equal((await f.listed())[0].state, 'no-report', `${speed ?? 'normal'} at its deadline`);
+    } finally { f.close(); }
+  }
+});
+
+test('a changed speed applies to validations asked after it, never to one already running', async () => {
+  const f = await fixture({ speed: 'critical' });
+  try {
+    const { agentNodeId } = await f.start() as { agentNodeId: string };
+    await f.apply([{ type: 'node.update', id: agentNodeId, activity: 'working' }]);
+    const pull = (await f.control.read()).resources.find(resource => resource.id === 'pr-r')!;
+    await f.apply([{ type: 'item.update', id: 'pr', data: { ...pull.data, validationSpeed: 'quick' } }]);
+    f.tick(20 * 60_000); await f.validations.reconcile();
+    assert.deepEqual((await f.listed()).map(view => [view.speed, view.state]), [['critical', 'requested']]);
+    await f.start();
+    assert.equal((await f.listed())[1].speed, 'quick'); assert.equal(f.launches[1].hosted.effort, 'low');
+  } finally { f.close(); }
+});
+
+test('only the person changes a pull request\'s Auto validate or validation speed; an agent may still update the rest of its data', async () => {
+  const f = await fixture({ speed: 'critical' });
+  try {
+    const data = async () => (await f.control.read()).resources.find(resource => resource.id === 'pr-r')!.data;
+    const update = async (kind: 'user' | 'agent' | 'system', patch: object) => f.control.dispatch({ commandId: randomUUID(), expectedRevision: (await f.control.read()).revision, actor: { kind, id: kind === 'user' ? 'desktop' : 'claude' },
+      commands: [{ type: 'item.update', id: 'pr', data: { ...await data(), ...patch } }] });
+    const refusal = 'Only the person sets Auto validate and the validation speed of a pull request, in its view. You may read them.';
+    await assert.rejects(update('agent', { validationSpeed: 'quick' }), { message: refusal });
+    await assert.rejects(update('agent', { autoValidate: false }), { message: refusal });
+    await assert.rejects(update('system', { validationSpeed: 'quick' }), { message: refusal });
+    assert.deepEqual([(await data()).validationSpeed, (await data()).autoValidate], ['critical', undefined]);
+    await update('agent', { note: 'kept' });
+    assert.equal((await data()).note, 'kept');
+    await update('user', { validationSpeed: 'quick', autoValidate: false });
+    assert.deepEqual([(await data()).validationSpeed, (await data()).autoValidate], ['quick', false]);
+  } finally { f.close(); }
+});
+
+test('an agent already on the map is asked at the speed with the skills of its own folder and provider, and nothing starts with an effort', async () => {
+  const f = await fixture({ speed: 'critical' });
+  try {
+    await f.apply([{ type: 'item.add', id: 'watcher', resourceId: 'watcher-r', pluginId: 'agent.session', title: 'Agent watcher', projectId: 'web', position: { x: 300, y: 600 }, data: { provider: 'codex', sessionId: 'watcher-session', cwd: '/work/watcher' } },
+      { type: 'link.save', link: { id: 'rollout-agent', sourceId: 'rollout', targetId: 'watcher', kind: 'context', label: '' } }, { type: 'node.update', id: 'watcher', activity: 'idle' }]);
+    const asked = await f.run({ operation: 'trigger', sourceResourceId: 'rollout-r', value: 'watcher', requestId: randomUUID() }) as any;
+    assert.equal(asked.sent, true);
+    assert.equal(f.launches.length, 0, 'no agent is started, so no effort is named');
+    assert.deepEqual(f.skillLists, [['codex', '/work/watcher']]);
+    const pasted = String((f.inputs[0] as { data: string }).data);
+    assert.match(pasted, /There is no time limit: take the time you need\./); assert.match(pasted, /Skills available to you: grafana, kubectl-logs\./);
+    assert.equal((await f.listed())[0].speed, 'critical');
+  } finally { f.close(); }
+});
+
+test('a rollout two pull requests discovered is validated at the more thorough of their speeds', async () => {
+  const f = await fixture({ speed: 'quick' });
+  try {
+    await f.apply([{ type: 'item.add', id: 'pr2', resourceId: 'pr2-r', pluginId: 'github.pull-request', title: 'Tidy the list', projectId: 'changes', position: { x: 4300, y: 700 }, data: { owner: 'acme', repo: 'app', number: 43, validationSpeed: 'critical' } },
+      { type: 'link.save', link: { id: discoveredLinkId('pr2-r', rolloutDiscoveryKey(101)), sourceId: 'pr2', targetId: 'rollout', kind: 'reference', label: '' } }]);
+    await f.start();
+    assert.equal(f.launches[0].hosted.effort, 'high'); assert.match(f.launches[0].hosted.prompt, /There is no time limit/);
+    assert.equal((await f.listed())[0].speed, 'critical');
+  } finally { f.close(); }
+});
+
+test('a pull request archived while its auto deploy runs still sets the speed of the validations, and one without an armed auto deploy no longer does', async () => {
+  let armed = true;
+  const f = await fixture({ speed: 'critical', deploying: id => armed && id === 'pr-r' });
+  try {
+    await f.apply([{ type: 'node.archive', id: 'pr' }]);
+    await f.start();
+    assert.equal(f.launches[0].hosted.effort, 'high'); assert.equal((await f.listed())[0].speed, 'critical');
+    armed = false;
+    await f.start();
+    assert.equal(f.launches[1].hosted.effort, undefined); assert.equal((await f.listed())[1].speed, undefined);
   } finally { f.close(); }
 });

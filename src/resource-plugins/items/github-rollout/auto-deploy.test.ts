@@ -581,3 +581,33 @@ test('a missing required review is waited for, not a halt: it merges once someon
   assert.equal(decide(armed(), facts({ pull: pull({ reviewDecision: 'APPROVED' }) })).kind, 'merge');
   halts(decide(armed(), facts({ pull: pull({ reviewDecision: 'CHANGES_REQUESTED' }) })), 'changes-requested', /requested changes/);
 });
+
+test('auto deploy waits 10 minutes for a quick check\'s verdict, an hour for a Normal one and 2 hours for a critical one, and says which it waits for', () => {
+  const finished = rollout({ run: { id: 101, attempt: 1, status: 'completed', conclusion: 'success', headSha: head } });
+  const record = merged({ checks: [check('rollout:101:1:final', 'V1')] });
+  for (const [speed, minutes, text] of [['quick', 10, '10 minutes'], [undefined, 60, 'an hour'], ['critical', 120, '2 hours']] as const) {
+    const running = (now: number) => decide(record, facts({ now, rollouts: [{ ...finished, validations: [{ label: 'V1', state: 'running', ...(speed ? { speed } : {}) }] }] }));
+    waits(running(T0 + minutes * MIN - 1), 'validating', `whole run${speed ? ` · ${speed} check` : ''}`);
+    halts(running(T0 + minutes * MIN), 'no-verdict', new RegExp(`V1 of whole run gave no verdict within ${text}\\.$`));
+  }
+  assert.equal(VALIDATION_DEADLINE_MS, 60 * MIN);
+});
+
+test('a passed quick check lets auto deploy go on, and anything else at any speed halts', () => {
+  const finished = rollout({ run: { id: 101, attempt: 1, status: 'completed', conclusion: 'success', headSha: head } });
+  const record = merged({ checks: [check('rollout:101:1:final', 'V1')] });
+  for (const speed of ['quick', 'critical'] as const) {
+    assert.deepEqual(decide(record, facts({ rollouts: [{ ...finished, validations: [{ label: 'V1', state: 'final', verdict: 'passed', speed }] }] })), { kind: 'done' });
+    halts(decide(record, facts({ rollouts: [{ ...finished, validations: [{ label: 'V1', state: 'final', verdict: 'concerns', speed }] }] })), 'validation-concerns');
+    halts(decide(record, facts({ rollouts: [{ ...finished, validations: [{ label: 'V1', state: 'final', verdict: 'inconclusive', speed }] }] })), 'validation-inconclusive');
+  }
+});
+
+test('the phase track marks a quick or critical check of a phase, and a Normal one not at all', () => {
+  const finished = rollout({ run: { id: 101, attempt: 1, status: 'completed', conclusion: 'success', headSha: head }, jobs: [job(1, 'staging / ship'), job(2, 'production / ship')], gates: [], gateEnvironments: ['production'] });
+  const record = merged({ checks: [check('rollout:101:1:stage:staging', 'V1', T0, [1]), check('rollout:101:1:stage:production', 'V2', T0, [2])] });
+  const track = phaseTrack(record, { ...finished, validations: [{ label: 'V1', state: 'final', verdict: 'passed', speed: 'quick' }, { label: 'V2', state: 'running' }] });
+  assert.deepEqual(track.phases.filter(phase => phase.check).map(phase => [phase.check!.id, phase.check!.speed]), [['V1', 'quick'], ['V2', undefined]]);
+  const plain = phaseTrack(undefined, { ...finished, validations: [{ label: 'V3', state: 'final', verdict: 'passed', speed: 'critical', runId: 101, attempt: 1, jobs: [1] }] });
+  assert.equal(plain.phases.find(phase => phase.check?.id === 'V3')?.check?.speed, 'critical');
+});

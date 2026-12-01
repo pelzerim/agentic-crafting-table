@@ -8,7 +8,7 @@ import { githubRollout } from './definition.ts';
 import { stageRulesSetting } from './stages.ts';
 import type { StageRule } from './stages.ts';
 import { AutoDeploys, autoDeployArmed } from '../../../../packages/workspace-service/auto-deploy.ts';
-import { AUTO_DEPLOY_OPERATION } from './auto-deploy.ts';
+import { AUTO_DEPLOY_OPERATION, AUTO_DEPLOY_PERSON_ONLY } from './auto-deploy.ts';
 
 /** Validation verdicts and recorded events drawn on the rollout's map card, and its phase pips read with these stage rules. */
 export const rolloutPresentationWith = (stageRules: () => readonly StageRule[]): PresentationHooks => ({
@@ -25,7 +25,7 @@ const service: ServiceModule = {
       host.runtimeOperation('rollout.validation', context => context.execute(() => validations.run(context.nodeId, context.arguments)));
       const deploys = new AutoDeploys({ storage: workspace.storage, store: workspace.store, control: workspace.control, resources: workspace.resources, validations, changed: workspace.broadcast, ...(workspace.findings ? { findings: workspace.findings } : {}),
         allowed: workspace.allowed, stageRules: () => stageRulesSetting(host.settings().stageRules), ...(workspace.terminals ? { sessions: workspace.terminals } : {}), ...(workspace.agents ? { starter: workspace.agents } : {}) });
-      host.runtimeOperation(AUTO_DEPLOY_OPERATION, context => context.execute(() => deploys.run(context.nodeId, context.arguments)));
+      host.runtimeOperation(AUTO_DEPLOY_OPERATION, context => context.execute(() => deploys.run(context.nodeId, context.arguments)), { windowOnly: { operations: AUTO_DEPLOY_PERSON_ONLY } });
       return { observe: () => { validations.observe(); deploys.observe(); }, start: () => { validations.start(); deploys.start(); },
         pause: async () => { await Promise.all([validations.close(), deploys.close()]); }, close: async () => { await Promise.all([validations.close(), deploys.close()]); } };
     });

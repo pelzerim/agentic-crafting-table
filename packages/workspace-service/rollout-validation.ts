@@ -24,7 +24,11 @@ import { currentPhase } from '../../src/resource-plugins/items/github-rollout/ph
 import { componentOf, dueStage, environmentStates, reachedStage, stageRule } from '../../src/resource-plugins/items/github-rollout/stages.ts';
 import type { Component, DueStage, EnvironmentStatus, StagePlan, StageRule } from '../../src/resource-plugins/items/github-rollout/stages.ts';
 import { VALIDATION_LINK } from './validation-link-migration.ts';
+import { skillsLine, speedOf, speedPromptLines, storedSpeed, thoroughest, VALIDATION_SPEEDS } from '../../src/resource-plugins/items/github-rollout/validation-speed.ts';
+import type { ValidationSpeed } from '../../src/resource-plugins/items/github-rollout/validation-speed.ts';
 import { findById, nodesOfResource } from '../../src/graph/lookup.ts';
+import { agentProvider } from './agent-providers.ts';
+import type { ProjectSkillCatalog } from '../core/skills.ts';
 
 const label = z.string().regex(/^V[1-9][0-9]{0,5}$/);
 export const rolloutValidationInput = z.discriminatedUnion('operation', [
@@ -52,7 +56,7 @@ export function validationAttentionCommand(node: { id: string; attentionSources?
 }
 export const NO_REPORT_AFTER_MS = 2 * 60_000;
 /** A validation that hears nothing from its agent this long has not reported, whatever the agent seems to do: agents report progress at least every 2 minutes. */
-export const NO_REPORT_DEADLINE_MS = 15 * 60_000;
+export const NO_REPORT_DEADLINE_MS = VALIDATION_SPEEDS.normal.noReportDeadlineMs;
 /** A hidden validation agent idle this long after its validations settled is archived, which stops its session; as long as a final chat validation is reused, so a follow-up can still come. */
 export const HIDDEN_AGENT_IDLE_MS = REUSE_MS;
 const UNCONFIRMED = 'Delivery could not be confirmed. Check the agent before sending again.';
@@ -111,16 +115,31 @@ export const unrequestedRequestId = (rolloutResourceId: string, ordinal: number)
 /** Request id of a validation an agent started by reporting without an id. */
 export const chatRequestId = (rolloutResourceId: string, ordinal: number) => stableUuid(`rollout-validation:chat:${rolloutResourceId}:${ordinal}`);
 type Discovery = { node: WorkspaceState['nodes'][number]; pull: WorkspaceState['resources'][number] };
-/** Pull requests on the map that discovered this rollout after their merge. */
-export function discoveringPulls(state: WorkspaceState, rolloutNodeId: string): Discovery[] {
+/** Pull requests on the map that discovered this rollout after their merge; with `kept`, also those off the map it keeps. */
+export function discoveringPulls(state: WorkspaceState, rolloutNodeId: string, kept: (pull: Discovery['pull']) => boolean = () => false): Discovery[] {
   const resourceId = findById(state.nodes, rolloutNodeId)?.resourceId, resource = resourceId === undefined ? undefined : findById(state.resources, resourceId), runId = Number(resource?.data.runId);
   if (!resource || !Number.isSafeInteger(runId)) return [];
   const aliases = new Set(nodesOfResource(state.nodes, resource.id).map(node => node.id));
   return state.links.filter(link => aliases.has(link.targetId) || aliases.has(link.sourceId)).flatMap(link => {
     const node = state.nodes.find(candidate => candidate.id === (aliases.has(link.targetId) ? link.sourceId : link.targetId));
     const pull = findById(state.resources, node?.resourceId);
-    return node && pull?.pluginId === 'github.pull-request' && !isOffMap(node, state.nodes) && link.id === discoveredLinkId(pull.id, rolloutDiscoveryKey(runId)) ? [{ node, pull }] : [];
+    return node && pull?.pluginId === 'github.pull-request' && (!isOffMap(node, state.nodes) || kept(pull)) && link.id === discoveredLinkId(pull.id, rolloutDiscoveryKey(runId)) ? [{ node, pull }] : [];
   });
+}
+/** The speed a rollout is validated at: its discovering pull requests' (VALIDATION-SPEED), the most thorough of them; Normal without one.
+ * A pull request off the map counts while `deploying` says its auto deploy is armed. */
+export const rolloutSpeed = (state: WorkspaceState, rolloutNodeId: string, deploying: (pullResourceId: string) => boolean = () => false) =>
+  thoroughest(discoveringPulls(state, rolloutNodeId, pull => deploying(pull.id)).map(({ pull }) => speedOf(pull.data)));
+/** The names of a catalog's skills that can run; none when its skills cannot be told from custom slash commands. */
+export const skillNamesOf = (catalog: ProjectSkillCatalog) => catalog.includesCommands ? undefined : catalog.skills.filter(skill => !skill.unavailable).map(skill => skill.name);
+/** The names of the skills an agent with this provider finds in this folder, as the skills list shows them. */
+const discoveredSkills = async (provider: string, cwd: string) => skillNamesOf(await agentProvider(provider).skills(cwd));
+const PERSON_SETS = 'Only the person sets Auto validate and the validation speed of a pull request, in its view. You may read them.';
+/** Why a batch from anyone but the person may not land: it changes a pull request's Auto validate or validation speed (VALIDATION-SPEED). */
+function pullSettingsRefusal(before: WorkspaceState, after: WorkspaceState) {
+  const settings = (data: WorkspaceState['resources'][number]['data'] | undefined) => `${autoValidates({ data: data ?? {} })}:${speedOf(data)}`;
+  const previous = new Map(before.resources.map(resource => [resource.id, resource]));
+  return after.resources.some(resource => resource.pluginId === 'github.pull-request' && previous.get(resource.id) !== resource && settings(previous.get(resource.id)?.data) !== settings(resource.data)) ? PERSON_SETS : undefined;
 }
 /** Those of them that keep Auto validate on (off is `autoValidate: false`). */
 export const autoValidatingPulls = (state: WorkspaceState, rolloutNodeId: string): string[] => discoveringPulls(state, rolloutNodeId).filter(({ pull }) => autoValidates(pull)).map(({ node }) => node.id);
@@ -161,11 +180,13 @@ export function validationContext(input: { observation: RolloutObservation & { r
 const reuseState = (view: Validation, now: number) => view.state === 'final' && view.verdict
   ? `${verdictLabels[view.verdict].toLowerCase()} ${Math.max(0, Math.floor((now - (view.finishedAt ?? view.updatedAt)) / 60_000))} min ago` : 'is still running';
 const sources = 'for example the cluster CLI, a metrics datasource or a log store';
+const SKIP_HOURS = 'Do not wait for things that need hours to tell, such as long-term metrics: report those as skipped checks with a reason and the earliest time they could be checked.';
 /** What an agent is asked to do for one validation. `pulls` names the pull requests behind the rollout; `delegate` asks an agent with other work to hand
  * the validation to a lead subagent in the background; `payload` is the table's context; `stage` the stage of a staged run beside all its stages. */
 export function validationPrompt(request: { nodeId: string; title: string; id: string; run: Pick<RolloutRun, 'id' | 'run_attempt' | 'head_sha'>; context?: { sourceUrl?: string; content: string }; pulls?: readonly Discovery[]; delegate?: boolean;
-  payload?: ValidationContext; stage?: { due: StagePlan; plans: readonly StagePlan[] }; phase?: { focus: string; jobs: string[] } }) {
-  const { nodeId, id, run, context, pulls = [], payload, stage, phase } = request;
+  payload?: ValidationContext; stage?: { due: StagePlan; plans: readonly StagePlan[] }; phase?: { focus: string; jobs: string[] }; speed?: ValidationSpeed; skills?: readonly string[] }) {
+  const { nodeId, id, run, context, pulls = [], payload, stage, phase, speed = 'normal', skills } = request;
+  const paced = [...speedPromptLines(speed), skillsLine(speed, skills)].filter((line): line is string => Boolean(line));
   return [
     `Check whether this rollout works as intended: ${request.title}${context?.sourceUrl ? ` (${context.sourceUrl})` : ''}. It is Agentic Crafting Table item ${nodeId}.`,
     ...(pulls.length ? [`Pull request${pulls.length > 1 ? 's' : ''} behind this rollout: ${pulls.map(({ node, pull }) => { const url = pullUrl(pull.data); return `${node.title}${url ? ` (${url})` : ''}`; }).join('; ')}.`] : []),
@@ -177,7 +198,8 @@ export function validationPrompt(request: { nodeId: string; title: string; id: s
     request.delegate ? `Do not do this in your own turn. Hand this whole validation to one lead subagent running in the background, give it this request word for word and whatever context it needs, then carry on with your other work and stay free for new prompts. The lead may fan out: it starts one subagent per data source (${sources}), gives each the checks that source answers, and merges what they find. Only the lead sends the reports, with workspace_report_validation; while it waits for its subagents it sends progress reports that mark the checks they finished and leave the rest pending or running. If it cannot reach that tool, pass its reports on as they arrive. Say in one line that the validation is running, and give the summary when the lead finishes.`
       : `You lead this validation. You may fan out: start one subagent per data source (${sources}), give each the checks that source answers, and merge what they find. Only you send the reports, with workspace_report_validation; while you wait for your subagents, send progress reports that mark the checks they finished and leave the rest pending or running.`,
     'Check the deployed change against what it was meant to do, using the connected tickets, PRs and notes. Do not approve, rerun, cancel or change deployments.',
-    'Let the rollout land before you judge it, and keep the table up to date while you do. You may keep watching for as long as the rollout takes, but not by sitting idle: never sleep longer than 30 seconds in one command, look again after each wait, and send a "progress" report whenever a check changes and at least every 2 minutes, saying what you have confirmed and what you are still waiting for. Do not wait for things that need hours to tell, such as long-term metrics: report those as skipped checks with a reason and the earliest time they could be checked. Send a first report with an interim verdict within 2 minutes from what is checkable now; list checks that need a settled window as pending with the earliest time; then update. The final verdict is inconclusive only when nothing that matters could be checked.',
+    ...(paced.length ? [paced.join('\n')] : []),
+    `Let the rollout land before you judge it, and keep the table up to date while you do. You may keep watching for as long as the rollout takes, but not by sitting idle: never sleep longer than 30 seconds in one command, look again after each wait, and send a "progress" report whenever a check changes and at least every 2 minutes, saying what you have confirmed and what you are still waiting for. ${VALIDATION_SPEEDS[speed].longWaits ?? SKIP_HOURS} Send a first report with an interim verdict within 2 minutes from what is checkable now; list checks that need a settled window as pending with the earliest time; then update. The final verdict is inconclusive only when nothing that matters could be checked.`,
     [`Report on the table with workspace_report_validation (rolloutNodeId "${nodeId}", validationId "${id}"):`,
       '· first, a "progress" report (sequence 1) whose summary opens with your interim verdict, listing the checks you plan, with status "pending";',
       '· then a "progress" report after each check, with its observation, before/after metrics and evidence links (https only);',
@@ -238,6 +260,8 @@ type Trigger = Extract<z.infer<typeof rolloutValidationInput>, { operation: 'tri
 /** The scope an approval phase asks for: its focus and the jobs it covers; without one, a stage's focus or the whole run. */
 const stageScope = (stage?: Stage) => stage ? { focus: stage.due.focus, environments: [stage.due.environment], stage: stage.due.key, label: stage.due.label } : {};
 const phaseScope = (args: Trigger, fallback = 'whole run') => ({ focus: args.phase?.focus ?? fallback, ...(args.phase?.jobs.length ? { jobs: args.phase.jobs, askedJobs: args.phase.jobs } : {}) });
+const speedField = (speed: ValidationSpeed) => { const stored = storedSpeed(speed); return stored ? { speed: stored } : {}; };
+const speedPrompt = (speed: ValidationSpeed, skills: readonly string[] | undefined) => speed === 'normal' ? {} : { speed, ...(skills ? { skills } : {}) };
 const phasePrompt = (args: Trigger, jobs: readonly { id: number; name: string }[]) => args.phase ? { phase: { focus: args.phase.focus, jobs: args.phase.jobs.map(id => jobs.find(job => job.id === id)?.name ?? `job ${id}`) } } : {};
 
 /** Validations of rollouts: agents are asked through a journaled prompt, report back
@@ -245,17 +269,19 @@ const phasePrompt = (args: Trigger, jobs: readonly { id: number; name: string }[
  * current verdict, Needs me, No report and the rollout's event history from them. */
 export class RolloutValidations {
   private store: SqliteStore; private control: WorkspaceControl; private resources: Resources; private sessions: SessionCoordinator | undefined; private changed: () => Promise<void>;
-  private now: () => number; private allowed: () => boolean; private noReportAfter: number; private noReportDeadline: number;
+  private now: () => number; private allowed: () => boolean; private noReportAfter: number; private noReportDeadline?: number; private skills: (provider: string, cwd: string) => Promise<readonly string[] | undefined>;
   private reconciling?: Promise<void>; private again = false; private timer?: ReturnType<typeof setInterval>; private closed = false;
   /** Per rollout resource: the approval event the person may be asked about, and since when an approval is held back with no validation open. */
-  private releasedApprovals = new Map<string, string>(); private heldSince = new Map<string, number>(); private unfilter: () => void;
+  private releasedApprovals = new Map<string, string>(); private heldSince = new Map<string, number>(); private unfilter: () => void; private unguard: () => void;
   /** Since when each hidden agent with settled validations has been seen idle at its prompt, by this service's passes. */
   private idleHidden = new Map<string, number>();
   private starter?: HostedAgents; private starting = new Map<string, Promise<unknown>>(); private unready?: { at: number; reason: string }; private stageRules: () => readonly StageRule[]; private deploying: (pullResourceId: string) => boolean;
-  constructor(store: SqliteStore, control: WorkspaceControl, resources: Resources, sessions: SessionCoordinator | undefined, changed: () => Promise<void>, options: { now?: () => number; allowed?: () => boolean; noReportAfterMs?: number; noReportDeadlineMs?: number; starter?: HostedAgents; /** The configured stage rules, read on every pass; none by default. */ stageRules?: () => readonly StageRule[]; /** Whether Auto deploy is armed on a pull request; it then asks for that rollout's validations itself. */ deploying?: (pullResourceId: string) => boolean } = {}) {
+  constructor(store: SqliteStore, control: WorkspaceControl, resources: Resources, sessions: SessionCoordinator | undefined, changed: () => Promise<void>, options: { now?: () => number; allowed?: () => boolean; noReportAfterMs?: number; /** Replaces every speed's deadline. */ noReportDeadlineMs?: number; starter?: HostedAgents;
+    /** The skills an agent finds in a folder, undefined when they cannot be told from commands; the skills list's own discovery by default. */ skills?: (provider: string, cwd: string) => Promise<readonly string[] | undefined>; /** The configured stage rules, read on every pass; none by default. */ stageRules?: () => readonly StageRule[]; /** Whether Auto deploy is armed on a pull request; it then asks for that rollout's validations itself. */ deploying?: (pullResourceId: string) => boolean } = {}) {
     this.store = store; this.control = control; this.resources = resources; this.sessions = sessions; this.changed = changed; this.starter = options.starter; this.stageRules = options.stageRules ?? (() => []); this.deploying = options.deploying ?? (() => false);
     this.unfilter = control.filter((state, commands) => this.holdApprovals(state, commands));
-    this.now = options.now ?? Date.now; this.allowed = options.allowed ?? (() => true); this.noReportAfter = options.noReportAfterMs ?? NO_REPORT_AFTER_MS; this.noReportDeadline = options.noReportDeadlineMs ?? NO_REPORT_DEADLINE_MS;
+    this.unguard = control.guard((before, after, actor) => actor.kind === 'user' ? undefined : pullSettingsRefusal(before, after));
+    this.now = options.now ?? Date.now; this.allowed = options.allowed ?? (() => true); this.noReportAfter = options.noReportAfterMs ?? NO_REPORT_AFTER_MS; this.noReportDeadline = options.noReportDeadlineMs; this.skills = options.skills ?? discoveredSkills;
   }
 
   /** A rollout whose validations the app asks for by itself: a pull request with Auto validate discovered it and no Auto deploy drives it. */
@@ -350,6 +376,13 @@ export class RolloutValidations {
     try { await this.starter.ready(); this.unready = undefined; return undefined; }
     catch (error) { this.unready = { at: this.now(), reason: clip((error as Error).message, 300) }; return this.unready.reason; }
   }
+  /** The skills a validation at this speed is given: every one the agent finds, for Slow and critical only. A discovery that fails, takes
+   * over 10 seconds or cannot tell skills from commands lists none (undefined). */
+  private async skillNames(speed: ValidationSpeed, provider: string, cwd: string): Promise<readonly string[] | undefined> {
+    if (VALIDATION_SPEEDS[speed].skills !== 'all') return [];
+    const listed = this.skills(provider, cwd).catch(() => undefined);
+    return Promise.race([listed, new Promise<undefined>(resolve => setTimeout(resolve, 10_000, undefined).unref?.())]);
+  }
   /** One launch per request: a repeat while it runs joins it, a later one reads its journal. */
   private spawn(state: WorkspaceState, node: WorkspaceState['nodes'][number], resourceId: string, args: Trigger, stage?: Stage): Promise<unknown> {
     const running = this.starting.get(args.requestId); if (running) return running;
@@ -373,14 +406,17 @@ export class RolloutValidations {
       const seed = `rollout-validation:${args.requestId}`, agentNodeId = stableUuid(`${seed}:node`), title = `Validate · ${clip(node.title, 80)}`;
       const pulls = discoveringPulls(state, nodeId), folder = (projectId?: string) => state.nodes.find(candidate => candidate.id === projectId && !candidate.resourceId)?.workingDirectory;
       const cwd = folder(node.projectId) || pulls.map(({ node: pull }) => folder(pull.projectId)).find(Boolean) || this.starter.fallbackDirectory();
+      const speed = rolloutSpeed(state, nodeId, this.deploying), effort = VALIDATION_SPEEDS[speed].effort;
       validation = this.store.createRolloutValidation({ id: randomUUID(), rolloutResourceId: resourceId, agentNodeId, agent: { title, provider: 'claude' },
-        requestId: args.requestId, scope: { runId: run.id, attempt: run.run_attempt, headSha: run.head_sha, ...stageScope(stage), ...phaseScope(args, stage?.due.focus) }, requestedAt: this.now() });
+        requestId: args.requestId, scope: { runId: run.id, attempt: run.run_attempt, headSha: run.head_sha, ...stageScope(stage), ...phaseScope(args, stage?.due.focus) }, requestedAt: this.now(), ...speedField(speed) });
       const id = `V${validation.ordinal}`, context = await this.resources.context(nodeId, AbortSignal.timeout(10_000)).catch(() => undefined);
       const connect = (otherId: string, extra?: { label: string; reveal: 'hover' }) => ({ id: stableUuid(`${seed}:link:${otherId}`), otherId, kind: 'context' as const, sourceIsNew: false, ...extra });
       const request: ResourceCreate = { requestId: stableUuid(`${seed}:session`), nodeId: agentNodeId, resourceId: stableUuid(`${seed}:resource`), pluginId: 'agent.session', title,
         ...(node.projectId ? { projectId: node.projectId } : {}), placedBy: nodeId, hidden: { label: VALIDATION_AGENT_LABEL }, connections: [connect(nodeId, VALIDATION_LINK), ...pulls.map(({ node: pull }) => connect(pull.id))], data: { provider: 'claude', cwd } };
       const payload = await this.payload(state, nodeId, resourceId, { ...observation!, run }, stage?.due, validation.id);
-      await this.starter.launch(request, { prompt: validationPrompt({ nodeId, title: node.title, id, run, context, pulls, payload, ...(stage ? { stage } : {}), ...phasePrompt(args, observation!.jobs) }), data: { validation: { rolloutNodeId: nodeId, validationId: id, requestId: args.requestId } } });
+      const skills = await this.skillNames(speed, 'claude', cwd);
+      await this.starter.launch(request, { prompt: validationPrompt({ nodeId, title: node.title, id, run, context, pulls, payload, ...(stage ? { stage } : {}), ...phasePrompt(args, observation!.jobs), ...speedPrompt(speed, skills) }),
+        data: { validation: { rolloutNodeId: nodeId, validationId: id, requestId: args.requestId } }, ...(effort ? { effort } : {}) });
       const result = { sent: true, linked: true, validationId: id, agentNodeId };
       this.store.transitionJob(job.id, 'running', 'succeeded', { result });
       return result;
@@ -412,13 +448,14 @@ export class RolloutValidations {
           commands: [{ type: 'link.save', link: { id: randomUUID(), sourceId: nodeId, targetId: agent.nodeId, kind: 'context', ...VALIDATION_LINK } }] });
         linked = true;
       }
-      const provider = state.resources.find(record => record.id === findById(state.nodes, agent.nodeId)?.resourceId)?.data.provider;
+      const data = state.resources.find(record => record.id === findById(state.nodes, agent.nodeId)?.resourceId)?.data, provider = data?.provider, speed = rolloutSpeed(state, nodeId, this.deploying);
       const validation = this.store.createRolloutValidation({ id: randomUUID(), rolloutResourceId: resourceId, agentNodeId: agent.nodeId, agent: { title: agent.title, ...(typeof provider === 'string' ? { provider } : {}) },
-        requestId: args.requestId, scope: { runId: run.id, attempt: run.run_attempt, headSha: run.head_sha, ...stageScope(stage), ...phaseScope(args, stage?.due.focus) }, requestedAt: this.now() });
+        requestId: args.requestId, scope: { runId: run.id, attempt: run.run_attempt, headSha: run.head_sha, ...stageScope(stage), ...phaseScope(args, stage?.due.focus) }, requestedAt: this.now(), ...speedField(speed) });
       const id = `V${validation.ordinal}`, context = await this.resources.context(nodeId, AbortSignal.timeout(10_000)).catch(() => undefined);
       const payload = await this.payload(state, nodeId, resourceId, { ...observation!, run }, stage?.due, validation.id);
       await promptAgent(this.sessions!, agent.sessionId, `${FROM_TABLE} Check the rollout as the pasted request describes:`,
-        validationPrompt({ nodeId, title: node.title, id, run, context, pulls: discoveringPulls(state, nodeId), delegate: !lead, payload, ...(stage ? { stage } : {}), ...phasePrompt(args, observation!.jobs) }));
+        validationPrompt({ nodeId, title: node.title, id, run, context, pulls: discoveringPulls(state, nodeId), delegate: !lead, payload, ...(stage ? { stage } : {}), ...phasePrompt(args, observation!.jobs),
+          ...speedPrompt(speed, typeof data?.cwd === 'string' ? await this.skillNames(speed, typeof provider === 'string' ? provider : 'claude', data.cwd) : undefined) }));
       const result = { sent: true, linked, validationId: id };
       this.store.transitionJob(job.id, 'running', 'succeeded', { result });
       return result;
@@ -533,7 +570,7 @@ export class RolloutValidations {
 
   observe() { if (!this.closed && this.allowed()) void this.reconcile().catch(() => {}); }
   start() { this.closed = false; clearInterval(this.timer); this.timer = setInterval(() => this.observe(), 15_000); this.timer.unref?.(); this.observe(); }
-  async close() { this.closed = true; this.unfilter(); clearInterval(this.timer); await this.reconciling?.catch(() => {}); }
+  async close() { this.closed = true; this.unfilter(); this.unguard(); clearInterval(this.timer); await this.reconciling?.catch(() => {}); }
   /** Records rollout transitions, marks validations without a report, and keeps each
    * validating agent's Needs me source and the map card in line with the verdicts. */
   reconcile(): Promise<void> {
@@ -560,7 +597,8 @@ export class RolloutValidations {
       const resolved = new Set(annotateValidations(validations, observation?.run).filter(view => view.resolvedBy).map(view => view.id));
       for (const validation of validations.filter(entry => entry.state === 'requested' || entry.state === 'running')) {
         const idle = this.idleSince(state, validation, now);
-        if (resolved.has(validation.id) || now - validation.updatedAt >= this.noReportDeadline || idle !== undefined && now - idle >= this.noReportAfter) {
+        const deadline = this.noReportDeadline ?? VALIDATION_SPEEDS[validation.speed ?? 'normal'].noReportDeadlineMs;
+        if (resolved.has(validation.id) || now - validation.updatedAt >= deadline || idle !== undefined && now - idle >= this.noReportAfter) {
           this.store.updateRolloutValidation(validation.id, validation.sequence, { state: 'no-report', idleSince: null }, now); stored = true;
         } else if (idle !== validation.idleSince) this.store.updateRolloutValidation(validation.id, validation.sequence, { idleSince: idle ?? null }, now);
       }

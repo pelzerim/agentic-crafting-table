@@ -3,7 +3,8 @@ import { creationConnectionSchema } from './resource-creation.ts';
 
 /** Metadata only. Skill bodies and native resolution remain owned by each provider. */
 export interface ProjectSkill { id: string; name: string; description: string; argumentHint?: string; source?: string; unavailable?: string }
-export interface ProjectSkillCatalog { cwd: string; skills: ProjectSkill[]; warnings: string[] }
+/** `includesCommands`: the provider lists custom slash commands among its skills and nothing tells them apart. */
+export interface ProjectSkillCatalog { cwd: string; skills: ProjectSkill[]; warnings: string[]; includesCommands?: true }
 export const skillListSchema = z.object({ projectId: z.string().min(1).max(200), provider: z.string().min(1).max(100), cwd: z.string().max(4096).optional() });
 export const skillRunSchema = skillListSchema.omit({ projectId: true }).extend({
   requestId: z.string().uuid(), nodeId: z.string().uuid(), resourceId: z.string().uuid(),

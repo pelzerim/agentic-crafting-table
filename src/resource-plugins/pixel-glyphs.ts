@@ -147,7 +147,13 @@ export const PIXEL_GLYPHS = {
     bang: ['............', '....XXXX....', '....XXXX....', '....XXXX....', '....XXXX....', '.....XX.....', '.....XX.....', '.....XX.....', '............', '.....XX.....', '.....XX.....', '............'],
     alert: ['............', '.....XX.....', '.....XX.....', '....X..X....', '....X..X....', '...X.XX.X...', '...X.XX.X...', '..X..XX..X..', '..X......X..', '.X...XX...X.', '.XXXXXXXXXX.', '............'],
     /** Messages queued for an agent: one message in front of another. */
+    'subagent-out': ['............', '.........X..', '........X.X.', 'XXXXXX...X..', 'X......XXXXX', 'X........X..', 'X........X..', 'X.......X.X.', 'X......X...X', 'X....X......', 'XXXXXX......', '............'],
     queue: ['............', '...XXXXXXXX.', '...X......X.', 'XXXXXXXX..X.', 'X......X..X.', 'X.XXXX.X..X.', 'X......XXXX.', 'X.XXX..X....', 'XXXXXXXX....', '.XX.........', '.X..........', '............'],
+    /** The pointer while Ctrl and Alt are held over the map (AGENT-COFFEE-01): a full cup, the cup tipped at the click,
+     * and the same cup empty until the next one may go. */
+    'coffee-steaming': ['............', '...X..X.....', '....X..X....', '...X..X.....', '............', '.XXXXXXX....', '.XXXXXXXXX..', '.XXXXXXX.X..', '.XXXXXXXXX..', '.XXXXXXX....', '..XXXXX.....', '............'],
+    'coffee-tipped': ['............', '.....XX.....', '....XXXX....', '...XXXXXX...', '..XXXXXXX.X.', '..XXXXXXXXX.', '.XXXXXXXX...', '.X..XXXX....', 'X....XX.....', 'X...........', '.X..........', '............'],
+    'coffee-empty': ['............', '............', '............', '............', '............', '.XXXXXXX....', '.X.....XXX..', '.XXXXXXX.X..', '.XXXXXXXXX..', '.XXXXXXX....', '..XXXXX.....', '............'],
   },
 } satisfies Record<8 | 12, Record<string, string[]>>;
 export type GlyphSize = keyof typeof PIXEL_GLYPHS;

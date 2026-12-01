@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ANIMALS, BACK, BITE, DOWN, FENCE, FLOWER, FRONT, GRAZE_ROOM, LYING, SHEEP, SHORN, TRASH_CAN, TUFTS, ZED, animalRows, biteRows, flockSize, grazeSteps, leadPose, markLabel, meadow, millRows, paddockPixels, pixelMask, sheepRows, tallGrass, workingVariant } from './grazing.ts';
+import { ANIMALS, BACK, BITE, CLOUDLET, CLOUDLET_ROOM, DASHED_POST, DOWN, FENCE, FLOWER, FRONT, GRAZE_ROOM, GROWN, LYING, PACK, POST, SHEEP, SHORN, TRASH_CAN, TUFTS, ZED, animalRows, boxAnimalRows, cloudletDashes, thinTufts, biteRows, flockSize, grazeSteps, leadPose, markLabel, meadow, millRows, paddockPixels, pixelMask, sheepRows, tallGrass, workingVariant } from './grazing.ts';
 
 const mirrored = (row: string) => [...row].reverse().join('');
 
@@ -242,4 +242,96 @@ test('room per animal: a raccoon\'s paddock is 50px; the sheep\'s numbers do not
     const { paddocks } = meadow(width, { ...options, animal: 'raccoon' });
     for (const paddock of paddocks.filter(paddock => !paddock.empty && !paddock.pen)) assert.ok(paddock.span >= 50, `${width}px paddock`);
   }
+});
+
+test('BOX-MAP-08: both animals lift their heads; the sheep keeps its head in its last two columns', () => {
+  const sheep = ANIMALS.sheep.up, raccoon = ANIMALS.raccoon.up;
+  assert.equal(sheep.length, 4); for (const row of sheep) assert.equal(row.length, 7);
+  for (const row of sheep) { assert.doesNotMatch(row.slice(0, 5), /H/); assert.doesNotMatch(row.slice(5), /X/); }
+  assert.match(sheep[0], /H$/, 'the head is up in the top row'); assert.deepEqual(sheep.at(-1), SHEEP[0].at(-1), 'standing on the same legs');
+  sized(raccoon, 9, 5); assert.deepEqual(raccoon.at(-1), ANIMALS.raccoon.walk[0].at(-1)); assert.match(raccoon[0], /L/, 'its ears are up a row');
+  for (const animal of ['sheep', 'raccoon'] as const) assert.notDeepEqual([...ANIMALS[animal].up], [...ANIMALS[animal].walk[0]]);
+});
+
+test('BOX-MAP-08: the box props: a 3×2 pack, a 6×2 cloudlet that dashes in two takes, posts five high, thinned and taller grass', () => {
+  assert.equal(PACK.length, 2); for (const row of PACK) assert.equal(row.length, 3);
+  assert.match(PACK[0], /^B+$/); assert.match(PACK[1], /^C+$/);
+  assert.deepEqual([...CLOUDLET], ['.XXX..', 'XXXXXX']);
+  const [even, odd] = cloudletDashes();
+  for (let row = 0; row < 2; row++) for (let column = 0; column < 6; column++) {
+    const lit = CLOUDLET[row][column] === 'X';
+    assert.equal(even[row][column] === 'X' || odd[row][column] === 'X', lit, `${column},${row} is in one take when lit`);
+    assert.ok(!(even[row][column] === 'X' && odd[row][column] === 'X'), 'never in both');
+  }
+  assert.deepEqual([...POST], ['X', 'X', 'X', 'X', 'X']); assert.deepEqual([...DASHED_POST], ['X', '.', 'X', '.', 'X']);
+  const thin = thinTufts();
+  assert.equal(thin.length, 2); assert.match(thin[0], /^\.{64}$/, 'one pixel tall');
+  for (let column = 0; column < 64; column++) if (thin[1][column] === 'X') { assert.equal(column % 3, 0); assert.equal(TUFTS[1][column], 'X'); }
+  assert.ok([...thin[1]].filter(cell => cell === 'X').length >= 6, 'a few tufts are left');
+  assert.equal(GROWN.length, 2); for (const row of GROWN) assert.equal(row.length, 14);
+  for (let column = 0; column < 14; column++) if (GROWN[0][column] === 'X') assert.equal(GROWN[1][column], 'X', 'a tip stands on a stalk');
+  assert.equal(CLOUDLET_ROOM, 14);
+});
+
+test('BOX-MAP-08: the box strip stacks six frames five rows high per animal, facing right and then left', () => {
+  for (const animal of ['sheep', 'raccoon'] as const) {
+    const rows = boxAnimalRows(animal), { walk, down, up, lying, odd, width } = ANIMALS[animal];
+    assert.equal(rows.length, 60); for (const row of rows) assert.equal(row.length, width);
+    const lit = (sprite: readonly string[]) => sprite.filter(row => /[^.]/.test(row)), frame = (index: number) => lit(rows.slice(index * 5, index * 5 + 5));
+    for (const [index, sprite] of [walk[0], walk[1], down, up, lying, odd].entries()) assert.deepEqual(frame(index), lit(sprite), `${animal} frame ${index}`);
+    assert.deepEqual(rows.slice(15, 20), [...up].length === 5 ? [...up] : ['.'.repeat(width), ...up], 'frames stand on the bottom row');
+    for (let index = 0; index < 6; index++) assert.deepEqual(frame(index + 6), frame(index).map(mirrored));
+  }
+});
+
+test('BOX-MAP-08: a box pose comes after the gate, asking and fallen and before every working pose; growing the disk keeps the pose', () => {
+  const stopped = { pose: 'stopped', label: 'Box stopped' } as const, growing = { pose: 'growing', label: 'Growing the disk' } as const;
+  assert.equal(leadPose({ working: false, box: stopped }), 'box-stopped');
+  assert.equal(leadPose({ working: false, pose: 'ended', box: stopped }), 'box-stopped');
+  assert.equal(leadPose({ working: true, pose: 'command', box: { pose: 'stopping', label: 'Stopping the box' } }), 'box-stopping');
+  for (const pose of ['gate', 'asking', 'fallen'] as const) assert.equal(leadPose({ working: false, pose, box: stopped }), pose);
+  assert.equal(leadPose({ working: true, box: growing }), 'graze'); assert.equal(leadPose({ working: true, pose: 'shearing', box: growing }), 'shearing');
+  assert.equal(leadPose({ working: false, pose: 'ended', box: growing }), 'ended'); assert.equal(leadPose({ working: false, box: growing }), 'graze', 'an idle agent\'s animal walks while the disk grows');
+});
+
+test('BOX-MAP-08: the mark says the box\'s wait in words, with the step of a create or a move', () => {
+  assert.equal(markLabel({ working: false, box: { pose: 'stopped', label: 'Box stopped' } }), 'Box stopped');
+  assert.equal(markLabel({ working: false, box: { pose: 'creating', label: 'Creating the box', done: 2, total: 5 } }), 'Creating the box, step 3 of 5');
+  assert.equal(markLabel({ working: false, tasks: { done: 1, total: 2 }, pen: true, box: { pose: 'moving', label: 'Moving to a new machine', done: 0, total: 9 } }), 'Moving to a new machine, step 1 of 9');
+  assert.equal(markLabel({ working: false, box: { pose: 'growing', label: 'Growing the disk' } }), 'Growing the disk');
+  assert.equal(markLabel({ working: true, helpers: 1, box: { pose: 'growing', label: 'Growing the disk' } }), 'Working, 1 subagent, growing the disk');
+  assert.equal(markLabel({ working: false, pose: 'gate', box: { pose: 'stopped', label: 'Box stopped' } }), 'Needs your permission');
+});
+
+test('AGENT-COFFEE-01: the coffee stain is a strip of 14 frames, 13×15 in two tones: it grows for half a second, then shrinks and sinks toward the edge, dripping', async () => {
+  const { COFFEE_STAIN, coffeeStainFrames } = await import('./grazing.ts');
+  const frames = coffeeStainFrames(), lit = (rows: readonly string[]) => rows.join('').replace(/\./g, '').length;
+  assert.equal(frames.length, COFFEE_STAIN.frames); assert.equal(COFFEE_STAIN.frames * COFFEE_STAIN.tickMs, 1_400);
+  assert.ok(frames.every(rows => rows.length === COFFEE_STAIN.height && rows.every(row => row.length === COFFEE_STAIN.width && /^[.CE]+$/.test(row))));
+  for (let tick = 1; tick < 5; tick++) assert.ok(lit(frames[tick]) > lit(frames[tick - 1]), `it grows at tick ${tick}`);
+  assert.ok(frames.some(rows => rows.join('').includes('C')) && frames.some(rows => rows.join('').includes('E')), 'coffee and its lighter edge');
+  const centre = (rows: readonly string[]) => rows.findIndex(row => row[6] !== '.' && row.slice(4, 9).replace(/\./g, '').length > 3);
+  assert.ok(centre(frames[13]) > centre(frames[5]), 'it sinks');
+  assert.ok(lit(frames[13]) < lit(frames[5]), 'it shrinks into the edge');
+  assert.equal(frames[13].at(-1), '.'.repeat(COFFEE_STAIN.width), 'it ends above the grass, which takes it on');
+});
+
+test('AGENT-COFFEE-01: the grass carries the coffee 6 px every tenth of a second from a second after the pour, and the animal runs from when it reaches it, three times as fast', async () => {
+  const { COFFEE_SPILL, coffeeReachMs, coffeeRunDelay } = await import('./grazing.ts');
+  assert.deepEqual(COFFEE_SPILL, { afterMs: 1_000, pixelsPerTick: 6, tickMs: 100, band: 28 });
+  assert.equal(coffeeReachMs(0), 1_000);
+  assert.equal(coffeeReachMs(6), 1_100);
+  assert.equal(coffeeReachMs(7), 1_200);
+  assert.equal(coffeeReachMs(-60), 2_000, 'either way along the edge');
+  assert.equal(coffeeRunDelay(3_000), -1_000, 'the run starts where the walk is, on a walk a third as long');
+});
+
+test('AGENT-COFFEE-01: the coffee plays only on a card whose own animal grazes, and never in the Undermap or with reduced motion', () => {
+  const css = readFileSync(new URL('./styles/cards.css', import.meta.url), 'utf8');
+  assert.match(css, /\.working-mark\[data-variant=graze\]\[data-moment=coffee\]>b\[data-prop=coffee\] \{\s*display: block;/);
+  assert.match(css, /\.map-area\[data-layer=below\] \.working-mark>b\[data-prop=coffee\],[\s\S]*?display: none !important;/);
+  assert.match(css, /@media \(prefers-reduced-motion:reduce\) \{[\s\S]*?\.working-mark>b\[data-prop=coffee\][\s\S]*?display: none !important;/);
+  assert.match(css, /\.working-mark\[data-variant=graze\]\[data-pose=graze\]\[data-run\]>i:first-child \{[^}]*\/ 3\)/, 'three times its pace');
+  const mark = readFileSync(new URL('./working-mark.tsx', import.meta.url), 'utf8');
+  assert.match(mark, /--working-coffee-stain/);
 });

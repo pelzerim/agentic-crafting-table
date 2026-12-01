@@ -189,8 +189,13 @@ export interface BoxDependencies {
     /** Ends a met setup agent's session and leaves its item finished, with no Needs me; the item stays for the record. */
     end?(sessionId: string, nodeId: string): Promise<void>;
   };
-  /** Shows the agent the person placed on a box at once, and launches it later as the same item. */
-  agents?: { place(request: JsonObject): Promise<void>; launchPlaced(request: JsonObject): Promise<unknown> };
+  /** Shows the agent the person placed on a box at once, and launches it later as the same item. `resume` starts an item's
+   * ended conversation again, as the person's Resume does; an item whose process runs is left as it is. */
+  agents?: { place(request: JsonObject): Promise<void>; launchPlaced(request: JsonObject): Promise<unknown>; resume?(nodeId: string): Promise<unknown> };
+  /** The goal of an agent item's current session, when it has one. */
+  itemGoal?(nodeId: string): Promise<{ state: string } | undefined>;
+  /** How long a start waits for its agent's resume; RESUME_WAIT_MS by default. */
+  resumeWaitMs?: number;
   /** Whether an agent item's session has reported a hook since it launched. */
   sessionHeard?(nodeId: string): Promise<boolean>;
   /** A session's last terminal lines, cleaned and with token-shaped strings masked. */
@@ -320,6 +325,10 @@ export const BOX_SETUP_AGENT_LABEL = 'box setup agent';
 export const SETUP_AGENT_TOOLS = ['box_setup_status', 'box_setup_retry', 'box_setup_use_subnets'] as const;
 /** The operations that bring a box up; when one fails, a box setup agent may fix it. */
 const BRING_UP: readonly BoxOperationKind[] = ['create', 'start', 'connect'];
+/** The goal states the box supervisor continues by itself once it runs again. */
+const GOAL_CONTINUED_BY_SUPERVISOR = new Set(['running', 'paused']);
+/** How long a start waits for its agent's resume before the box is free for the next operation. */
+const RESUME_WAIT_MS = 60_000;
 /** The box setup agent's goal limits: half an hour and a few instructions (BOX-SETUP-AGENT-04). */
 const SETUP_AGENT_LIMITS = { iterations: 8, hours: 0.5, repeats: 3 };
 /** At most one message into a box setup agent this often, and one new setup agent for a box this often. */
@@ -781,6 +790,24 @@ export class Boxes {
     }
     this.save({ ...this.get(record.id)!, agent: { request: this.get(record.id)!.agent!.request, launchedAt: this.isoNow() } });
   }
+  /** A started box gets its agent back (BOX-MAP-07): the conversation that ended with the stop is resumed, and the agent
+   * counts as launched now, so one that hangs at a screen is noticed and a healthy one is not flagged. A goal the box
+   * supervisor continues is left to it. A resume that fails or does not answer in time leaves the box started and is logged. */
+  private async resumeAgent(id: string) {
+    const record = this.get(id), resume = this.deps.agents?.resume;
+    if (!record?.agent?.launchedAt || record.state !== 'connected' || record.operation || !resume) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const goal = await this.deps.itemGoal?.(record.itemId);
+      if (goal && GOAL_CONTINUED_BY_SUPERVISOR.has(goal.state)) return;
+      const answered = await Promise.race([resume(record.itemId).then(() => true), new Promise<false>(resolve => { timer = setTimeout(() => resolve(false), this.deps.resumeWaitMs ?? RESUME_WAIT_MS); })]);
+      if (!answered) throw new Error('the resume did not answer in time');
+      const now = this.get(id);
+      if (now?.agent) this.save({ ...now, agent: { ...now.agent, launchedAt: this.isoNow(), silent: undefined } });
+      this.deps.log?.(`box ${id.slice(0, 8)} agent resumed after start`);
+    } catch (error) { this.deps.log?.(`box ${id.slice(0, 8)} agent not resumed after start: ${boxLine((error as Error).message, 300)}`); }
+    finally { clearTimeout(timer); }
+  }
   /** Moves a box's placed agent on: the box is set up with what Settings says goes to it, the doctor's lines are kept,
    * and the agent starts once the setup is met. What waits for the person is Needs me on the agent's item. */
   private async advance(id: string) {
@@ -1068,6 +1095,7 @@ export class Boxes {
       })
       .finally(() => { this.running.delete(key); });
     this.running.set(key, work.then(() => this.followSetupAgent(id, options.by === 'box setup agent').catch(error => { this.deps.log?.(`box ${id.slice(0, 8)} setup agent: ${(error as Error).message}`); }))
+      .then(() => kind === 'start' ? this.resumeAgent(id) : undefined)
       .then(() => { this.stopAfterRunLimit(id); return this.advance(id); }).catch(() => {}));
   }
   private async perform(record: BoxRecord, kind: BoxOperationKind, input: JsonObject) {

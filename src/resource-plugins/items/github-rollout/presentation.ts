@@ -7,6 +7,7 @@ import { formatWhen } from '../../format-when.ts';
 import type { RolloutEvent, TimelineEntry, TimelineGroup, Validation } from './validation.ts';
 import type { AutoDeployEvent, PhaseCheckState, PhaseTrack, TrackPhase } from './auto-deploy.ts';
 import { queueLabel } from './queue.ts';
+import { speedTag } from './validation-speed.ts';
 import { phaseTrack } from './auto-deploy.ts';
 import { rolloutFactsOf } from './rollout-facts.ts';
 import { stageRule } from './stages.ts';
@@ -98,6 +99,11 @@ export function phaseCell(phase: TrackPhase, clock: (at: number) => string, plai
   const text = check.state === 'passed' ? `${id}passed${check.seeded ? ' · counts' : ''}` : check.state === 'running' ? `${id}validating` : check.state === 'concerns' ? `${id}concerns`
     : check.state === 'failed' ? `${id}failed` : check.state === 'accepted' ? 'accepted when armed' : phase.state === 'done' ? 'validate next' : 'validate later';
   return { deployed, check: text, tone: check.state };
+}
+/** A phase cell's tooltip: its name, and its check when that was a quick or critical one. */
+export function phaseTitle(phase: TrackPhase) {
+  const tag = speedTag(phase.check?.speed);
+  return tag ? `${phase.name} · ${phase.check?.id ? `${phase.check.id} ` : ''}${tag}` : phase.name;
 }
 /** Whether a gate opens once the phase before it passed: approving now, or that phase's check already passed. */
 const opensNow = (gate: NonNullable<TrackPhase['gate']>, before: TrackPhase | undefined) => gate.state === 'approving' || gate.state === 'auto' && before?.check?.state === 'passed';

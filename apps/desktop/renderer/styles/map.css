@@ -114,8 +114,8 @@
 .box-clouds .box-cloud-edge {
   fill: var(--act-line);
 }
-.box-clouds [data-cloud-look="stopped"] .box-cloud-fill,
-.box-clouds [data-cloud-look="interrupted"] .box-cloud-edge {
+.box-clouds [data-cloud-look="stopped"]>.box-cloud-fill,
+.box-clouds [data-cloud-look="interrupted"]>.box-cloud-edge {
   fill: var(--act-line-strong);
 }
 .card-box-cloud {
@@ -806,4 +806,10 @@
 .map-tidy-ghosts line {
   stroke-opacity: .5;
   stroke-dasharray: 2 4;
+}
+
+/* While Ctrl and Alt are held, the pointer over the map is the coffee cup (AGENT-COFFEE-01). */
+.map-area[data-coffee],
+.map-area[data-coffee] * {
+  cursor: var(--coffee-cursor) !important;
 }

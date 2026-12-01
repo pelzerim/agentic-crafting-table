@@ -28,7 +28,7 @@ async function main() {
   // A launch that names its tools (`ACT_TOOLS`) gets only those; a box caller only the box allowlist.
   const named = process.env.ACT_TOOLS?.split(',').filter(Boolean);
   const server = createServiceMcpServer(connection, { projectId: process.env.ACT_PROJECT_ID, agentNodeId: process.env.ACT_NODE_ID, workspaceId: process.env.ACT_WORKSPACE_ID },
-    boxToken ? { tools: BOX_CALLER_TOOLS.allowed } : named ? { tools: named } : {});
+    boxToken ? { tools: BOX_CALLER_TOOLS.allowed } : { ...(named ? { tools: named } : {}), subagentTools: process.env.ACT_AGENT_PROVIDER === 'claude' });
   const close = () => { connection.close(); void server.close(); };
   process.stdin.once('end', close); process.once('SIGTERM', close); process.once('SIGINT', close);
   await server.connect(new StdioServerTransport());

@@ -4,11 +4,12 @@ import type { WorkspaceCommand, WorkspaceState } from '../../../../packages/core
 import type { MenuAction } from '../../../../packages/core/context-menu.ts';
 import type { RemindersSnapshot } from '../../../../packages/core/reminders.ts';
 import type { AppSettings, SettingsSnapshot } from '../../../../packages/core/settings.ts';
-import { adventMapMenu, setGiftSwitchedOn } from '../../../../packages/core/advent/advent.ts';
+import { adventMapMenu, adventRailSlot, setGiftSwitchedOn } from '../../../../packages/core/advent/advent.ts';
 import { watchAdventDay } from './advent-day.ts';
 import { ADVENT_CALENDAR_BUILT_IN } from '../../../../packages/core/advent/built-in.ts';
 import { isArchived, isBelow } from '../../../../src/graph/archive.ts';
 import { Toast } from '../ui/notice.tsx';
+import { seasonalRailSlot } from '../tool-rail.tsx';
 import { useNotice } from '../use-notice.ts';
 import { activeAdventGifts, adventNow } from './advent-now.ts';
 import { AdventCalendar } from './advent-calendar.tsx';
@@ -36,16 +37,17 @@ export type AdventHost = {
   menu(ground: boolean): MenuAction | undefined;
   /** Runs a map-menu entry of the calendar; false for any other entry. */
   run(id: string): boolean;
-  status: ReactNode; overlays: ReactNode; notices: ReactNode; underCards: ReactNode;
+  /** The calendar's slot at the end of the tool rail and its tooltip, while the calendar is on and in season. */
+  railTip: string | undefined; railSlot: ReactNode;
+  overlays: ReactNode; notices: ReactNode; underCards: ReactNode;
 };
 const NONE: ReadonlySet<string> = new Set();
-const INERT: AdventHost = { wrap: children => children, offered: types => types, hidden: () => NONE, menu: () => undefined, run: () => false, status: null, overlays: null, notices: null, underCards: null };
+const INERT: AdventHost = { wrap: children => children, offered: types => types, hidden: () => NONE, menu: () => undefined, run: () => false, railTip: undefined, railSlot: null, overlays: null, notices: null, underCards: null };
 
 export const useAdventHost: (input: AdventHostInput) => AdventHost = ADVENT_CALENDAR_BUILT_IN ? useBuiltInAdventHost : () => INERT;
 
 function useBuiltInAdventHost(input: AdventHostInput): AdventHost {
   const { settings, layer, itemOpen, settingsOpen, fail } = input, latest = useRef(input); latest.current = input;
-  const [calendarOff, setCalendarOff] = useState<{ at: number }>(), calendarOffNotice = useNotice(calendarOff, true);
   const [giftHidden, setGiftHidden] = useState<{ id: string; title: string }>(), giftHiddenNotice = useNotice(giftHidden, true);
   const [sheetRequest, setSheetRequest] = useState(0), [giftWindow, setGiftWindow] = useState<string>(), [greetingRequest, setGreetingRequest] = useState(0);
   const hidden = useWindowHidden(), now = adventNow(), [, setDay] = useState(0);
@@ -94,7 +96,7 @@ function useBuiltInAdventHost(input: AdventHostInput): AdventHost {
     read: async () => (await window.craftingTable.workspaceRead()).state, apply: commands => latest.current.apply(commands).then(() => undefined), open: nodeId => latest.current.reveal(nodeId), fail,
     centre: () => { const camera = latest.current.camera() ?? { x: 70, y: 80, zoom: .85 }; return { x: (innerWidth / 2 - camera.x) / camera.zoom, y: (innerHeight / 2 - camera.y) / camera.zoom }; },
   };
-  const advent: AppSettings['advent'] | undefined = settings?.value.advent;
+  const advent: AppSettings['advent'] | undefined = settings?.value.advent, slot = advent && now ? adventRailSlot(advent, now) : undefined;
   // Stable while the gifts in effect stay the same, so the map's memoised layout does not run again on every render.
   const offered = useCallback(<Type extends { advent?: { gift: string } }>(types: Type[]) => offeredItemTypes(types, active), [active]);
   const hiddenItems = useCallback<AdventHost['hidden']>((nodes, resources, typeOf) => giftHiddenItems(nodes, resources, typeOf, active), [active]);
@@ -110,7 +112,8 @@ function useBuiltInAdventHost(input: AdventHostInput): AdventHost {
       return true;
     },
     underCards: <AdventLayers place="UnderCards" />,
-    status: advent && layer === 'map' && !itemOpen && <AdventCalendar advent={advent} sheetRequest={sheetRequest} onError={fail} onDisabled={() => setCalendarOff({ at: Date.now() })} openSettings={input.openSettings}
+    railTip: slot?.label,
+    railSlot: advent && slot && <AdventCalendar advent={advent} slot={slot} at={seasonalRailSlot()} sheetRequest={sheetRequest} onError={fail} openSettings={input.openSettings}
       startGift={id => { if (!startAdventGift(id, setGiftWindow, startContext)) fail('This gift arrives in a later build.'); }}
       opened={ids => { void ids.reduce((done, id) => done.then(() => openedAdventGift(id, world)), Promise.resolve()).catch(error => fail(error.message)); }} />,
     overlays: advent && <>
@@ -121,9 +124,6 @@ function useBuiltInAdventHost(input: AdventHostInput): AdventHost {
         saveOptions={update => change(saved => changeGiftOptions(saved, giftWindow, update))} />}
     </>,
     notices: <>
-      {calendarOff && calendarOffNotice.visible && <Toast tone="undo" title="Advent Calendar off" detail="Settings → Advent Calendar turns it on again."
-        action={{ label: 'Undo', run: () => { setCalendarOff(undefined); change(saved => ({ ...saved, enabled: true })); } }}
-        dismiss={() => setCalendarOff(undefined)} dismissLabel="Dismiss undo" />}
       {giftHidden && giftHiddenNotice.visible && <Toast tone="undo" title={giftHidden.title} detail="Settings → Advent Calendar brings it back."
         action={{ label: 'Undo', run: () => { const { id } = giftHidden; setGiftHidden(undefined); change(saved => setGiftSwitchedOn(saved, id, true)); } }}
         dismiss={() => setGiftHidden(undefined)} dismissLabel="Dismiss undo" />}

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, RefObject } from 'react';
 import { agentMessageCounts, agentMessageCue, agentMessageState, holdOf, sendNowRefusal } from '../../../packages/core/agent-messages.ts';
-import { armButtonTitle, composerAction, cornerState, dragOrder, noticesLeft, pollDelay, rowMove } from './agent-messages-view.ts';
+import { armButtonTitle, composerAction, cornerState, dragOrder, messageOrigin, noticesLeft, pollDelay, queueTooltip, rowMove } from './agent-messages-view.ts';
+import { GutterTip } from './gutter-tip.tsx';
 import type { AgentMessage, AgentMessagesView } from '../../../packages/core/agent-messages.ts';
 import type { JsonObject, NativeTerminalOptions } from '../../../src/resource-plugins/types.ts';
 import { PixelGlyph } from './ui/pixel-glyph.tsx';
@@ -53,12 +54,12 @@ export function useNoticesAside(active: boolean, open: boolean, button: RefObjec
 /** The corner control in the view's bottom gutter (QUEUE-02): a faint glyph while nothing is queued. */
 export function AgentMessagesButton({ view, open, toggle, button, name }: { view?: AgentMessagesView; open: boolean; toggle(): void; button: RefObject<HTMLButtonElement | null>; name: string }) {
   const corner = cornerState(view, name);
-  return <button ref={button} type="button" className="agent-messages-button" data-queued={corner.count ? true : undefined} aria-expanded={open} aria-haspopup="dialog"
-    aria-label={corner.label} title="Queued messages" onClick={toggle}>
+  return <GutterTip text={queueTooltip(view, name)} open={open}><button ref={button} type="button" className="agent-messages-button" data-queued={corner.count ? true : undefined} aria-expanded={open} aria-haspopup="dialog"
+    aria-label={corner.label} onClick={toggle}>
     <PixelGlyph name="queue" size={12} />
     {corner.count ? <span className="agent-messages-count">{corner.count}</span> : null}
     {corner.armed && <span className="agent-messages-armed" data-held={corner.armed.held || undefined}><PixelGlyph name="hourglass" />{corner.armed.text}</span>}
-  </button>;
+  </button></GutterTip>;
 }
 
 const editKey = (event: ReactKeyboardEvent) => composerAction(event) !== undefined;
@@ -125,7 +126,7 @@ export function AgentMessagesEditor({ view, run, error, name, close, draft, setD
     target.addEventListener('pointermove', moved); target.addEventListener('pointerup', ended); target.addEventListener('pointercancel', ended);
   };
   const messages = order && view ? order.flatMap(id => view.messages.filter(message => message.id === id)) : view?.messages ?? [];
-  const hold = view && holdOf(view.condition, name), refusal = view && sendNowRefusal(view.condition, name, view.atPrompt);
+  const hold = view && holdOf(view.condition, name, view.backgroundWork), refusal = view && sendNowRefusal(view.condition, name, view.atPrompt);
   const armedCount = view ? agentMessageCounts(view).armed : 0;
   return <div className="agent-messages-editor" role="dialog" aria-label={`Queued messages for ${name}`} data-shortcuts="off"
     onKeyDown={event => {
@@ -135,7 +136,7 @@ export function AgentMessagesEditor({ view, run, error, name, close, draft, setD
     <div className="agent-messages-head">
       <PixelGlyph name="queue" size={12} /><h4>Queued for {name}</h4><span className="agent-messages-head-count">{view?.messages.length ?? 0}</span>
       <label className="agent-messages-order" title="Every message is armed and sent top to bottom, one per turn">
-        <input type="checkbox" role="switch" checked={view?.sendInOrder ?? false} disabled={!view} onChange={event => { void act({ operation: 'order', sendInOrder: event.target.checked }); }} />Send in order</label>
+        <input type="checkbox" role="switch" checked={view?.sendInOrder ?? false} disabled={!view} onChange={event => { void act({ operation: 'order', sendInOrder: event.target.checked }); }} />Automatically send</label>
       <button type="button" className="agent-messages-icon" aria-label="Close queued messages" title="Close" onClick={close}><PixelGlyph name="close" /></button>
     </div>
     <div className="agent-messages-main">
@@ -168,6 +169,7 @@ export function AgentMessagesEditor({ view, run, error, name, close, draft, setD
                 }} />
               : <button type="button" className="agent-messages-text" title="Click to edit" disabled={locked} onClick={() => startEdit({ id: message.id, text: message.text })}>{message.text}</button>}
             <div className="agent-messages-foot">
+              {messageOrigin(message) && <span className="view-chip agent-messages-origin">{messageOrigin(message)}</span>}
               <span className="agent-messages-cue" title={cue || undefined}>{state === 'sending' ? <PixelGlyph name="spinner" /> : state === 'failed' ? <PixelGlyph name="cross" /> : state === 'armed' ? <PixelGlyph name="hourglass" /> : null}<span>{cue}</span></span>
               {countdown && <button type="button" className="agent-messages-action" onClick={() => { void act({ operation: 'wait', id: message.id }); }}>Wait for next turn</button>}
               <button type="button" className="agent-messages-action" disabled={locked || Boolean(refusal)} title={refusal || `Type it into ${name} now`} onClick={() => { void send(message); }}>

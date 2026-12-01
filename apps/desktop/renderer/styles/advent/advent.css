@@ -244,49 +244,12 @@
   pointer-events: none;
 }
 
-/* ADVENT-C1: the present at the top right of the map, `+n closed` beside it, Disable under it. */
-.advent-calendar {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: var(--act-sp-1_5);
-  margin-right: var(--act-sp-2);
-  pointer-events: auto;
-}
-
-.advent-calendar-bar {
-  display: flex;
-  align-items: center;
-  gap: var(--act-sp-1_5);
-}
-
-.advent-calendar .advent-gift,
-.advent-calendar .advent-disable {
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  cursor: pointer;
-}
-
-.advent-calendar .advent-gift {
-  padding: 0;
-}
-
-.advent-calendar .advent-gift:hover {
-  background: transparent;
-}
-
-.advent-calendar .advent-gift:focus-visible,
-.advent-calendar .advent-disable:focus-visible {
-  outline: var(--act-focus-ring);
-  outline-offset: 2px;
-}
-
+/* ADVENT-C1: the present in the calendar's rail slot, 16×16 at 1 px a pixel in the slot's icon box. */
 .advent-present {
   position: relative;
   display: block;
-  width: 32px;
-  height: 32px;
+  width: 16px;
+  height: 16px;
 }
 
 .advent-present>svg {
@@ -301,47 +264,23 @@
 }
 
 .advent-present-box {
-  top: 16px;
+  top: 8px;
 }
 
-/* ADVENT-C2: the lid lifts in four pixel steps over 0.7 s; the opened present keeps it tilted. */
-.advent-present[data-lid=lifting] .advent-present-lid {
-  animation: advent-lid .7s steps(4) forwards;
+/* ADVENT-C2: the lid lifts in four pixel steps over 0.7 s as the sheet opens, stays up while it shows, and comes down the
+   same way when it closes; at once under reduced motion. */
+.advent-present-lid {
+  transition: transform .7s steps(4);
 }
 
 .advent-present[data-lid=open] .advent-present-lid {
-  transform: translate(4px,-6px) rotate(8deg);
-}
-
-@keyframes advent-lid {
-  0% {
-    transform: none;
-  }
-  40% {
-    transform: translateY(-4px);
-  }
-  100% {
-    transform: translate(4px,-6px) rotate(8deg);
-  }
+  transform: translate(2px,-3px) rotate(8deg);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .advent-present[data-lid=lifting] .advent-present-lid {
-    animation: none;
-    transform: translate(4px,-6px) rotate(8deg);
+  .advent-present-lid {
+    transition: none;
   }
-}
-
-.advent-calendar .advent-disable {
-  height: 20px;
-  padding: 0 var(--act-sp-1);
-  color: var(--act-ink-dim);
-  font-size: var(--act-fs-meta);
-}
-
-.advent-calendar .advent-disable:hover {
-  background: transparent;
-  color: var(--act-ink);
 }
 
 /* ADVENT-C3: the calendar sheet. */

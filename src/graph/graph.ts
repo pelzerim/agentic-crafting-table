@@ -83,7 +83,7 @@ export interface GraphNode {
   /** The session works in a worktree of its own. */
   pen?: true;
   /** Something that just happened once; the map plays it when `at` (epoch ms) is now. Never cleared. */
-  moment?: { kind: 'stumble' | 'bump' | 'enter' | 'leave'; at: number };
+  moment?: { kind: 'stumble' | 'bump' | 'enter' | 'leave' | 'coffee'; at: number; along?: number };
   /** Project neighborhood base color (#rrggbb); absent uses the default. */
   color?: string;
   position: { x: number; y: number };

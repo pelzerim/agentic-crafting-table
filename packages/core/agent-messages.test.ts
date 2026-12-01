@@ -63,14 +63,14 @@ test('QUEUE-05: armed messages go in list order, one at a time; arming again aft
   assert.equal(added.messages[3].armedAt, later, 'Add, when finished arms it');
 });
 
-test('QUEUE-06: Send in order treats every unsent message as armed, also ones added later; off again, only those armed on their own stay armed', () => {
+test('QUEUE-06: Automatically send treats every unsent message as armed, also ones added later; off again, only those armed on their own stay armed', () => {
   let queue = three();
   queue = edit(queue, { operation: 'arm', id: queue.messages[2].id });
   queue = edit(queue, { operation: 'order', sendInOrder: true });
   queue = edit(queue, { operation: 'add', text: 'four' });
   assert.deepEqual(queue.messages.map(message => agentMessageState(queue, message)), ['armed', 'armed', 'armed', 'armed']);
   assert.equal(nextArmedMessage(queue)?.text, 'one');
-  assert.throws(() => edit(queue, { operation: 'disarm', id: queue.messages[0].id }), /Send in order/);
+  assert.throws(() => edit(queue, { operation: 'disarm', id: queue.messages[0].id }), /Automatically send/);
   queue = startCountdown(queue, queue.messages[0].id, at);
   queue = edit(queue, { operation: 'order', sendInOrder: false });
   assert.deepEqual(queue.messages.map(message => agentMessageState(queue, message)), ['waiting', 'waiting', 'armed', 'waiting']);
@@ -98,7 +98,7 @@ test('QUEUE-10: a sent message leaves the list; a failed one says whether anythi
   assert.deepEqual(queue.messages.map(message => message.text), ['two', 'three']);
   queue = edit(queue, { operation: 'order', sendInOrder: true });
   queue = sendFailed(startSending(queue, two.id, at), two.id, { reason: 'Not sent: the session is not running. Nothing was typed.', typed: 'nothing' });
-  assert.equal(agentMessageState(queue, queue.messages[0]), 'failed', 'Send in order does not send a failed message again');
+  assert.equal(agentMessageState(queue, queue.messages[0]), 'failed', 'Automatically send does not send a failed message again');
   assert.equal(nextArmedMessage(queue)?.text, 'three');
   queue = edit(queue, { operation: 'arm', id: two.id });
   assert.equal(agentMessageState(queue, queue.messages[0]), 'armed', 'When finished on a failed message arms it again');
@@ -156,7 +156,7 @@ test('QUEUE-05, -08, -11: each row says where it stands', () => {
   assert.equal(cue({ ...view('idle'), messages: failed.messages }, 1), 'Not sent: the session is not running. Nothing was typed.');
   assert.equal(cue({ ...view('idle'), messages: startSending(queue, queue.messages[1].id, at).messages }, 1), 'Sending…');
   const ordered = { ...view('working'), sendInOrder: true };
-  assert.equal(cue(ordered, 1), '2nd in line, one per turn · Send in order');
+  assert.equal(cue(ordered, 1), '2nd in line, one per turn · Automatically send');
 });
 
 test('QUEUE-04: Send now names why it waits while the agent starts or has not reported its turn yet', () => {

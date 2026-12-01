@@ -5,12 +5,12 @@ import type { StageRule } from './stages.ts';
 import type { ValidationState, Verdict } from './validation.ts';
 
 /** A validation and an event of a rollout as `rollout.validation` lists them. */
-export type ListedValidation = { label: string; state: string; verdict?: string; resolvedBy?: string; stale?: boolean; requestedAt?: number; finishedAt?: number; scope?: { runId?: number; attempt?: number; jobs?: number[]; environments?: string[] } };
+export type ListedValidation = { label: string; state: string; verdict?: string; resolvedBy?: string; stale?: boolean; requestedAt?: number; finishedAt?: number; speed?: string; scope?: { runId?: number; attempt?: number; jobs?: number[]; environments?: string[] } };
 export type ListedEvent = { runId?: number; attempt?: number; kind?: string; environment?: string; observedAt?: number };
 const validationFact = (view: ListedValidation): RolloutValidationFact => ({ label: view.label, state: view.state as ValidationState, ...(view.verdict ? { verdict: view.verdict as Verdict } : {}), ...(view.resolvedBy ? { resolvedBy: view.resolvedBy } : {}),
   ...(view.scope?.jobs?.length ? { jobs: view.scope.jobs } : {}), ...(view.scope?.environments?.length ? { environments: view.scope.environments } : {}), ...(view.requestedAt !== undefined ? { requestedAt: view.requestedAt } : {}),
   ...(view.scope?.runId !== undefined ? { runId: view.scope.runId } : {}), ...(view.scope?.attempt !== undefined ? { attempt: view.scope.attempt } : {}),
-  ...(view.stale ? { stale: true } : {}), ...(view.finishedAt !== undefined ? { finishedAt: view.finishedAt } : {}) });
+  ...(view.stale ? { stale: true } : {}), ...(view.finishedAt !== undefined ? { finishedAt: view.finishedAt } : {}), ...(view.speed === 'quick' || view.speed === 'critical' ? { speed: view.speed } : {}) });
 /** What the phase track and auto deploy read of a rollout: its observation, its listed validations and the gates its attempt met. */
 export function rolloutFactsOf(node: { id: string; title: string }, observation: RolloutObservation | undefined, listed: { validations?: readonly ListedValidation[]; events?: readonly ListedEvent[] } | undefined, rule?: StageRule): RolloutFacts {
   if (!observation || !('jobs' in observation) || !observation.run) return { nodeId: node.id, title: node.title, jobs: [], gates: [], validations: [] };

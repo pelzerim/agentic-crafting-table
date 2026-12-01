@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { seenOnOpen, settingsSchema } from './settings.ts';
+import { boxWaitsShown, seenOnOpen, settingsSchema } from './settings.ts';
 
 test('map dashboards default to far zoom, keep saved choices and reject thresholds outside the zoom range', () => {
   assert.deepEqual(settingsSchema.parse({}).mapDashboards, { enabled: true, belowZoom: .65, placement: 'center', sections: { needsYou: true, working: true, todos: true, plots: true, pipelines: false, tallies: false } }, 'settings saved before dashboards existed');
@@ -53,6 +53,14 @@ test('the working animal is a sheep with kits for helpers by default, also for s
   assert.deepEqual(settingsSchema.parse({ workingMark: { animal: 'raccoon' } }).workingMark, { animal: 'raccoon', helpers: 'kits' });
   assert.deepEqual(settingsSchema.parse({ workingMark: { animal: 'raccoon', helpers: 'same' } }).workingMark, { animal: 'raccoon', helpers: 'same' });
   for (const workingMark of [{ animal: 'cat' }, { helpers: 'tiny' }, { animal: null }]) assert.equal(settingsSchema.safeParse({ workingMark }).success, false, JSON.stringify(workingMark));
+});
+
+test('a box\'s waits show on the card\'s edge unless switched off; settings saved before the switch stay the default', () => {
+  assert.equal(boxWaitsShown(settingsSchema.parse({}).workingMark), true);
+  assert.equal(boxWaitsShown(settingsSchema.parse({ workingMark: { animal: 'raccoon', helpers: 'same' } }).workingMark), true);
+  assert.equal(boxWaitsShown(settingsSchema.parse({ workingMark: { boxWaits: false } }).workingMark), false);
+  assert.equal(boxWaitsShown(settingsSchema.parse({ workingMark: { boxWaits: true } }).workingMark), true);
+  assert.equal(settingsSchema.safeParse({ workingMark: { boxWaits: 'no' } }).success, false);
 });
 
 test('terminal screen reader support is off by default and only accepts a boolean', () => {
@@ -178,4 +186,13 @@ test('QUEUE-13: queued messages show on agent cards only when the person turns i
   assert.equal(settingsSchema.parse({}).agentMessagesOnCards, false);
   assert.equal(settingsSchema.parse({ agentMessagesOnCards: true }).agentMessagesOnCards, true);
   for (const value of ['yes', 1, null]) assert.equal(settingsSchema.safeParse({ agentMessagesOnCards: value }).success, false, String(value));
+});
+
+test('QUEUE-02, AGENT-HANDOFF-01: the agent view’s features are on unless switched off; an absent setting changes no saved settings', async () => {
+  const { agentViewFeatures, settingsSchema } = await import('./settings.ts');
+  const defaults = settingsSchema.parse({});
+  assert.equal('agentView' in defaults, false, 'nothing is added to existing settings');
+  assert.deepEqual(agentViewFeatures(defaults), { messageQueue: true, subagents: true, agentsMoveSubagents: true });
+  assert.deepEqual(agentViewFeatures(settingsSchema.parse({ agentView: { subagents: false } })), { messageQueue: true, subagents: false, agentsMoveSubagents: false }, 'agents move nothing while subagents are off');
+  assert.deepEqual(agentViewFeatures(settingsSchema.parse({ agentView: { messageQueue: false, agentsMoveSubagents: false } })), { messageQueue: false, subagents: true, agentsMoveSubagents: false });
 });

@@ -4,12 +4,20 @@ import type { JsonObject, ResourceRecord } from '../../types.ts';
 import { cardTags } from '../../indicators.ts';
 import { mergeWhenReadyCue } from '../../../../packages/provider-runtime/github-status.ts';
 import type { MergeWhenReady } from '../../../../packages/provider-runtime/github.ts';
+import { othersSpeedLine, speedOf, VALIDATION_SPEEDS } from '../github-rollout/validation-speed.ts';
+import type { ValidationSpeed } from '../github-rollout/validation-speed.ts';
 
 /** Auto validate is the default; a pull request opts out by storing `autoValidate: false`. */
 export const autoValidates = (resource: Pick<ResourceRecord, 'data'>) => resource.data.autoValidate !== false;
-/** What remounts the open view. Auto validate is a setting of the view itself, so toggling it does not. */
+/** Auto validate and the validation speed beside it (VALIDATION-SPEED), with the sentence saying what the speed does and, when `others`, the
+ * speed another pull request of its rollouts asks for, is more thorough, the line saying its validations use that. */
+export function validationHeader(resource: Pick<ResourceRecord, 'data'>, others?: ValidationSpeed) {
+  const speed = speedOf(resource.data), raised = othersSpeedLine(speed, others);
+  return { autoValidate: autoValidates(resource), speed, speedTitle: raised ? `${VALIDATION_SPEEDS[speed].note}\n${raised}` : VALIDATION_SPEEDS[speed].note };
+}
+/** What remounts the open view. Auto validate and the validation speed are settings of the view itself, so changing them does not. */
 export function pullViewIdentity(resource: Pick<ResourceRecord, 'connectionId' | 'data'>) {
-  const data = { ...resource.data }; delete data.autoValidate; delete data.labels;
+  const data = { ...resource.data }; delete data.autoValidate; delete data.validationSpeed; delete data.labels;
   return JSON.stringify([resource.connectionId, data]);
 }
 /** The pull request's GitHub labels as `{ name, color }` for the item data; null removes them when it has none. */

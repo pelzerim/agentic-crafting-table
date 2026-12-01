@@ -26,3 +26,12 @@ test('explicit split and inline permission modes retain precedence and can be re
   assert.equal(claudePermissionSettings({ autoMode: true, arguments: ['--permission-mode', '--verbose'] }).mode, 'auto');
   assert.throws(() => settingsSchema.parse({ claude: { arguments: ['--permission-mode', '--verbose'] } }));
 });
+
+test('AGENT-HANDOFF-01: of two permission modes the stricter one wins: plan, dontAsk, default, acceptEdits, auto, bypassPermissions', async () => {
+  const { stricterPermissionMode } = await import('./claude-settings.ts');
+  assert.equal(stricterPermissionMode('auto', 'plan'), 'plan');
+  assert.equal(stricterPermissionMode('default', 'bypassPermissions'), 'default');
+  assert.equal(stricterPermissionMode('acceptEdits', 'dontAsk'), 'dontAsk');
+  assert.equal(stricterPermissionMode('auto', undefined), 'auto');
+  assert.equal(stricterPermissionMode('auto', 'unknown-mode'), 'auto');
+});

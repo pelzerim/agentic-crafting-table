@@ -29,7 +29,7 @@ export async function discoverClaudeSkills(cwd: string): Promise<ProjectSkillCat
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const commands = await Promise.race([run.supportedCommands(), new Promise<never>((_, reject) => { timer = setTimeout(() => { abortController.abort(); reject(new Error('Claude skill discovery timed out. Retry when the CLI is ready.')); }, 10_000); })]);
-    return { cwd, skills: claudeSkillCatalog(commands), warnings: [] };
+    return { cwd, skills: claudeSkillCatalog(commands), warnings: [], includesCommands: true };
   } finally { clearTimeout(timer); release(); run.close(); }
 }
 

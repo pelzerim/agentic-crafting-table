@@ -186,3 +186,103 @@
   outline: 2px solid var(--act-focus);
   outline-offset: -2px;
 }
+
+.auto-deploy-settings-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 185;
+  display: grid;
+  place-items: center;
+}
+
+.auto-deploy-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(420px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  overflow: auto;
+  padding: 14px 16px;
+  background: var(--act-panel);
+  color: var(--act-ink);
+  border: 1px solid var(--act-line-accent);
+  border-radius: 7px;
+  box-shadow: var(--act-shadow-lg);
+  font-size: var(--act-fs-ui);
+}
+
+.auto-deploy-settings h2 {
+  margin: 0;
+  font-size: var(--act-fs-panel);
+}
+
+.auto-deploy-settings h3 {
+  margin: 0 0 4px;
+  font-size: var(--act-fs-ui);
+  color: var(--act-ink-soft);
+}
+
+.auto-deploy-settings p {
+  margin: 0;
+  line-height: 1.4;
+}
+
+.auto-deploy-settings-note,
+.auto-deploy-settings-refusal {
+  color: var(--act-ink-dim);
+}
+
+.auto-deploy-settings-part {
+  display: grid;
+  gap: 4px;
+}
+
+.auto-deploy-settings-chosen {
+  display: grid;
+  grid-template-columns: auto minmax(0,1fr);
+  gap: 3px 10px;
+  margin: 0;
+  padding: 7px 9px;
+  background: var(--act-sunken);
+  border: 1px solid var(--act-line);
+}
+
+.auto-deploy-settings-chosen dt {
+  font-weight: 650;
+}
+
+.auto-deploy-settings-chosen dd {
+  margin: 0;
+  color: var(--act-ink-soft);
+}
+
+.auto-deploy-settings-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.auto-deploy-settings-actions button {
+  padding: 5px 10px;
+  background: var(--act-control);
+  border: 1px solid var(--act-line-accent);
+  color: var(--act-ink);
+  font: inherit;
+}
+
+.auto-deploy-settings-actions .auto-deploy-settings-go {
+  border-color: var(--act-line-strong);
+  font-weight: 600;
+}
+
+.auto-deploy-settings-actions button:is(:hover,:focus-visible) {
+  background: var(--act-selected);
+  outline: 2px solid var(--act-focus);
+  outline-offset: -2px;
+}
+
+.auto-deploy-settings-actions button:disabled {
+  opacity: .55;
+  cursor: default;
+}

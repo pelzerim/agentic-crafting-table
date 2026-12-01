@@ -70,3 +70,9 @@ test('choices with a malformed confirmation are refused before anything is shown
     { ...closing, text: { ...closing.text, field: 'requestId' } }, { ...closing, text: { ...closing.text, maxLength: 0 } }, { ...closing, text: { ...closing.text, label: '' } }, { ...closing, prompt: 'x'.repeat(501) }])
     await assert.rejects(bad(confirm), /unavailable|inconsistent/, JSON.stringify(confirm));
 });
+
+test('an option may open a view of the item instead of applying, named by a short request', async () => {
+  const opening: ResourceChoices = { current: '', context: { sourceResourceId: 'pr' }, options: [{ id: 'arm', label: 'Start auto deploy', view: 'auto-deploy-settings' }] };
+  assert.equal((await loadResourceChoices(services(opening), 'options', 'github.rollout.autoDeploy')).options[0].view, 'auto-deploy-settings');
+  for (const view of ['', 'x'.repeat(81), 7]) await assert.rejects(loadResourceChoices(services({ ...opening, options: [{ id: 'arm', label: 'Start auto deploy', view }] }), 'options', 'github.rollout.autoDeploy'), /inconsistent/, String(view));
+});

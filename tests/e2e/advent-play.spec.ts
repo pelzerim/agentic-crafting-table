@@ -28,7 +28,7 @@ async function launch(date: string, run: (page: Page) => Promise<void>) {
 const settings = (page: Page) => page.evaluate(() => window.craftingTable.settingsRead());
 /** Opens today's door with the present and starts its activity; returns the gift window. */
 async function startToday(page: Page, day: number): Promise<Locator> {
-  await page.getByRole('button', { name: new RegExp(`Advent Calendar, day ${day}`) }).click();
+  await page.getByRole('button', { name: new RegExp(`Advent Calendar · door ${day}`) }).click();
   await page.locator('.advent-sheet').getByRole('button', { name: 'Start' }).click();
   return page.locator('.advent-gift-window');
 }
@@ -59,7 +59,7 @@ test('Day 13 shows the first verse on note paper and the arrow keys step to the 
 
 test('Day 14 adds the Cocoa break reminder, and switching the gift off pauses it', async () => {
   await launch('2026-12-14', async page => {
-    await page.getByRole('button', { name: /Advent Calendar, day 14/ }).click();
+    await page.getByRole('button', { name: /Advent Calendar · door 14/ }).click();
     await expect.poll(async () => (await page.evaluate(() => window.craftingTable.workspaceRead())).reminders?.list.map(reminder => [reminder.id, reminder.enabled])).toEqual([['advent:cocoa-break', true]]);
     await page.locator('.advent-sheet').getByRole('button', { name: 'Turn off' }).click();
     await expect.poll(async () => (await page.evaluate(() => window.craftingTable.workspaceRead())).reminders?.list.map(reminder => [reminder.id, reminder.enabled])).toEqual([['advent:cocoa-break', false]]);

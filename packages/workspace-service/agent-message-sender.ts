@@ -58,6 +58,10 @@ export function alreadyWaiting(condition: AgentCondition, memory: SenderMemory |
   return condition === 'idle' && (memory?.handled === undefined || (sight?.turn?.sequence ?? 0) <= memory.handled);
 }
 
+/** Whether the agent waits at a turn end this message may go on: idle, or, for a message marked to go with background
+ * work, a turn end that still runs some. */
+const takesTurnEnd = (message: AgentMessage, condition: AgentCondition, sight: SessionSight | undefined) =>
+  condition === 'idle' || (condition === 'working' && message.sendWithBackgroundWork === true && sight?.turn?.signal === 'turn-ended' && Boolean(sight.turn.background));
 export type SendDecision = { send: string; reason: 'turn' | 'countdown'; sequence: number } | { wait: number } | undefined;
 /** A countdown runs only on the turn it started on, in the run that started it. */
 const countingDown = (message: AgentMessage, memory: SenderMemory | undefined, sight: SessionSight | undefined) =>
@@ -70,21 +74,21 @@ export const endedCountdowns = (queue: AgentMessages, memory: SenderMemory | und
 export function decideSend(queue: AgentMessages, condition: AgentCondition, memory: SenderMemory | undefined, sight: SessionSight | undefined, now: number): SendDecision {
   if (queue.messages.some(message => agentMessageState(queue, message) === 'sending')) return undefined;
   const next = nextArmedMessage(queue);
-  if (!next || condition !== 'idle' || holdOf(condition, '') || !memory || memory.handled === undefined) return undefined;
+  if (!next || !takesTurnEnd(next, condition, sight) || holdOf(condition, '') || !memory || memory.handled === undefined) return undefined;
   const quietUntil = memory.typed ? memory.typed.at + TYPED_QUIET_MS : -Infinity, sequence = sight?.turn?.sequence ?? 0;
   const due = (at: number, reason: 'turn' | 'countdown'): SendDecision => now >= Math.max(at, quietUntil) ? { send: next.id, reason, sequence } : { wait: Math.max(at, quietUntil) - now };
   if (countingDown(next, memory, sight)) return due(Date.parse(next.sendAfter!), 'countdown');
   const turn = sight?.turn;
   if (!turn || turn.sequence <= memory.handled || !memory.seen || memory.seen.sequence !== turn.sequence) return undefined;
-  if (turn.signal !== 'ready' && !(turn.signal === 'turn-ended' && !turn.background)) return undefined;
+  if (turn.signal !== 'ready' && !(turn.signal === 'turn-ended' && (!turn.background || next.sendWithBackgroundWork))) return undefined;
   return due(memory.seen.at + (turn.signal === 'ready' ? READY_SETTLE_MS : TURN_SETTLE_MS), 'turn');
 }
 
 /** The message to count down after the person's edit: one that became the first armed message while the agent waits
  * (QUEUE-08). */
-export function armedWhileWaiting(before: AgentMessages, after: AgentMessages, condition: AgentCondition) {
+export function armedWhileWaiting(before: AgentMessages, after: AgentMessages, condition: AgentCondition, sight?: SessionSight) {
   const next = nextArmedMessage(after);
-  if (condition !== 'idle' || !next || next.sendAfter || nextArmedMessage(before)?.id === next.id) return undefined;
+  if (!next || !takesTurnEnd(next, condition, sight) || next.sendAfter || nextArmedMessage(before)?.id === next.id) return undefined;
   return next.id;
 }
 

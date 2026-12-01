@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { autoValidates, labelPatch, pullHeader, pullViewIdentity } from './header.ts';
+import { autoValidates, labelPatch, pullHeader, pullViewIdentity, validationHeader } from './header.ts';
 import { patchedData } from '../../views.ts';
 
 const now = new Date(2026, 8, 30, 14, 0).getTime();
@@ -48,4 +48,15 @@ test('GitHub labels land in the item data as name and colour, and a pull without
   assert.deepEqual(patchedData(labelled, labelPatch({})), data, 'a saved pull read without labels clears them');
   assert.deepEqual(patchedData(data, labelPatch({ labels: [] })), data);
   assert.equal(pullViewIdentity({ connectionId: 'c', data: labelled }), pullViewIdentity({ connectionId: 'c', data }), 'a label change never remounts the open view');
+});
+
+test('the validation speed sits beside Auto validate in the item data: absent is Normal, and changing it never remounts the open view', () => {
+  const record = (extra: Record<string, unknown> = {}) => ({ connectionId: 'c', data: { owner: 'acme', repo: 'billing', number: 7, ...extra } });
+  assert.deepEqual(validationHeader(record()), { autoValidate: true, speed: 'normal', speedTitle: 'Validates as before: the agent checks what it judges useful and skips what needs hours.' });
+  assert.deepEqual(validationHeader(record({ autoValidate: false, validationSpeed: 'quick' })), { autoValidate: false, speed: 'quick', speedTitle: 'A superficial check within 3 minutes: the deployment finished, the service answers, nothing is obviously broken.' });
+  assert.equal(validationHeader(record({ validationSpeed: 'critical' })).speed, 'critical');
+  assert.equal(validationHeader(record({ validationSpeed: 'quick' }), 'critical').speedTitle,
+    'A superficial check within 3 minutes: the deployment finished, the service answers, nothing is obviously broken.\nAnother pull request of this rollout asks for Slow and critical; its validations use that.');
+  assert.equal(validationHeader(record({ validationSpeed: 'critical' }), 'quick').speedTitle, 'Takes the time it needs and uses every available skill to make sure the rollout is safe.');
+  assert.equal(pullViewIdentity(record({ validationSpeed: 'critical' })), pullViewIdentity(record()));
 });

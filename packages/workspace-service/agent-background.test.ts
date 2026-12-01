@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyBackground, backgroundSummary, busyHelpers, outstanding, taskProgress, teammateKey, waitingOnHelpers, BACKGROUND_STALE_MS, TEAMMATE_QUIET_MS } from './agent-background.ts';
+import { applyBackground, backgroundSummary, busyHelpers, liveSubagents, outstanding, taskProgress, teammateKey, waitingOnHelpers, BACKGROUND_STALE_MS, TEAMMATE_QUIET_MS } from './agent-background.ts';
 import type { BackgroundState } from './agent-background.ts';
 
 test('background work counts launches and snapshots, and drops tasks that ended', () => {
@@ -292,4 +292,66 @@ test('the first model seen is the session\'s own, and the working directory is t
   assert.equal(state.worktree, true, 'a hook that says nothing leaves it');
   state = applyBackground(state, { observedAt: 6, turnEnded: false, worktree: false });
   assert.equal(state.worktree, undefined);
+});
+
+test('AGENT-HANDOFF-01: a subagent runs while a background launch or its own hooks are live and no SubagentStop ended it; a background one is one the session listed as a task', () => {
+  let state = applyBackground(undefined, { observedAt: 1, launched: { id: 'bg', kind: 'subagent' } });
+  state = applyBackground(state, { observedAt: 2, helper: { id: 'fg', state: 'tool' } });
+  state = applyBackground(state, { observedAt: 3, helper: { id: 'done', state: 'quiet' } });
+  state = applyBackground(state, { observedAt: 4, ended: 'done' });
+  // A foreground subagent thinking without a tool for longer than the teammate quiet window still runs while the main turn does.
+  const live = liveSubagents(state, 4 + TEAMMATE_QUIET_MS + 1);
+  assert.deepEqual([...live.running].sort(), ['bg', 'fg']);
+  assert.deepEqual([...live.background], ['bg']);
+  const ended = applyBackground(state, { observedAt: 5, turnEnded: true });
+  assert.deepEqual([...liveSubagents(ended, 6).running], ['bg'], 'a foreground subagent ends with the main turn');
+  assert.deepEqual([...liveSubagents(state, 4 + BACKGROUND_STALE_MS).running], [], 'nothing runs once the process has been silent for the stale limit');
+  assert.deepEqual([...liveSubagents(undefined, 1).running], []);
+});
+
+test('AGENT-HANDOFF-01: a foreground subagent whose SubagentStop was missed counts as running only for 10 minutes after its own last hook', async () => {
+  const { FOREGROUND_SUBAGENT_QUIET_MS } = await import('./agent-background.ts');
+  let state = applyBackground(undefined, { observedAt: 1_000, helper: { id: 'old', state: 'quiet' } });
+  state = applyBackground(state, { observedAt: 1_000 + FOREGROUND_SUBAGENT_QUIET_MS, helper: { id: 'new', state: 'quiet' } });
+  assert.deepEqual([...liveSubagents(state, 1_001 + FOREGROUND_SUBAGENT_QUIET_MS).running], ['new'], 'the other’s own hooks are older than 10 minutes');
+});
+
+test('AGENT-HANDOFF-01: a foreground subagent inside a 12-minute tool call still runs and counts as a sibling', () => {
+  let state = applyBackground(undefined, { observedAt: 0, helper: { id: 'long-tool', state: 'tool' } });
+  state = applyBackground(state, { observedAt: 12 * 60_000, helper: { id: 'other', state: 'quiet' } });
+  const live = liveSubagents(state, 12 * 60_000 + 1);
+  assert.deepEqual([...live.running].sort(), ['long-tool', 'other']);
+  assert.equal(live.foreground.size, 2);
+});
+
+test('AGENT-HANDOFF-01: the session keeps the permission mode its last main-thread hook reported', () => {
+  let state = applyBackground(undefined, { observedAt: 1, permissionMode: 'plan' });
+  state = applyBackground(state, { observedAt: 2 });
+  assert.equal(state.permissionMode, 'plan');
+  assert.equal(applyBackground(state, { observedAt: 3, permissionMode: 'default' }).permissionMode, 'default');
+});
+
+test('AGENT-HANDOFF-01: a teammate runs while the session lists its task without an end; it is a background one', async () => {
+  const { runsAsTeammate } = await import('./agent-background.ts');
+  const open = applyBackground(undefined, { observedAt: 1, snapshot: [{ id: 'task-7', type: 'teammate', status: 'running', name: 'reviewer' }] });
+  assert.equal(runsAsTeammate(liveSubagents(open, 2), 'areviewer-0123456789abcdef'), true);
+  assert.equal(runsAsTeammate(liveSubagents(open, 2), 'a1b2c3d4e5f6a7b8c'), false);
+  const ended = applyBackground(open, { observedAt: 3, snapshot: [] });
+  assert.equal(runsAsTeammate(liveSubagents(ended, 4), 'areviewer-0123456789abcdef'), false);
+});
+
+test('AGENT-HANDOFF-01: a subagent is finished only when that is known; open tasks, its own signals or a fresh transcript say it runs; otherwise it may still be running', async () => {
+  const { subagentState } = await import('./agent-background.ts');
+  const now = 10 * BACKGROUND_STALE_MS, id = 'areviewer-0123456789abcdef', old = now - 3 * BACKGROUND_STALE_MS;
+  const base = { agentId: id, name: 'reviewer', now, transcriptAt: old, sessionEnded: false };
+  const prose = applyBackground(undefined, { observedAt: old, snapshot: [{ id: 'task-9', type: 'teammate', status: 'running' }] });
+  assert.equal(subagentState({ ...base, state: prose }), 'unknown', 'a teammate task without a name: neither known finished nor seen running');
+  const silent = applyBackground(undefined, { observedAt: old, snapshot: [{ id: 'task-7', type: 'teammate', status: 'running', name: 'reviewer' }] });
+  assert.equal(subagentState({ ...base, state: silent }), 'running', 'its task is open, however long the session was quiet');
+  const signal = applyBackground(undefined, { observedAt: now - 60_000, helper: { id, state: 'tool' } });
+  assert.equal(subagentState({ ...base, state: applyBackground(signal, { observedAt: now - 30_000, turnEnded: true }) }), 'running', 'a fresh signal of its own, also after the main turn ended');
+  assert.equal(subagentState({ ...base, state: undefined, transcriptAt: now - 2 * 60_000 }), 'running', 'its transcript was written two minutes ago');
+  assert.equal(subagentState({ ...base, state: applyBackground(silent, { observedAt: now, ended: id }) }), 'finished', 'a stop was seen');
+  assert.equal(subagentState({ ...base, state: silent, sessionEnded: true }), 'finished', 'the parent session ended');
+  assert.equal(subagentState({ ...base, state: undefined }), 'unknown');
 });

@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { boxAgentData, boxCardLine, boxCloudLook, boxDetailLine, boxHealthToggle, boxOfItem, boxReadText, doctorSummary, fellBackText, setupAgentControl, setupAgentLine } from './card.ts';
+import { CREATE_POSTS, MOVE_POSTS, boxAgentData, boxCardLine, boxCloudLook, boxCloudTurn, boxMarkPose, boxStrip, boxDetailLine, boxHealthToggle, boxOfItem, boxReadText, doctorSummary, fellBackText, setupAgentControl, setupAgentLine } from './card.ts';
 import type { BoxView } from './card.ts';
 
 const box = (fields: Partial<BoxView>): BoxView => ({ id: 'box-1', itemId: 'agent-1', state: 'connected', size: 'medium', market: 'spot', diskGb: 150, idleMinutes: 60, ...fields });
 
 test('BOX-MAP-03: each state of a box is one plain line on its agent\'s card; a connected box with its agent started leaves the agent\'s own line', () => {
   const lines = [
-    [box({ state: 'creating', step: 'launching' }), 'Creating the box · launching'],
+    [box({ state: 'creating', step: 'launching' }), 'Creating the box · launching the machine'],
     [box({ state: 'installing', installLines: ['== base-tools', 'done base-tools'] }), 'Installing · done base-tools'],
     [box({ agent: { request: {} }, setup: { sessionId: 's', startedAt: '' } }), 'Setting up the box'],
     [box({ agent: { request: {} }, setup: { sessionId: 's', startedAt: '', result: 'stopped' } }), 'Box setup stopped'],
@@ -131,4 +131,87 @@ test('BOX-MAP-06: the clouds follow the box: as drawn while it runs or is not co
   assert.equal(boxCloudLook(box({ state: 'gone' }), 'agent-1'), undefined);
   assert.equal(boxCloudLook(box({}), 'setup-agent-on-the-box'), undefined, 'only the box\'s own agent');
   assert.equal(boxCloudLook(undefined, 'agent-1'), undefined);
+});
+
+test('BOX-MAP-03: creating says its step in plain words, never the step\'s id', () => {
+  const words = [['record', 'Creating the box'], ['image', 'Creating the box · finding the image'], ['network', 'Creating the box · checking the network'],
+    ['launching', 'Creating the box · launching the machine'], ['starting', 'Creating the box · waiting for it to run'], ['remote-commands', 'Creating the box · waiting for it to answer'],
+    ['keys', 'Creating the box · waiting for it to answer'], ['link', 'Creating the box · waiting for it to answer']] as const;
+  for (const [step, line] of words) assert.equal(boxCardLine(box({ state: 'creating', step }), 'UTC'), line, step);
+  assert.equal(boxCardLine(box({ state: 'creating' }), 'UTC'), 'Creating the box');
+});
+
+test('BOX-MAP-08: each wait of a box is one pose on its agent\'s card, with true progress only for create and a move', () => {
+  const op = (kind: NonNullable<BoxView['operation']>['kind']) => ({ operation: { kind, input: {}, startedAt: '' } });
+  const poses = [
+    [box({ state: 'creating', step: 'record' }), { pose: 'creating', label: 'Creating the box', done: 0, total: 5 }],
+    [box({ state: 'creating', step: 'launching', ...op('create') }), { pose: 'creating', label: 'Creating the box', done: 2, total: 5 }],
+    [box({ state: 'creating', step: 'link' }), { pose: 'creating', label: 'Creating the box', done: 4, total: 5 }],
+    [box({ state: 'installing', installLines: ['== node'] }), { pose: 'installing', label: 'Installing on the box' }],
+    [box({ agent: { request: {} }, setup: { sessionId: 's', startedAt: '' } }), { pose: 'installing', label: 'Setting up the box' }],
+    [box({ state: 'stopped', ...op('start') }), { pose: 'starting', label: 'Starting the box' }],
+    [box(op('stop')), { pose: 'stopping', label: 'Stopping the box' }],
+    [box({ state: 'stopped' }), { pose: 'stopped', label: 'Box stopped' }],
+    [box({ state: 'interrupted' }), { pose: 'interrupted', label: 'Interrupted by the provider' }],
+    [box({ ...op('market'), step: 'attaching' }), { pose: 'moving', label: 'Moving to a new machine', done: 6, total: 9 }],
+    [box({ state: 'interrupted', ...op('replace') }), { pose: 'moving', label: 'Moving to a new machine', done: 0, total: 9 }],
+    [box({ ...op('resize'), step: 'retagging' }), { pose: 'moving', label: 'Moving to a new machine', done: 8, total: 9 }],
+    [box({ market: 'on-demand', ...op('resize'), step: 'changing-type' }), { pose: 'moving', label: 'Changing size' }],
+    [box(op('terminate')), { pose: 'terminating', label: 'Terminating the box' }],
+    [box(op('grow')), { pose: 'growing', label: 'Growing the disk' }],
+    [box({ state: 'not connected' }), { pose: 'unlinked', label: 'Box not connected' }],
+    [box({ state: 'not connected', ...op('connect') }), { pose: 'unlinked', label: 'Connecting to the box' }],
+    [box(op('restart')), { pose: 'unlinked', label: 'Restarting the box supervisor' }],
+    [box({ ...op('setup'), agent: { request: {} } }), { pose: 'installing', label: 'Setting up the box' }],
+  ] as const;
+  for (const [record, wait] of poses) assert.deepEqual(boxMarkPose(record), wait, JSON.stringify(record));
+});
+
+test('BOX-MAP-08: a box that does not make its agent wait has no pose; a failure, a sign-in and a gone box keep what they show', () => {
+  for (const record of [box({}), box({ agent: { request: {}, launchedAt: 'x' } }), box({ state: 'gone' }), box({ signInExpired: true }), box({ ...failedCreate }),
+    box({ state: 'stopped', failed: { kind: 'start', input: {} }, error: 'capacity' }), box({ agent: { request: {}, failedLaunches: 3 } }),
+    box({ agent: { request: {} }, setup: { sessionId: 's', startedAt: '', result: 'stopped' } })])
+    assert.equal(boxMarkPose(record), undefined, JSON.stringify(record));
+});
+
+test('BOX-MAP-08: the opened agent\'s strip has a post per step for create (with install and set up) and a move, and none otherwise', () => {
+  const op = (kind: NonNullable<BoxView['operation']>['kind']) => ({ operation: { kind, input: {}, startedAt: '' } });
+  assert.deepEqual(CREATE_POSTS, ['Image', 'Network', 'Launch', 'Running', 'Reachable', 'Install', 'Set up']);
+  assert.deepEqual(MOVE_POSTS, ['Stop', 'New machine', 'Pause it', 'Clear its disk', 'Old one ends', 'Disk free', 'Attach', 'Start', 'Tags']);
+  assert.deepEqual(boxStrip(box({ state: 'creating', step: 'network' })), { pose: 'creating', posts: CREATE_POSTS, done: 1 });
+  assert.deepEqual(boxStrip(box({ state: 'installing' })), { pose: 'installing', posts: CREATE_POSTS, done: 5 });
+  assert.deepEqual(boxStrip(box({ agent: { request: {} } })), { pose: 'installing', posts: CREATE_POSTS, done: 6 });
+  assert.deepEqual(boxStrip(box({ ...op('market'), step: 'launching' })), { pose: 'moving', posts: MOVE_POSTS, done: 1 });
+  assert.deepEqual(boxStrip(box({ market: 'on-demand', ...op('resize') })), { pose: 'moving' });
+  for (const [record, pose] of [[box({ state: 'stopped' }), 'stopped'], [box({ state: 'stopped', ...op('start') }), 'starting'], [box(op('stop')), 'stopping'], [box(op('terminate')), 'terminating']] as const)
+    assert.deepEqual(boxStrip(record), { pose });
+  for (const record of [box({}), box({ state: 'interrupted' }), box({ state: 'not connected' }), box(op('grow')), box({ state: 'gone' })]) assert.equal(boxStrip(record), undefined);
+});
+
+test('BOX-MAP-08: the clouds turn with the box: they form with the create\'s steps, come back while it starts, thin while it stops, go while it is terminated', () => {
+  const at = (seconds: number) => Date.parse('2026-11-30T08:00:00Z') + seconds * 1000, startedAt = '2026-11-30T08:00:00Z';
+  const op = (kind: NonNullable<BoxView['operation']>['kind']) => ({ operation: { kind, input: {}, startedAt } });
+  assert.deepEqual(boxCloudTurn(box({ state: 'creating', step: 'image' }), at(0)), { from: 'none', to: 'running', fraction: 0 });
+  assert.deepEqual(boxCloudTurn(box({ state: 'creating', step: 'starting' }), at(0)), { from: 'none', to: 'running', fraction: 0.6 });
+  assert.deepEqual(boxCloudTurn(box({ state: 'stopped', ...op('start') }), at(30)), { from: 'stopped', to: 'running', fraction: 0.5 });
+  assert.deepEqual(boxCloudTurn(box(op('stop')), at(12)), { from: 'running', to: 'stopped', fraction: 0.2 });
+  assert.deepEqual(boxCloudTurn(box(op('stop')), at(600)), { from: 'running', to: 'stopped', fraction: 0.7 }, 'no step to report: never past .7');
+  assert.deepEqual(boxCloudTurn(box({ state: 'stopped', ...op('terminate') }), at(6)), { from: 'stopped', to: 'none', fraction: 0.1 });
+  assert.deepEqual(boxCloudTurn(box(op('terminate')), at(-5)), { from: 'running', to: 'none', fraction: 0 }, 'a clock behind the start');
+  for (const record of [box({}), box({ state: 'stopped' }), box({ state: 'interrupted' }), box({ state: 'installing' }), box(op('grow')), box({ ...op('market'), step: 'attaching' }), box({ state: 'gone' })])
+    assert.equal(boxCloudTurn(record, at(30)), undefined, JSON.stringify(record));
+});
+
+test('BOX-MAP-08: a move that is connecting again stays at its last step, and a terminate shows as one whatever state the box is in', () => {
+  const at = '2026-11-30T08:00:00.000Z';
+  for (const step of ['keys', 'link']) {
+    const wait = boxMarkPose(box({ operation: { kind: 'resize', input: {}, startedAt: at }, step }));
+    assert.deepEqual([wait?.pose, wait?.done, wait?.total], ['moving', 9, 9], step);
+    assert.equal(boxStrip(box({ operation: { kind: 'market', input: {}, startedAt: at }, step }))?.done, 9, step);
+  }
+  for (const state of ['creating', 'installing'] as const) {
+    const ending = box({ state, step: 'network', operation: { kind: 'terminate', input: {}, startedAt: at } });
+    assert.equal(boxMarkPose(ending)?.pose, 'terminating', state);
+    assert.equal(boxCloudTurn(ending, Date.parse(at))?.to, 'none', state);
+  }
 });

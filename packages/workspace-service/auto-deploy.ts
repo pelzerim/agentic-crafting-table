@@ -11,15 +11,18 @@ import type { HostedAgents } from './agents.ts';
 import { discoveredLinkId, stableUuid } from './resources.ts';
 import { derivedId } from './review-findings.ts';
 import type { ResourceCoordinator } from './resources.ts';
-import { agentReadiness, autoValidatingPulls, connectedAgents } from './rollout-validation.ts';
+import { agentReadiness, autoValidatingPulls, connectedAgents, discoveringPulls } from './rollout-validation.ts';
 import type { SessionCoordinator } from './sessions.ts';
 import type { SqliteStore } from './sqlite-store.ts';
 import { isOffMap } from '../../src/graph/archive.ts';
 import { clip } from '../../src/pull-requests/review-findings.ts';
 import { titleTag } from '../../src/resource-plugins/items/github-pull-request/show-ship.ts';
 import type { JsonObject, JsonValue } from '../../src/resource-plugins/types.ts';
-import { armRecord, autoDeployEvents, decide, declined, FIX_ATTEMPTS, observe, PHASE_LABEL, REBASE_ATTEMPTS, phaseTrack, recordKey, seedCatchUp, settle, statusLine, takeoverRefusal, trackNext } from '../../src/resource-plugins/items/github-rollout/auto-deploy.ts';
-import type { AutoDeployDecision, AutoDeployFacts, AutoDeployRecord, CatchUp, FindingSendFacts, LinkedReviewFacts, PullFacts, RolloutFacts } from '../../src/resource-plugins/items/github-rollout/auto-deploy.ts';
+import { armRecord, AUTO_DEPLOY_SETTINGS_VIEW, autoDeployEvents, CATCH_UP_LABEL, CATCH_UP_LABELS, decide, declined, FIX_ATTEMPTS, observe, PHASE_LABEL, REBASE_ATTEMPTS, phaseTrack, recordKey, seedCatchUp, settle, statusLine, takeoverRefusal, trackNext } from '../../src/resource-plugins/items/github-rollout/auto-deploy.ts';
+import type { AutoDeployDecision, AutoDeployFacts, AutoDeployRecord, AutoDeploySettings, CatchUp, FindingSendFacts, LinkedReviewFacts, PullFacts, RolloutFacts } from '../../src/resource-plugins/items/github-rollout/auto-deploy.ts';
+import { speedChoices, speedOf, storedSpeed, thoroughest } from '../../src/resource-plugins/items/github-rollout/validation-speed.ts';
+import type { ValidationSpeed } from '../../src/resource-plugins/items/github-rollout/validation-speed.ts';
+import type { ResourceChoices } from '../../src/resource-plugins/types.ts';
 import type { FindingStatus, ReviewFindings } from '../../src/pull-requests/review-findings.ts';
 import { rolloutFactsOf } from '../../src/resource-plugins/items/github-rollout/rollout-facts.ts';
 import type { ListedEvent, ListedValidation } from '../../src/resource-plugins/items/github-rollout/rollout-facts.ts';
@@ -38,9 +41,15 @@ export const autoDeployInput = z.discriminatedUnion('operation', [
   z.object({ operation: z.literal('status') }).strict(),
   z.object({ operation: z.literal('options') }).strict(),
   z.object({ operation: z.literal('set'), value: z.enum(['arm', 'stop']), sourceResourceId: z.string().min(1), requestId: z.string().uuid(), from: z.literal('here').optional(), catchUp: z.enum(['validate', 'accept']).optional() }).strict(),
+  z.object({ operation: z.literal('settings') }).strict(),
+  z.object({ operation: z.literal('speed'), speed: z.enum(['quick', 'normal', 'critical']), sourceResourceId: z.string().min(1), requestId: z.string().uuid() }).strict(),
 ]);
 const ATTENTION = 'auto-deploy';
 const STOP = { id: 'stop', label: 'Stop auto deploy', description: 'Nothing further is tagged, merged or approved. A write already sent is not undone.' };
+const SETTINGS = { id: 'settings', label: 'Auto deploy settings…', description: 'The speed of the validations it asks for from now on', view: AUTO_DEPLOY_SETTINGS_VIEW };
+const SPEEDLESS = 'This rollout belongs to no pull request on the map, so its validations are Normal.';
+/** The menu's options: arming opens the settings window instead of confirming in the menu. */
+const menu = (offer: ResourceChoices): ResourceChoices => ({ ...offer, options: offer.options.map(({ confirm, ...option }) => confirm ? { ...option, view: AUTO_DEPLOY_SETTINGS_VIEW } : option) });
 const TAKEOVER_STEPS = 'Validates every phase of this rollout and approves the next one only after a pass. Any doubt halts.';
 const clock = (at: number) => { const date = new Date(at); return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`; };
 /** Steps one pass takes at most for a record, so a pass that keeps acting still ends. */
@@ -112,9 +121,11 @@ export class AutoDeploys {
     if (resource.pluginId === 'github.rollout') return this.runRollout(state, node, resource, args);
     if (resource.pluginId !== 'github.pull-request') throw new Error('Auto deploy starts from a pull request or a rollout.');
     const record = this.read(resource.id);
-    if (args.operation === 'status') return { ...this.view(record), ...(record ? { events: await this.events(state, record) } : {}) };
-    if (args.operation === 'options') return this.choices(state, node, resource, record);
+    if (args.operation === 'status') return { ...this.view(record), ...(record ? { events: await this.events(state, record) } : {}), speed: this.speedOfPull(state, node) };
+    if (args.operation === 'options') return menu(await this.choices(state, node, resource, record));
+    if (args.operation === 'settings') return this.window(state, await this.choices(state, node, resource, record), record, node);
     if (args.sourceResourceId !== resource.id) throw new Error('This auto deploy belongs to another item. Reopen the menu.');
+    if (args.operation === 'speed') return this.setSpeed(state, node, args.speed, args.requestId);
     if (args.value === 'stop') return this.view(await this.stop(record));
     if (record?.state === 'armed') return this.view(record);
     if (args.from === 'here') {
@@ -129,8 +140,14 @@ export class AutoDeploys {
   private async runRollout(state: WorkspaceState, node: Node, resource: WorkspaceState['resources'][number], args: z.infer<typeof autoDeployInput>) {
     const record = this.following(state, node);
     if (args.operation === 'status') return this.rolloutStatus(state, node, record);
-    if (args.operation === 'options') return this.rolloutChoices(state, node, resource, record);
+    if (args.operation === 'options') return menu(await this.rolloutChoices(state, node, resource, record));
+    if (args.operation === 'settings') return this.window(state, await this.rolloutChoices(state, node, resource, record), record, this.speedOwner(state, node, record));
     if (args.sourceResourceId !== resource.id) throw new Error('This auto deploy belongs to another item. Reopen the menu.');
+    if (args.operation === 'speed') {
+      const pull = this.speedOwner(state, node, record);
+      if (!pull) throw new Error(SPEEDLESS);
+      return this.setSpeed(state, pull, args.speed, args.requestId);
+    }
     if (args.value === 'stop') return this.rolloutStatus(state, node, await this.stop(record));
     if (record?.state === 'armed') return this.rolloutStatus(state, node, record);
     const facts = await this.rolloutFacts(node), refusal = takeoverRefusal(facts);
@@ -206,19 +223,54 @@ export class AutoDeploys {
     }
     return events;
   }
-  private async rolloutChoices(state: WorkspaceState, node: Node, resource: WorkspaceState['resources'][number], record: AutoDeployRecord | undefined) {
+  /** The Auto deploy settings window: from the arming offer, or while armed what was chosen; and the speed of `pull`, the pull request whose
+   * validations it is (VALIDATION-SPEED). */
+  private window(state: WorkspaceState, offer: ResourceChoices, record: AutoDeployRecord | undefined, pull: Node | undefined): AutoDeploySettings {
+    const speed = pull ? { speed: { ...this.speedOfPull(state, pull), options: speedChoices() } } : { speedless: SPEEDLESS };
+    if (record?.state === 'armed') {
+      return { title: 'Auto deploy settings', armed: true, prompt: offer.prompt ?? '', context: offer.context, action: 'Save',
+        ...(record.takeover ? { chosen: { label: CATCH_UP_LABEL, value: CATCH_UP_LABELS[record.takeover.catchUp] } } : {}), ...speed };
+    }
+    const arm = offer.options.find(option => option.id === 'arm'), confirm = arm?.confirm;
+    return { title: 'Auto deploy', armed: false, prompt: confirm?.prompt ?? offer.prompt ?? '', context: offer.context, action: 'Start auto deploy',
+      ...(arm?.disabled && arm.description ? { refusal: arm.description } : {}), ...(confirm?.note ? { note: confirm.note } : {}), ...(confirm?.pick ? { pick: confirm.pick } : {}), ...speed };
+  }
+  /** The pull request whose speed a rollout's validations use: the one owning the auto deploy that follows it, else the one whose merge discovered it. */
+  private speedOwner(state: WorkspaceState, node: Node, record: AutoDeployRecord | undefined) {
+    return (record?.pullResourceId ? this.pullNode(state, record) : undefined) ?? this.discoverer(state, node);
+  }
+  /** A pull request's own validation speed, and `others`: the most thorough speed another pull request of the rollouts it discovered asks
+   * for (an off-map one while its auto deploy is armed), which their validations use when it is more thorough (VALIDATION-SPEED). */
+  private speedOfPull(state: WorkspaceState, pull: Node) {
+    const resourceId = pull.resourceId ?? '', armed = (other: { id: string }) => autoDeployArmed(this.options.storage, other.id);
+    const speeds = this.rollouts(state, { pullResourceId: resourceId }).flatMap(rollout => discoveringPulls(state, rollout.id, armed).filter(entry => entry.pull.id !== resourceId).map(entry => speedOf(entry.pull.data)));
+    return { current: speedOf(findById(state.resources, resourceId)?.data), ...(speeds.length ? { others: thoroughest(speeds) } : {}) };
+  }
+  /** Saves the pull request's validation speed, Normal as nothing. Validations asked from now on use it; one already asked keeps its own. */
+  private async setSpeed(state: WorkspaceState, pull: Node, speed: ValidationSpeed, requestId: string) {
+    const resource = findById(state.resources, pull.resourceId);
+    if (!resource) throw new Error('The pull request is no longer on the map.');
+    if (speedOf(resource.data) !== speed) {
+      const stored = storedSpeed(speed), data: JsonObject = { ...resource.data };
+      if (stored) data.validationSpeed = stored; else delete data.validationSpeed;
+      await this.options.control.dispatch({ commandId: requestId, expectedRevision: state.revision, actor: { kind: 'user', id: 'auto-deploy' }, commands: [{ type: 'item.update', id: pull.id, data }] });
+      await this.options.changed();
+    }
+    return { speed };
+  }
+  private async rolloutChoices(state: WorkspaceState, node: Node, resource: WorkspaceState['resources'][number], record: AutoDeployRecord | undefined): Promise<ResourceChoices> {
     const context = { sourceResourceId: resource.id, from: 'here' };
     if (record?.state === 'armed') {
       const number = Number(findById(state.resources, record.pullResourceId)?.data.number);
-      return { current: '', prompt: `Under auto deploy${record.pullResourceId && Number.isSafeInteger(number) ? ` from #${number}` : ''} · ${statusLine(record).replace(/^Auto deploy · /, '')}`, context, options: [STOP] };
+      return { current: '', prompt: `Under auto deploy${record.pullResourceId && Number.isSafeInteger(number) ? ` from #${number}` : ''} · ${statusLine(record).replace(/^Auto deploy · /, '')}`, context, options: [STOP, ...(record.pullResourceId ? [SETTINGS] : [])] };
     }
     const facts = await this.rolloutFacts(node), refusal = takeoverRefusal(facts), prompt = `Auto deploy ${facts.run?.number ? `run #${facts.run.number}` : 'this rollout'} from here?`;
     if (refusal) return { current: '', prompt, context, options: [{ id: 'arm', label: 'Start auto deploy', description: refusal, disabled: true }] };
     return { current: '', prompt, context, options: [{ id: 'arm', label: 'Start auto deploy', description: TAKEOVER_STEPS, confirm: { prompt, action: 'Start auto deploy', pick: this.catchUpChoices([facts]) } }] };
   }
-  private async choices(state: WorkspaceState, node: Node, resource: WorkspaceState['resources'][number], record: AutoDeployRecord | undefined) {
+  private async choices(state: WorkspaceState, node: Node, resource: WorkspaceState['resources'][number], record: AutoDeployRecord | undefined): Promise<ResourceChoices> {
     const context = { sourceResourceId: resource.id };
-    if (record?.state === 'armed') return { current: '', prompt: statusLine(record), context, options: [STOP] };
+    if (record?.state === 'armed') return { current: '', prompt: statusLine(record), context, options: [STOP, SETTINGS] };
     const pull = ((await this.options.resources.cached(node.id).catch(() => null))?.detail as { pull?: { merged?: boolean; draft?: boolean; state?: string; base?: { ref?: string } } } | undefined)?.pull;
     const base = pull?.base?.ref ?? 'its base branch', number = Number(resource.data.number), prompt = record ? statusLine(record) : `Deploy #${number} automatically?`;
     if (pull?.merged) {
@@ -271,9 +323,9 @@ export class AutoDeploys {
       const first = ahead ? `${ahead.charAt(0).toUpperCase()}${ahead.slice(1)} ${gate ? `before ${gate}` : fresh ? 'now' : 'first'}.` : gate ? `Approves ${gate} at once.` : '';
       return { plan: plan.slice(0, 20), foot: clip(`${first ? `${first} ` : ''}Validates ${gate || 'each phase'} after it deploys. Any doubt halts.`, 300) };
     };
-    return { field: 'catchUp', label: 'Phases that already ran', options: [
-      { id: 'validate', label: 'Validate what shipped first', note: 'Phases with no passing validation are validated before the next gate.', ...option('validate') },
-      { id: 'accept', label: 'Start from the next phase', note: 'What already deployed counts as accepted; only phases that finish from now on are validated.', ...option('accept') }] };
+    return { field: 'catchUp', label: CATCH_UP_LABEL, options: [
+      { id: 'validate', label: CATCH_UP_LABELS.validate, note: 'Phases with no passing validation are validated before the next gate.', ...option('validate') },
+      { id: 'accept', label: CATCH_UP_LABELS.accept, note: 'What already deployed counts as accepted; only phases that finish from now on are validated.', ...option('accept') }] };
   }
 
   observe() { if (!this.closed && this.allowed()) void this.reconcile().catch(() => {}); }

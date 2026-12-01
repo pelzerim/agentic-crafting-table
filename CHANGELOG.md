@@ -3,6 +3,22 @@
 Releases are Git tags (`vX.Y.Z`); `npm run update` moves a checkout to the newest one. Entries contributed by others name
 their pull request and author.
 
+## 0.27.0 — 2026-12-01
+
+### Rollouts
+- **Validation speed**: a pull request's header has a dropdown beside Auto validate, **Quick**, **Normal** or **Slow and critical**, for every validation of its rollouts. Quick asks for a superficial check within 3 minutes; Slow and critical takes the time it needs and uses every skill the agent has. Normal validates as before. In a narrow view the dropdown shortens, then moves into Actions as **Validation speed**. A validation says “quick check” or “critical check” where it is listed. When another pull request of the same rollout asks for a more thorough speed, its validations use that one, and the pull request says so under its speed. Only you change the speed or Auto validate: an agent can read them but not change them.
+- **Auto deploy settings**: Auto deploy now starts from a small settings window instead of a confirmation in the menu: what it will do, the choice for phases that already ran, and the speed. While it runs, **Auto deploy settings…** beside Stop changes the speed for the validations it asks for next.
+
+### Agents
+- **Move a subagent to the map**: when a Claude agent's subagent takes on more than it should, **Move a subagent to the map** in the agent's right-click menu or its Session menu, or the new button beside the queue button in its view, lists its running subagents, named background ones (teammates) included, with the finished ones under **Finished · N**. Pick one and a new agent starts beside it, linked to it and told what the subagent was asked, where it stood and which files it touched, with the subagent's own conversation to read; it starts as the subagent's agent type when Claude allows that. The main agent is told the work moved: a subagent it waits on is stopped with Escape, unless it runs other subagents in the foreground too (then that subagent keeps running until the main agent's turn ends); an agent at rest is told at once; otherwise the note waits in its queued messages, marked **From ACT**, and goes when its turn ends. A Claude agent can also move its own subagents with two new tools, **Subagents on the map** and **Move subagent to the map**, at most three an hour each and six for the whole table; it is told in the tool's answer instead of being typed to. The new agent never runs with looser permissions than the agent it came from. Settings → Agents → **In the agent's view** can switch off the message queue (its waiting messages are held, not lost), moving subagents, and agents moving their own; with both off the view has no bottom row. The buttons in that row show their tooltip at once.
+- **Remote boxes**: starting a stopped box now resumes the agent that ran on it. Before, the box came back with the ended session's frozen terminal and the agent had to be resumed from the Session menu.
+- **Queued messages**: the switch that sends the whole list, one message per finished turn, is now called **Automatically send** (it was Send in order). A message that waits because the agent's background work still runs says so.
+- **Make a working agent go faster**: right-click a working Claude agent and pick **Make it go faster**: its turn is interrupted and it is asked to speed up. Or hold Ctrl and Alt, and the pointer over the map is a steaming cup; click the agent's card to pour it. The coffee sinks into the card's grass and its sheep or raccoon runs until the turn ends.
+- **Remote boxes**: while a box is created, started, stopped, moved or terminated, the sheep or raccoon on its agent's card shows the wait, and the opened agent shows it larger with a named post per step; the box's clouds fill in and thin out along with it, and the card's line names the create step in plain words. Settings → Map → Working can switch the pictures off.
+
+### Map
+- **Something for December**: the surprise now waits in the tool rail at the left instead of a corner of the map. It is switched off in Settings.
+
 ## 0.26.0 — 2026-11-29
 
 ### Agents

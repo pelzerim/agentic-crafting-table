@@ -8,6 +8,7 @@ import { connectWorkspace } from '../../packages/workspace-service/client.ts';
 import { connectSupervisor } from '../../packages/session-runtime/client.ts';
 import { exitWithoutShutdown } from './exit-without-shutdown.ts';
 import { test as visualTest } from './visual-fixture.ts';
+import { RAIL_SLOTS, railKey } from '../../apps/desktop/renderer/rail-slots.ts';
 
 async function launch(date: string | undefined, run: (page: Page) => Promise<void>) {
   const directory = await mkdtemp(join(tmpdir(), 'craft-advent-'));
@@ -27,17 +28,22 @@ async function launch(date: string | undefined, run: (page: Page) => Promise<voi
   }
 }
 const settings = (page: Page) => page.evaluate(() => window.craftingTable.settingsRead());
+const railSlots = (page: Page) => page.locator('.tool-rail-slot').evaluateAll(slots => slots.map(slot => slot.getAttribute('data-slot')));
+const railHeight = async (page: Page) => (await page.locator('.tool-rail').boundingBox())!.height;
+const present = (page: Page) => page.locator('.advent-rail-slot .advent-present');
 
-test('a test run without a pinned date shows no Advent calendar', async () => {
+test('a test run without a pinned date shows no Advent calendar: the rail has its own slots only', async () => {
   await launch(undefined, async page => {
-    await expect(page.getByRole('button', { name: /Advent Calendar, day/ })).toHaveCount(0);
-    await expect(page.getByRole('button', { name: 'Disable Advent Calendar' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /^Advent Calendar/ })).toHaveCount(0);
+    expect(await railSlots(page)).toEqual([...RAIL_SLOTS]);
+    await expect(page.locator('.tool-rail-tip[data-slot=seasonal]')).toHaveCount(0);
   });
 });
 
 test('on 1 January the calendar is gone: no present, no Christmas menu, and no Advent Calendar entry in Settings', async () => {
   await launch('2027-01-01', async page => {
-    await expect(page.getByRole('button', { name: /Advent Calendar, day|Open the Advent Calendar/ })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /^Advent Calendar/ })).toHaveCount(0);
+    expect(await railSlots(page)).toEqual([...RAIL_SLOTS]);
     await page.locator('.react-flow__pane').click({ button: 'right', position: { x: 400, y: 300 } });
     await expect(page.getByRole('menuitem', { name: 'Christmas' })).toHaveCount(0);
     await page.keyboard.press('Escape');
@@ -49,12 +55,23 @@ test('on 1 January the calendar is gone: no present, no Christmas menu, and no A
   });
 });
 
-test('on 3 December the present opens door 3 into the sheet; earlier doors open from the sheet; door 2 lets snow fall', async () => {
+test('on 3 December the rail slot opens door 3 into the sheet; earlier doors open from the sheet; door 2 lets snow fall', async () => {
   await launch('2026-12-03', async page => {
-    await expect(page.getByText('+2 closed')).toBeVisible();
-    await page.getByRole('button', { name: 'Advent Calendar, day 3, 2 earlier doors closed' }).click();
+    const gift = page.getByRole('button', { name: 'Advent Calendar · door 3, 2 earlier doors closed' });
+    await expect(gift).toHaveAttribute('title', 'Advent Calendar · door 3, 2 earlier doors closed');
+    await expect(page.locator('.advent-rail-slot .rail-seasonal-count')).toHaveText('2');
+    await expect(present(page)).toHaveAttribute('data-lid', 'closed');
+    await gift.click();
     const sheet = page.getByRole('region', { name: 'Advent Calendar' }).or(page.locator('.advent-sheet'));
     await expect(sheet.getByRole('region', { name: 'Day 3: Christmas tree' })).toContainText('On');
+    await expect(present(page), 'the lid is up while the sheet shows').toHaveAttribute('data-lid', 'open');
+    const edge = (slot: string) => page.locator(`.tool-rail-slot[data-slot=${slot}]`).evaluate(element => getComputedStyle(element).borderColor);
+    expect(await edge('seasonal'), 'the slot shows open while its sheet does').not.toBe(await edge('settings'));
+    await expect(page.getByRole('button', { name: 'Advent Calendar · door 2, 1 earlier door closed' })).toBeVisible();
+    const box = (await sheet.boundingBox())!, slot = (await page.locator('.advent-rail-slot').boundingBox())!, rail = (await page.locator('.tool-rail').boundingBox())!;
+    expect(box.x, 'the sheet opens right of the rail').toBeGreaterThan(rail.x + rail.width);
+    expect(box.y + box.height).toBeLessThanOrEqual(await page.evaluate(() => innerHeight));
+    expect(slot.y).toBeGreaterThan(rail.y);
     await expect(page.getByRole('article', { name: 'Christmas tree' })).toBeVisible();
     await expect.poll(async () => (await settings(page)).value.advent.opened).toEqual({ 2026: ['christmas-tree-item'] });
     await expect(sheet.getByRole('button', { name: 'Day 4, opens on 4 December' })).toBeDisabled();
@@ -66,30 +83,85 @@ test('on 3 December the present opens door 3 into the sheet; earlier doors open 
     await sheet.getByRole('button', { name: 'Turn off' }).click();
     await expect(page.locator('canvas.advent-snow')).toHaveCount(0);
     await page.keyboard.press('Escape');
-    await expect(page.getByRole('button', { name: 'Open the Advent Calendar' })).toBeVisible();
+    const opened = page.getByRole('button', { name: 'Advent Calendar', exact: true });
+    await expect(opened, 'focus goes back to the slot').toBeFocused();
+    await expect(page.locator('.advent-rail-slot .rail-seasonal-count')).toHaveCount(0);
+    await expect(present(page), 'closed after Escape').toHaveAttribute('data-lid', 'closed');
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.advent-sheet')).toBeVisible();
+    await expect(present(page), 'every door open: the key lifts the lid too').toHaveAttribute('data-lid', 'open');
+    await page.locator('.advent-sheet').getByRole('button', { name: 'Close Advent Calendar' }).click();
+    await expect(page.locator('.advent-sheet')).toHaveCount(0);
+    await expect(present(page), 'closed after the close button').toHaveAttribute('data-lid', 'closed');
+    await opened.click();
+    await expect(present(page)).toHaveAttribute('data-lid', 'open');
+    await opened.click();
+    await expect(page.locator('.advent-sheet'), 'a click while the sheet shows closes it').toHaveCount(0);
+    await expect(present(page), 'and closes the lid').toHaveAttribute('data-lid', 'closed');
   });
 });
 
-test('Disable Advent Calendar turns the calendar off with Undo; Settings lists the opened gifts', async () => {
+test('a click shows the sheet before the next task and marks the door opened well inside the lid’s 0.7 s', async () => {
+  await launch('2026-12-04', async page => {
+    await expect(present(page)).toHaveAttribute('data-lid', 'closed');
+    const result = await page.evaluate(async () => {
+      const button = document.querySelector<HTMLButtonElement>('.advent-rail-slot .advent-gift')!, start = performance.now();
+      button.click();
+      await new Promise<void>(resolve => queueMicrotask(resolve));
+      const sheetAtOnce = Boolean(document.querySelector('.advent-sheet')), lidAtOnce = document.querySelector('.advent-rail-slot .advent-present')!.getAttribute('data-lid');
+      while (!((await window.craftingTable.settingsRead()).value.advent.opened['2026'] ?? []).includes('santa-sled') && performance.now() - start < 5000) await new Promise(resolve => requestAnimationFrame(resolve));
+      return { sheetAtOnce, lidAtOnce, openedAfter: performance.now() - start };
+    });
+    expect(result.sheetAtOnce, 'the sheet does not wait for the lid').toBe(true);
+    expect(result.lidAtOnce).toBe('open');
+    expect(result.openedAfter, 'the door is saved without waiting for the lid').toBeLessThan(700);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.advent-sheet')).toHaveCount(0);
+    await expect(present(page)).toHaveAttribute('data-lid', 'closed');
+  });
+});
+
+test('the slot is the rail’s last; only Settings switches the calendar off, and then the rail is as out of season', async () => {
   await launch('2026-12-02', async page => {
-    await page.getByRole('button', { name: /Advent Calendar, day 2/ }).click();
+    await expect(page.getByRole('button', { name: 'Disable Advent Calendar' })).toHaveCount(0);
+    expect(await railSlots(page)).toEqual([...RAIL_SLOTS, 'seasonal']);
+    const inSeason = await railHeight(page);
+    await page.getByRole('button', { name: /^Advent Calendar · door 2/ }).click();
     await expect(page.locator('canvas.advent-snow')).toHaveCount(1);
     await page.keyboard.press('Escape');
-    await page.getByRole('button', { name: 'Disable Advent Calendar' }).click();
-    await expect(page.getByRole('button', { name: /Advent Calendar, day/ })).toHaveCount(0);
-    await expect(page.locator('canvas.advent-snow')).toHaveCount(0);
-    await page.getByRole('button', { name: 'Undo', exact: true }).click();
-    await expect.poll(async () => (await settings(page)).value.advent.enabled).toBe(true);
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await page.getByRole('treeitem', { name: 'Advent Calendar', exact: true }).click();
     await expect(page.getByRole('switch', { name: 'Snow' })).toBeChecked();
     await expect(page.getByText('1 door is still closed.')).toBeVisible();
+    await page.getByRole('switch', { name: 'Advent Calendar' }).click();
+    await page.getByRole('button', { name: 'Save settings' }).click();
+    await expect.poll(async () => (await settings(page)).value.advent.enabled).toBe(false);
+    if (await page.getByRole('button', { name: 'Close settings' }).count()) await page.getByRole('button', { name: 'Close settings' }).click();
+    await expect(page.getByRole('button', { name: /^Advent Calendar/ })).toHaveCount(0);
+    await expect(page.locator('canvas.advent-snow')).toHaveCount(0);
+    expect(await railSlots(page)).toEqual([...RAIL_SLOTS]);
+    expect(await railHeight(page)).toBe(inSeason - 52);
+  });
+});
+
+test('in season the number keys still hit the same slots, and none of them the calendar’s', async () => {
+  await launch('2026-12-02', async page => {
+    await page.keyboard.press(railKey('settings'));
+    await expect(page.getByRole('button', { name: 'Close settings' })).toBeVisible();
+    await page.getByRole('button', { name: 'Close settings' }).click();
+    await page.keyboard.press(railKey('todos'));
+    await expect(page.getByRole('form', { name: 'To-dos' })).toHaveAttribute('data-open', 'true');
+    await page.keyboard.press(railKey('todos'));
+    await expect(page.getByRole('form', { name: 'To-dos' })).toHaveAttribute('data-open', 'false');
+    for (const key of ['8', '9']) await page.keyboard.press(key);
+    await expect(page.locator('.advent-sheet')).toHaveCount(0);
+    await expect(present(page)).toHaveAttribute('data-lid', 'closed');
   });
 });
 
 test('the map menu has Christmas with the snow tick and Open Advent Calendar', async () => {
   await launch('2026-12-02', async page => {
-    await page.getByRole('button', { name: /Advent Calendar, day 2/ }).click();
+    await page.getByRole('button', { name: /^Advent Calendar · door 2/ }).click();
     await page.keyboard.press('Escape');
     await page.locator('.react-flow__pane').click({ button: 'right', position: { x: 400, y: 300 } });
     await page.getByRole('menuitem', { name: 'Christmas' }).hover();
@@ -99,6 +171,48 @@ test('the map menu has Christmas with the snow tick and Open Advent Calendar', a
     await page.getByRole('menuitem', { name: 'Christmas' }).hover();
     await page.getByRole('menuitem', { name: 'Open Advent Calendar' }).click();
     await expect(page.locator('.advent-sheet')).toBeVisible();
+    await expect(present(page), 'the sheet from the menu lifts the lid too').toHaveAttribute('data-lid', 'open');
+    const sheet = (await page.locator('.advent-sheet').boundingBox())!, rail = (await page.locator('.tool-rail').boundingBox())!;
+    expect(sheet.x).toBeGreaterThan(rail.x + rail.width);
+  });
+});
+
+visualTest.describe('the calendar slot with an item open and on the Undermap', () => {
+  visualTest.use({ launchEnv: { ACT_TEST_ADVENT_DATE: '2026-12-02' } });
+  visualTest('the slot shows and opens the sheet over an open item, goes with the docked rail, and shows on the Undermap', async ({ visual: { page } }) => {
+    const slot = page.locator('.advent-rail-slot'), gift = slot.getByRole('button');
+    await page.evaluate(async () => {
+      const view = await window.craftingTable.viewRead();
+      await window.craftingTable.viewWrite({ ...view, itemViewBounds: { ...(view.itemViewBounds ?? {}), agent: { x: 12, y: 12, width: 1200, height: 760 } } });
+    });
+    await page.reload(); await expect(gift).toBeVisible();
+    await page.getByRole('article', { name: 'Claude · implementation', exact: true }).click();
+    await expect(page.locator('.item-view:not([hidden])')).toHaveCount(1);
+    await expect.poll(() => slot.evaluate(element => element.getBoundingClientRect().right), 'docked with the rail').toBeLessThan(0);
+    await page.evaluate(async () => {
+      const view = await window.craftingTable.viewRead();
+      const itemViewBounds = { ...(view.itemViewBounds ?? {}) }; delete itemViewBounds.agent;
+      await window.craftingTable.viewWrite({ ...view, itemViewBounds });
+    });
+    await page.reload(); await expect(gift).toBeVisible();
+    await page.getByRole('article', { name: 'Claude · implementation', exact: true }).click();
+    await expect(page.locator('.item-view:not([hidden])')).toHaveCount(1);
+    await gift.click();
+    await expect(page.locator('.advent-sheet')).toBeVisible();
+    await expect(page.locator('.item-view:not([hidden])'), 'the sheet is a panel, the item stays the one open').toHaveCount(1);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.advent-sheet')).toHaveCount(0);
+    await expect(page.locator('.item-view:not([hidden])')).toHaveCount(1);
+    await expect(gift).toBeFocused();
+    await page.locator('.item-view:not([hidden]) .item-close').click();
+    await expect(page.locator('.item-view:not([hidden])')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Go to Undermap' }).click();
+    await expect(page.getByRole('button', { name: 'Back to the map' })).toBeVisible();
+    await expect(gift).toBeVisible();
+    await gift.click();
+    await expect(page.locator('.advent-sheet')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.advent-sheet')).toHaveCount(0);
   });
 });
 
@@ -131,11 +245,11 @@ for (const theme of ['dark', 'light'] as const) visualTest.describe(`screenshots
     visualTest.skip(!shots, 'ACT_ADVENT_SHOTS is not set');
     await mkdir(shots!, { recursive: true });
     const shot = writeShot(page, theme);
-    await expect(page.getByText('+2 closed')).toBeVisible();
-    await shot('calendar-1-present-and-chip');
-    await page.getByRole('button', { name: /Advent Calendar, day 3/ }).click();
+    await expect(page.locator('.advent-rail-slot .rail-seasonal-count')).toHaveText('2');
+    await shot('calendar-1-rail-slot');
+    await page.getByRole('button', { name: /^Advent Calendar · door 3/ }).click();
     await expect(page.locator('.advent-sheet')).toBeVisible();
-    await shot('calendar-2-lid-open-and-sheet');
+    await shot('calendar-2-sheet');
     await openOnly(page, ['santa-hats', 'snow', 'christmas-tree-item']);
     await closeAll(page);
     await page.locator('.react-flow__pane').click({ button: 'right', position: { x: 300, y: 600 } });
@@ -229,7 +343,7 @@ for (const theme of ['dark', 'light'] as const) visualTest.describe(`map gift sc
     await page.keyboard.press('Escape');
     await expect(page.locator('.advent-greeting')).toHaveCount(0);
     await page.getByRole('slider', { name: 'Map zoom' }).fill('1');
-    await page.getByRole('button', { name: /^Advent Calendar, day 24/ }).click();
+    await page.getByRole('button', { name: /^Advent Calendar · door 24/ }).click();
     await expect(page.locator('.advent-sheet')).toBeVisible(); await closeAll(page);
     await expect(page.getByRole('button', { name: 'Open the Christmas card' })).toBeVisible();
     await page.getByRole('button', { name: 'Open the Christmas card' }).click();

@@ -13,10 +13,10 @@ test('menus are scoped, short and identical through project options and keyboard
   await page.mouse.click(point.x, point.y, { button: 'right' });
   await expect(page.getByRole('menu')).toHaveCount(0);
   await page.getByRole('article', { name: 'Claude · implementation', exact: true }).click({ button: 'right' });
-  expect(await labels()).toEqual(['Open', 'Connect to…', 'Settings', 'Move to project', 'Move to plot', 'Auto-name from activity', 'Mark done', 'Send to Undermap']);
+  expect(await labels()).toEqual(['Open', 'Connect to…', 'Make it go faster', 'Settings', 'Move to project', 'Move to plot', 'Auto-name from activity', 'Mark done', 'Send to Undermap']);
   const menu = page.getByRole('menu', { name: 'Context actions' });
   expect((await menu.boundingBox())!.width).toBeGreaterThanOrEqual(200);
-  await expect(menu.getByRole('menuitem').locator('.item-icon')).toHaveCount(8);
+  await expect(menu.getByRole('menuitem').locator('.item-icon')).toHaveCount(9);
   for (const item of await menu.getByRole('menuitem').all()) expect((await item.boundingBox())!.height).toBeLessThan(36);
   await capture(page, 'context-menu-item.png');
   await page.keyboard.press('Escape');
@@ -37,7 +37,7 @@ test('menus are scoped, short and identical through project options and keyboard
   await page.getByRole('article', { name: 'Claude · implementation', exact: true }).click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Mark done' }).click();
   await page.getByRole('article', { name: 'Claude · implementation', exact: true }).click({ button: 'right' });
-  expect(await labels()).toEqual(['Open', 'Connect to…', 'Settings', 'Move to project', 'Move to plot', 'Auto-name from activity', 'Reopen', 'Send to Undermap']);
+  expect(await labels()).toEqual(['Open', 'Connect to…', 'Make it go faster', 'Settings', 'Move to project', 'Move to plot', 'Auto-name from activity', 'Reopen', 'Send to Undermap']);
 });
 
 test('item settings keep provider titles authoritative and move membership only on save', async ({ visual: { app, page } }) => {

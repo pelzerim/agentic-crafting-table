@@ -15,6 +15,8 @@ const UI_GLYPHS: Record<string, GlyphName<12>> = {
   mitten: 'mitten', 'fortune-cookie': 'fortune-cookie', 'memory-cards': 'memory-cards', star: 'star', bauble: 'bauble', snowflake: 'snowflake',
   candle: 'candle', sled: 'sled',
   'cup-steam': 'cup-steam', raccoon: 'raccoon',
+  'coffee-steaming': 'coffee-steaming', 'coffee-tipped': 'coffee-tipped', 'coffee-empty': 'coffee-empty',
+  'subagent-out': 'subagent-out',
 };
 
 /** Status and small-control names drawn from the 8×8 glyphs: one distinct shape per indicator so state reads in greyscale. */

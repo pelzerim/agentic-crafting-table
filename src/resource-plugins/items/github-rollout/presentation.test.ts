@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { approvalAttempt, approvalOutcome, approvalUnconfirmed, cardPips, gateJoin, rolloutCardPips, gateNote, phaseCell, pipState, rolloutActions, rolloutEmptyHint, rolloutIndicators, rolloutTone, trackCount, trackFold, validationAgents, withAutoDeploy } from './presentation.ts';
+import { approvalAttempt, approvalOutcome, approvalUnconfirmed, cardPips, gateJoin, rolloutCardPips, gateNote, phaseCell, phaseTitle, pipState, rolloutActions, rolloutEmptyHint, rolloutIndicators, rolloutTone, trackCount, trackFold, validationAgents, withAutoDeploy } from './presentation.ts';
 import type { PhaseTrack, TrackPhase } from './auto-deploy.ts';
 import { CONNECTION_LOST, OUTCOME_UNKNOWN, REQUEST_TIMEOUT } from '../../../../packages/workspace-service/protocol.ts';
 import { NEW_VALIDATION_AGENT } from './validation.ts';
@@ -221,4 +221,9 @@ test('auto deploy events join the current attempt in the timeline, newest first'
   assert.deepEqual(joined[0].entries.map(entry => entry.key), ['run', 'auto:1:halted', 'auto:0:armed', 'x']);
   assert.deepEqual(joined[1].entries, []);
   assert.equal(withAutoDeploy(groups, []), groups);
+});
+
+test('a phase\'s tooltip names its quick or critical check; a Normal one is the phase name alone', () => {
+  const phase = (speed?: 'quick' | 'critical'): TrackPhase => ({ name: 'staging', state: 'done', jobs: { done: 1, total: 1 }, jobIds: [1], check: { id: 'V1', state: 'passed', ...(speed ? { speed } : {}) } });
+  assert.deepEqual([phaseTitle(phase()), phaseTitle(phase('quick')), phaseTitle(phase('critical'))], ['staging', 'staging · V1 quick check', 'staging · V1 critical check']);
 });

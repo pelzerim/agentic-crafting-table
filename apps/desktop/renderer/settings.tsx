@@ -1,11 +1,12 @@
 import { NotificationSettings } from './notification-settings.tsx';
+import { agentViewRows } from './subagents-view.ts';
 import { AdvancedDisclosure, DefaultMeta, InlineConfirm, NumberField, SettingRow, SettingsPage, SettingsSection, SliderField, Switch, TextField, useRowControl, profileSection } from './settings-ui.tsx';
 import { DirectoryField, useDirectoryChoices } from './ui/directory-field.tsx';
 import type { RowStatus } from './settings-ui.tsx';
 import { AGENT_PROVIDER_IDS, DEFAULT_AGENT_PROVIDERS } from '../../../packages/core/settings.ts';
 import type { AgentProviderId } from '../../../packages/core/settings.ts';
 import { providerLabels } from '../../../src/agents/display-names.ts';
-import { DEFAULT_BELOW_ANIMATION, DEFAULT_TERMINAL_SCROLLBACK, TERMINAL_SCROLLBACK_CHOICES, RIGHT_CLICK_CLOSES, notificationSettingsSchema, settingsSchema } from '../../../packages/core/settings.ts';
+import { DEFAULT_BELOW_ANIMATION, DEFAULT_TERMINAL_SCROLLBACK, TERMINAL_SCROLLBACK_CHOICES, RIGHT_CLICK_CLOSES, agentViewFeatures, boxWaitsShown, notificationSettingsSchema, settingsSchema } from '../../../packages/core/settings.ts';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { AppInfo } from '../bridge.ts';
 import { LARGE_ITEM_WIDTH } from '../../../src/graph/footprints.ts';
@@ -80,6 +81,9 @@ const AGENT_PROVIDER_LIMITS: Record<string, string[]> = {
   gemini: ['Working, idle and input state', 'Continue list', 'Skills'],
   grok: ['Crafting Table tools', 'Working, idle and input state', 'Continue list', 'Skills', 'Resume', 'Starting with a task'],
 };
+/** Settings without the agent view's switches, which the draft names only while one is off. */
+const withoutAgentView = (value: AppSettings) => { const copy = { ...value }; delete copy.agentView; return copy; };
+
 export function Settings({ startGuide, close, providers, plugins, openArchive, clearOverlaps, nodeTitles, initialSessionView, sessionRequestId, installRequest, initialSection, updates: updatesProp }: { startGuide?(): void; nodeTitles: Map<string, string>; initialSessionView?: 'active' | 'archived'; sessionRequestId?: number; installRequest?: PluginInstallRequest; initialSection?: string; updates?: { status?: UpdateStatus; check(): Promise<unknown> }; close(): void; providers: ProviderDescription[]; plugins: PluginDescription[]; openArchive(): void; clearOverlaps(): Promise<void> }) {
   const [saved, setSaved] = useState<SettingsSnapshot>(), [remote, setRemote] = useState(true), [awake, setAwake] = useState(false), [workAwake, setWorkAwake] = useState(false);
   const [notifications, setNotifications] = useState(notificationSettingsSchema.parse({}));
@@ -137,6 +141,18 @@ export function Settings({ startGuide, close, providers, plugins, openArchive, c
   const [conversation, setConversation] = useState<AppSettings['pullRequestConversation']>({ comments: true, threads: true, reviewBodies: true, bots: false, activity: false }), [cardLabels, setCardLabels] = useState(false);
   const [agentProviders, setAgentProviders] = useState<AppSettings['agentProviders']>({ ...DEFAULT_AGENT_PROVIDERS });
   const [agentThinking, setAgentThinking] = useState<AppSettings['agentThinking']>('collapsed');
+  const [agentView, setAgentView] = useState<AppSettings['agentView']>(), [heldMessages, setHeldMessages] = useState(0);
+  const features = agentViewFeatures({ agentView });
+  /** One feature of the agent view switched on (saved as nothing) or off; nothing at all is saved while every one is on. */
+  const switchAgentView = (key: keyof NonNullable<AppSettings['agentView']>, on: boolean) => {
+    const next = Object.fromEntries(Object.entries({ ...agentView, [key]: on ? undefined : false }).filter(([, value]) => value === false));
+    setAgentView(Object.keys(next).length ? next : undefined);
+  };
+  // While the queue is off the person's waiting messages are held: the row says how many.
+  useEffect(() => {
+    if (features.messageQueue) return;
+    void window.craftingTable.workspaceRead().then(snapshot => setHeldMessages(Object.values((snapshot as { agentMessages?: Record<string, { count: number }> }).agentMessages ?? {}).reduce((total, entry) => total + entry.count, 0)), () => {});
+  }, [features.messageQueue]);
   const [warnBeforeClosing, setWarnBeforeClosing] = useState(true), [agentsActForPerson, setAgentsActForPerson] = useState(true), [doubleClickOpensWeb, setDoubleClickOpensWeb] = useState(false), [snapToGrid, setSnapToGrid] = useState(false), [groundRightClickRing, setGroundRightClickRing] = useState(false), [offscreenAttention, setOffscreenAttention] = useState(false), [reviewOpenCounts, setReviewOpenCounts] = useState(false), [sessionCracks, setSessionCracks] = useState(false), [agentMessagesOnCards, setAgentMessagesOnCards] = useState(false), [boxClouds, setBoxClouds] = useState(true), [mapCorner, setMapCorner] = useState<AppSettings['mapCorner']>('projects'), [mapCollisions, setMapCollisions] = useState<AppSettings['mapCollisions']>('shove'), [appearance, setAppearance] = useState<AppSettings['appearance']>('system'), [itemDelete, setItemDelete] = useState(false), [autoReview, setAutoReview] = useState<AppSettings['autoReview']>({ enabled: false, agents: ['claude'] }), [mapPlots, setMapPlots] = useState(true), [hideImpliedLinks, setHideImpliedLinks] = useState(true);
   const [advent, setAdvent] = useState<AppSettings['advent']>({ enabled: true, opened: {}, switchedOff: [], giftOptions: {} });
   const [itemViews, setItemViews] = useState<AppSettings['itemViews']>({});
@@ -155,7 +171,7 @@ export function Settings({ startGuide, close, providers, plugins, openArchive, c
     window.craftingTable.settingsRead().then(snapshot => {
       if (!mounted) return;
       setWarnBeforeClosing(snapshot.value.warnBeforeClosing); setAgentsActForPerson(snapshot.value.agentsActForPerson); setConversation(snapshot.value.pullRequestConversation); setCardLabels(snapshot.value.pullRequestCardLabels); setDiagnostics(snapshot.value.diagnostics); setItemViews(snapshot.value.itemViews); setItemMapSizes(snapshot.value.itemMapSizes); setPluginSettings(snapshot.value.plugins);
-      setNeighborhood(snapshot.value.neighborhoodAppearance); setBelowAnimation(snapshot.value.belowAnimation); setUndermapLayout(snapshot.value.undermapLayout); setWorkingMark(snapshot.value.workingMark); setMapDashboards(snapshot.value.mapDashboards); setMapPlots(snapshot.value.mapPlots); setHideImpliedLinks(snapshot.value.hideImpliedLinks); setDoubleClickOpensWeb(snapshot.value.doubleClickOpensWeb); setSnapToGrid(snapshot.value.snapToGrid); setGroundRightClickRing(snapshot.value.groundRightClickRing); setOffscreenAttention(snapshot.value.offscreenAttention); setReviewOpenCounts(snapshot.value.reviewOpenCounts); setSessionCracks(snapshot.value.sessionCracks); setAgentMessagesOnCards(snapshot.value.agentMessagesOnCards); setBoxClouds(snapshot.value.boxClouds); setMapCorner(snapshot.value.mapCorner); setMapCollisions(snapshot.value.mapCollisions); setAppearance(snapshot.value.appearance); setItemDelete(snapshot.value.itemDelete); setAutoReview(snapshot.value.autoReview); setTerminal(snapshot.value.terminal); setAdvent(snapshot.value.advent);
+      setNeighborhood(snapshot.value.neighborhoodAppearance); setBelowAnimation(snapshot.value.belowAnimation); setUndermapLayout(snapshot.value.undermapLayout); setWorkingMark(snapshot.value.workingMark); setMapDashboards(snapshot.value.mapDashboards); setMapPlots(snapshot.value.mapPlots); setHideImpliedLinks(snapshot.value.hideImpliedLinks); setDoubleClickOpensWeb(snapshot.value.doubleClickOpensWeb); setSnapToGrid(snapshot.value.snapToGrid); setGroundRightClickRing(snapshot.value.groundRightClickRing); setOffscreenAttention(snapshot.value.offscreenAttention); setReviewOpenCounts(snapshot.value.reviewOpenCounts); setSessionCracks(snapshot.value.sessionCracks); setAgentMessagesOnCards(snapshot.value.agentMessagesOnCards); setAgentView(snapshot.value.agentView); setBoxClouds(snapshot.value.boxClouds); setMapCorner(snapshot.value.mapCorner); setMapCollisions(snapshot.value.mapCollisions); setAppearance(snapshot.value.appearance); setItemDelete(snapshot.value.itemDelete); setAutoReview(snapshot.value.autoReview); setTerminal(snapshot.value.terminal); setAdvent(snapshot.value.advent);
       setAgentProviders(snapshot.value.agentProviders); setAgentThinking(snapshot.value.agentThinking); setAutoMode(snapshot.value.claude.autoMode); setNotifications(snapshot.value.notifications);
       setQuickIds(snapshot.value.quickItemTypes); setMenus(snapshot.value.menus); setDefaultDirectory(snapshot.value.defaultWorkingDirectory); setSummaries(snapshot.value.summaries); setPadding(String(snapshot.value.neighborhoodPadding)); setSaved(snapshot); setRemote(snapshot.value.claude.remoteControl); setAwake(snapshot.value.keepAwake); setWorkAwake(snapshot.value.keepAwakeWhileWorking); setUpdateCheck(snapshot.value.updates.check); setArgumentsText(snapshot.value.claude.arguments.join('\n'));
     }).catch(error => { if (mounted) setError(error.message); });
@@ -164,7 +180,7 @@ export function Settings({ startGuide, close, providers, plugins, openArchive, c
   const limited = Boolean(summaries && (summaries.enabled || summaries.agentTitles || summaries.attachTitles || summaries.plotNames || summaries.projectSummaries || (STANDUP_ENABLED && summaries.standupDigests)));
   const claude = { remoteControl: remote, autoMode, arguments: argumentsText.split(/\r?\n/).map(value => value.trim()).filter(Boolean) };
   const permission = claudePermissionSettings(claude);
-  const draft = saved && { ...saved.value, notifications, warnBeforeClosing, agentsActForPerson, pullRequestConversation: conversation, pullRequestCardLabels: cardLabels, itemViews, itemMapSizes, menus, plugins: pluginSettings, diagnostics: diagnostics!, quickItemTypes: quickIds, defaultWorkingDirectory: defaultDirectory.trim(), summaries: summaries!, neighborhoodPadding: Number(padding), neighborhoodAppearance: neighborhood, belowAnimation, undermapLayout, workingMark, mapDashboards, mapPlots, hideImpliedLinks, doubleClickOpensWeb, snapToGrid, groundRightClickRing, offscreenAttention, reviewOpenCounts, sessionCracks, agentMessagesOnCards, boxClouds, mapCorner, mapCollisions, appearance, itemDelete, autoReview, terminal, keepAwake: awake, keepAwakeWhileWorking: workAwake, claude, agentProviders, agentThinking, advent, updates: { check: updateCheck } };
+  const draft = saved && { ...withoutAgentView(saved.value), ...(agentView ? { agentView } : {}), notifications, warnBeforeClosing, agentsActForPerson, pullRequestConversation: conversation, pullRequestCardLabels: cardLabels, itemViews, itemMapSizes, menus, plugins: pluginSettings, diagnostics: diagnostics!, quickItemTypes: quickIds, defaultWorkingDirectory: defaultDirectory.trim(), summaries: summaries!, neighborhoodPadding: Number(padding), neighborhoodAppearance: neighborhood, belowAnimation, undermapLayout, workingMark, mapDashboards, mapPlots, hideImpliedLinks, doubleClickOpensWeb, snapToGrid, groundRightClickRing, offscreenAttention, reviewOpenCounts, sessionCracks, agentMessagesOnCards, boxClouds, mapCorner, mapCollisions, appearance, itemDelete, autoReview, terminal, keepAwake: awake, keepAwakeWhileWorking: workAwake, claude, agentProviders, agentThinking, advent, updates: { check: updateCheck } };
   const changes = useMemo(() => saved ? draftChanges(saved.value, draft!, pluginPages) : [], [saved, JSON.stringify(draft)]);
   const dirty = changes.length > 0, [discarding, setDiscarding] = useState(false);
   const requestClose = () => { if (dirty) setDiscarding(true); else close(); };
@@ -213,6 +229,10 @@ export function Settings({ startGuide, close, providers, plugins, openArchive, c
         </SettingsSection>
       </SettingsPage>
       <SettingsPage id="Agents" title="Agents" description="The agent CLIs a session can run. Select one in the sidebar to turn it on or off and to configure its sizes and options." hidden={section !== 'Agents'}>
+        <SettingsSection label="In the agent's view">
+          {agentViewRows(agentView, heldMessages).map(row => <SettingRow key={row.key} dependent={row.dependent} label={row.label} description={row.description} meta="On by default">
+            <Switch checked={row.checked} change={on => switchAgentView(row.key, on)} /></SettingRow>)}
+        </SettingsSection>
         <SettingsSection label="Session display">
           <SettingRow label="Default thinking details" description="Controls display for new and resumed Claude and Gemini sessions. The agent keeps its configured reasoning effort.">
             <AgentThinkingSelect value={agentThinking} change={setAgentThinking} />
@@ -286,12 +306,15 @@ export function Settings({ startGuide, close, providers, plugins, openArchive, c
               { value: 'same', label: 'Same size', help: 'Every raccoon as big as the lead.' },
             ]} />
           </SettingRow>}
+          <SettingRow label="Show a box's waits on the card's edge" description="While an agent's box is created, started, stopped, moved or terminated, the animal shows it on the card's edge and above the box's text in the opened agent, and the box's clouds follow." meta="On by default">
+            <Switch checked={boxWaitsShown(workingMark)} change={shown => setWorkingMark({ ...workingMark, boxWaits: shown ? undefined : false })} />
+          </SettingRow>
         </SettingsSection>
         <SettingsSection label="Needs me">
           <SettingRow label="Circles for items outside the view" description="When an item that needs you is outside the view, a solid circle on the edge of the map shows which way it lies. Click a circle to slide to the item." meta="Off by default"><Switch checked={offscreenAttention} change={setOffscreenAttention} /></SettingRow>
         </SettingsSection>
         <SettingsSection label="Item cards">
-          <SettingRow label="Show queued messages on agent cards" description="Adds the queue mark and count to an agent's card while you have messages queued for it. An armed message shows in the pending tone." meta="Off by default"><Switch checked={agentMessagesOnCards} change={setAgentMessagesOnCards} /></SettingRow>
+          <SettingRow label="Show queued messages on agent cards" description="Adds the queue mark and count to an agent's card while you have messages queued for it. An armed message shows in the pending tone. It has no effect while the message queue is off in Settings → Agents." meta="Off by default"><Switch checked={agentMessagesOnCards} change={setAgentMessagesOnCards} /></SettingRow>
         </SettingsSection>
         <SettingsSection label="Agent sessions">
           <SettingRow label="Cracks on quiet sessions" description="A session card that has done nothing for a week gets a small crack in from its edge, with more at two weeks and again at four. A session that works again loses its cracks, and nothing cracks in the Undermap." meta="Off by default"><Switch checked={sessionCracks} change={setSessionCracks} /></SettingRow>

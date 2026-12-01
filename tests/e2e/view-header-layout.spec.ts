@@ -45,7 +45,7 @@ async function geometry(view: Locator) {
       actions: actions.map(button => ({ name: button.getAttribute('aria-label') ?? button.textContent ?? '', box: box(button)!, primary: button.hasAttribute('data-primary') })),
       hiddenActions: [...heading.querySelectorAll('.view-actions button')].filter(button => button.hasAttribute('data-view-overflow')).map(button => button.getAttribute('aria-label') ?? button.textContent ?? ''),
       more: box(heading.querySelector('.view-more')), open: box(heading.querySelector('.view-open')), refresh: box(heading.querySelector('.view-refresh')), seen: box(heading.querySelector('.item-seen')), close: box(heading.querySelector('.item-close')),
-      refreshGlyph: box(heading.querySelector('.view-refresh > .act-glyph')),
+      refreshGlyph: box(heading.querySelector('.view-refresh > .act-glyph')), autoValidate: box(heading.querySelector('.pr-auto-validate')), speed: box(heading.querySelector('.pr-validation-speed')), speedCompact: Boolean(heading.querySelector('.pr-validation-speed')?.hasAttribute('data-compact')),
       chip: box(heading.querySelector('.view-chip')), meta: box(heading.querySelector('.view-meta')), freshness: box(heading.querySelector('.view-freshness')),
       overflowing: [...heading.querySelectorAll('*')].filter(node => {
         const b = box(node); return b && b.width > 0 && (b.left < element.getBoundingClientRect().left - .5 || b.right > element.getBoundingClientRect().right + .5);
@@ -88,6 +88,7 @@ test('the frame bar keeps identity and controls on one row and status on a secon
     await heading.focus();
     for (let step = 0; step < 40 && (await view.boundingBox())!.x > 160; step++) await page.keyboard.press('Shift+ArrowLeft');
 
+    let speedStep = 0;
     for (const width of WIDTHS) {
       await viewWidth(page, view, width);
       await page.mouse.move(4, 4);
@@ -133,7 +134,20 @@ test('the frame bar keeps identity and controls on one row and status on a secon
         expect(g.blockedChips, `blocked chips at ${width}`).toHaveLength(0); expect(g.blockedSummaryText).toBe('Blocked · 2');
         expect(g.blockedSummaryClipped, `blocked summary clipped at ${width}`).toBe(false);
       }
-      expect(g.more, `Actions menu at ${width}`).toBeTruthy(); expect(g.hiddenActions).toEqual(['Review', 'Review loop', 'Show/Ship', 'Merge', 'Auto deploy', 'Convert to draft', 'Close…']);
+      // The speed gives way before the chips: full, then compact, then folded into Actions as Validation speed.
+      const folded = g.hiddenActions.includes('Validation speed'), step = folded ? 2 : g.speedCompact ? 1 : 0;
+      expect(g.more, `Actions menu at ${width}`).toBeTruthy();
+      expect(g.hiddenActions).toEqual([...(folded ? ['Validation speed'] : []), 'Review', 'Review loop', 'Show/Ship', 'Merge', 'Auto deploy…', 'Convert to draft', 'Close…']);
+      expect(g.autoValidate, `Auto validate at ${width}`).toBeTruthy();
+      expect(Boolean(g.speed), `the speed dropdown is on the control row unless folded into Actions at ${width}`).toBe(!folded);
+      expect(step, `the speed only gives way further as the view narrows, at ${width}`).toBeGreaterThanOrEqual(speedStep); speedStep = step;
+      if (width === 1400) expect(step, 'the full speed dropdown at 1400').toBe(0);
+      expect(Math.abs(center(g.autoValidate!) - center(row)), `Auto validate on the control row at ${width}`).toBeLessThanOrEqual(2);
+      expect(g.autoValidate!.right, `Auto validate before the speed or Actions at ${width}`).toBeLessThanOrEqual((g.speed ?? g.more)!.left);
+      if (g.speed) {
+        expect(g.speed.right, `speed before Actions at ${width}`).toBeLessThanOrEqual(g.more!.left);
+        expect(Math.abs(center(g.speed) - center(row)), `speed on the control row at ${width}`).toBeLessThanOrEqual(2);
+      }
       if (g.more) {
         const more = view.getByRole('button', { name: 'Actions', exact: true });
         await more.click();
@@ -145,6 +159,14 @@ test('the frame bar keeps identity and controls on one row and status on a secon
     }
 
     await viewWidth(page, view, 560);
+    if ((await geometry(view)).hiddenActions.includes('Validation speed')) {
+      await view.getByRole('button', { name: 'Actions', exact: true }).click();
+      await page.getByRole('menu', { name: 'Actions', exact: true }).getByRole('menuitem', { name: 'Validation speed', exact: true }).click();
+      const speeds = page.getByRole('menu', { name: 'Validation speed', exact: true });
+      await expect(speeds.getByRole('menuitemradio')).toHaveText([/^Quick/, /^Normal/, /^Slow and critical/]);
+      await expect(speeds.getByRole('menuitemradio', { name: 'Normal' })).toHaveAttribute('aria-checked', 'true');
+      await page.keyboard.press('Escape'); await expect(speeds).toHaveCount(0);
+    }
     await view.getByRole('button', { name: 'Actions', exact: true }).click();
     const hidden = (await geometry(view)).hiddenActions, last = hidden[hidden.length - 1];
     await page.getByRole('menu', { name: 'Actions', exact: true }).getByRole('menuitem', { name: last, exact: true }).click();

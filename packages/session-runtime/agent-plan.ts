@@ -14,9 +14,14 @@ export const RECOVERY_PROMPT = 'Agentic Crafting Table has reopened after closin
 /** A first-party service's launch: its opening prompt and provenance. `withoutPermissionPrompts` runs it on this computer
  * without asking before it acts; `environment` adds session variables of the allowed list; `tools` names the only table
  * tools its bridge registers. */
+/** `effort` runs the agent on that reasoning effort in place of the one its launch settings name, when its CLI is known to take one.
+ * `agentType` starts it as that agent definition (`--agent`), when its CLI is known to take the option and the type is one it takes. */
 export interface HostedLaunch { prompt: string; data: Record<string, import('../../src/resource-plugins/types.ts').JsonValue>; withoutPermissionPrompts?: true;
-  environment?: Partial<Record<import('../remote-boxes/setup-agent-environment.ts').SetupAgentVariable, string>>; tools?: string[] }
-export interface AgentCapability { executable: string; version: string; remoteControl?: boolean; autoMode?: boolean; structuredOutput?: boolean }
+  environment?: Partial<Record<import('../remote-boxes/setup-agent-environment.ts').SetupAgentVariable, string>>; tools?: string[]; effort?: 'low' | 'high'; agentType?: string;
+  /** Starts it on this permission mode instead of the one Settings give, when it is stricter. */
+  permissionMode?: string }
+/** `effort` and `agent`: the CLI takes `--effort` and `--agent`; unknown is treated as no. */
+export interface AgentCapability { executable: string; version: string; remoteControl?: boolean; autoMode?: boolean; structuredOutput?: boolean; effort?: boolean; agent?: boolean }
 export interface AgentPreparation {
   request: import('../core/resource-creation.ts').ResourceCreate;
   state: import('../core/control.ts').WorkspaceState;
@@ -35,4 +40,9 @@ export interface AgentPreparation {
   skill?: import('../core/skills.ts').SkillInvocation;
   /** A host-built opening prompt and saved provenance (e.g. a PR architecture run). */
   hosted?: HostedLaunch;
+  /** What the service keeps of a moved subagent's conversation (AGENT-HANDOFF-01), applied to any item that starts or resumes it. */
+  moved?: MovedMarks;
 }
+
+/** A moved subagent's conversation as the service keeps it: where it came from, the type and the mode it started on. */
+export interface MovedMarks { handoff?: import('../../src/resource-plugins/types.ts').JsonValue; agentType?: string; startedPermissionMode?: string }
