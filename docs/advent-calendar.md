@@ -55,8 +55,8 @@ while that gift may draw, and reads only one string, the ids of the gifts that m
 after Settings: the calendar's slot. It is drawn like every other slot (size, frame, hover, focus ring, and the active state
 while its sheet is open) and holds a present in the slot's icon box: a 16×16 pixel sprite at 1 px a pixel, red box and lid
 with a green ribbon and bow, and the latest closed door's number in 3×5 pixel digits in white on the box. The present rests closed
-while the sheet is closed; once every available door is open it carries no number. When earlier doors are closed too, the slot shows
-their count in the neutral count mark the GitHub inbox and to-do slots use (never amber). Its tooltip and accessible name
+while the sheet is closed; once every available door is open it carries no number. While any door up to today is closed, the slot shows
+their count, today's door included, in a count mark shaped like the GitHub inbox's and the to-do slot's, in `--act-advent-red` (never amber). Its tooltip and accessible name
 are `Advent Calendar · door 5`, `Advent Calendar · door 5, 2 earlier doors closed`, or `Advent Calendar` with every door
 open. The slot has no number key, so every other slot keeps its place and its key. It is the app's chrome: it shows on the
 Undermap and while an item is open, and docks away with the rail. Out of season or with the calendar switched off the rail

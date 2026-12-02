@@ -3,6 +3,21 @@
 Releases are Git tags (`vX.Y.Z`); `npm run update` moves a checkout to the newest one. Entries contributed by others name
 their pull request and author.
 
+## Unreleased
+
+## 0.28.0 — 2026-12-02
+
+### Rollouts
+- **Validations**: a validating agent that ends its turn while a background command of its own still runs (waiting out a window, for example) is no longer marked **No report** after two minutes, which also halted Auto deploy; the two minutes count from when that work ended.
+- **Auto deploy on the map**: while Auto deploy runs, the pull request's card and the card of each rollout it follows say **Auto deploy**. A rollout's card no longer says Waiting approval then, since Auto deploy approves that gate itself; failures and concerns still show. The cue appears and goes as soon as Auto deploy starts or ends.
+
+### Agents
+- **Gutter buttons**: a right click while the queued messages or the subagents list is open closes that list and leaves the agent open.
+- **Move a subagent to the map**: subagents that may still be running now wait under their own closed group, **May still be running · N**, as finished ones do under **Finished · N**; the list says in one line what there is while none is known to run. The right-click menu leaves those that may still be running out.
+
+### Map
+- **Something for December**: one of the surprises now moves with the ground when the map is panned. A red number in the tool rail says how much still waits.
+
 ## 0.27.0 — 2026-12-01
 
 ### Rollouts

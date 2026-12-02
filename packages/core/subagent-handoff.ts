@@ -195,8 +195,13 @@ export function parentPermissionMode(data: Record<string, unknown>) {
   return stricterPermissionMode(claudePermissionSettings({ autoMode: settings.autoMode === true, arguments: Array.isArray(settings.arguments) ? settings.arguments.filter((argument): argument is string => typeof argument === 'string') : [] }).mode, started);
 }
 
-/** A list's running subagents as they are, and the finished ones as one group under a single row, “Finished · N”. */
-export function groupSubagentRows(rows: readonly SubagentRow[]): { running: SubagentRow[]; finished?: { label: string; rows: SubagentRow[] } } {
-  const running = rows.filter(row => row.running), finished = rows.filter(row => !row.running);
-  return { running, ...(finished.length ? { finished: { label: `Finished · ${finished.length}`, rows: finished } } : {}) };
+/** A list's subagents known to run, as they are, then the groups that have entries, each under one closed row: those that
+ * may still be running (“May still be running · N”) and the finished ones (“Finished · N”). */
+export type SubagentGroup = { key: 'unknown' | 'finished'; label: string; rows: SubagentRow[] };
+export function groupSubagentRows(rows: readonly SubagentRow[]): { running: SubagentRow[]; groups: SubagentGroup[] } {
+  const running = rows.filter(row => row.running && row.state !== 'unknown'), unknown = rows.filter(row => row.state === 'unknown'), finished = rows.filter(row => !row.running);
+  return { running, groups: [
+    ...(unknown.length ? [{ key: 'unknown' as const, label: `May still be running · ${unknown.length}`, rows: unknown }] : []),
+    ...(finished.length ? [{ key: 'finished' as const, label: `Finished · ${finished.length}`, rows: finished }] : []),
+  ] };
 }

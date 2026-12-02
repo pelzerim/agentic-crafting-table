@@ -62,7 +62,7 @@ export function AdventCalendar({ advent, slot, at, sheetRequest, onError, openSe
   return <div className="rail-panel rail-seasonal advent-rail-slot" data-open={Boolean(sheet)} style={{ left: at.x, top: at.y }}>
     <button ref={gift} type="button" className="rail-panel-toggle advent-gift" aria-label={slot.label} title={slot.label} aria-expanded={Boolean(sheet)} onClick={clickPresent}>
       <Present day={slot.day} lid={presentLid(Boolean(sheet))} />
-      {slot.earlierClosed > 0 && <span className="rail-seasonal-count" aria-hidden="true">{slot.earlierClosed}</span>}
+      {slot.closed > 0 && <span className="rail-seasonal-count" aria-hidden="true">{slot.closed}</span>}
     </button>
     {sheet && host && createPortal(<AdventSheet advent={advent} now={now} selected={sheet} select={select} close={() => setSheet(undefined)} write={write} openSettings={openSettings}
       at={{ x: SHEET_ORIGIN.x, y: at.y }} startGift={id => { setSheet(undefined); startGift(id); }} />, host)}

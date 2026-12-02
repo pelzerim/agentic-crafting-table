@@ -8,6 +8,7 @@ import { hasResourceMapPresentation, presentationAttention, resourceMapIndicator
 import type { ServiceModule, WorkspaceServices } from '../../packages/plugin-sdk/host.ts';
 import type { ResourceSnapshot } from './types.ts';
 import type { SqliteStore } from '../../packages/workspace-service/sqlite-store.ts';
+import { emptyState } from '../../packages/core/control.ts';
 
 const widget = defineResourcePlugin({ id: 'acme.widget', apiVersion: 1, schemaVersion: 1, name: 'Widget', icon: 'box', preferredView: 'inspector', fields: { name: { label: 'Name', kind: 'text', required: true } } });
 const manifest = { id: 'acme', name: 'Acme', version: '1.0.0', apiRange: '^1.0.0', entries: { definitions: 'plugin.ts', service: 'service.ts' },
@@ -38,7 +39,7 @@ test('a package registers connectors, presentation and operations only for what 
   assert.equal(runtime.host.capabilities('acme.widget').load, true);
   const store = {} as SqliteStore;
   assert.equal(hasResourceMapPresentation(runtime.host, resource), true);
-  assert.deepEqual(resourceMapIndicators(runtime.host, resource, snapshot, store), [{ id: 'local', label: 'Local overlay', icon: 'clock' as const, tone: 'blue' as const }]);
+  assert.deepEqual(resourceMapIndicators(runtime.host, resource, snapshot, store, emptyState()), [{ id: 'local', label: 'Local overlay', icon: 'clock' as const, tone: 'blue' as const }]);
   assert.deepEqual(presentationAttention(runtime.host, resource, snapshot, store), { source: 'acme.local', reason: 'comment', note: 'New note' });
   assert.equal(runtime.operation('acme.sync'), undefined, 'workspace hooks run only once the workspace starts');
   runtime.startWorkspace(() => ({ storage: { put() {} } }) as unknown as WorkspaceServices);

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { SNOW, createSnow, stepSnow, stillSnow } from './snowfall.ts';
+import { SNOW, createSnow, flakeOnScreen, snowPan, stepSnow, stillSnow } from './snowfall.ts';
 
 const sequence = (...values: number[]) => { let index = 0; return () => values[index++ % values.length]; };
 
@@ -36,6 +36,25 @@ test('a long pause (a hidden window) does not throw the flakes far: one step cov
   assert.equal(flake.y, 102);
 });
 
+test('moving the camera carries the snow with the ground: the pan adds to the flakes’ shift, a zoom leaves them where they are', () => {
+  const at = { x: 10, y: 20 };
+  assert.deepEqual(snowPan(at, { x: 100, y: 50, zoom: 1 }, { x: 130, y: 45, zoom: 1 }), { x: 40, y: 15 });
+  assert.equal(snowPan(at, { x: 100, y: 50, zoom: 1 }, { x: 400, y: 300, zoom: 1.5 }), at);
+  assert.equal(snowPan(at, { x: 100, y: 50, zoom: 1 }, { x: 100, y: 50, zoom: 1 }), at);
+});
+
+test('a shifted flake that leaves one side of the window comes back on the other, and a flake starting above the top stays above it', () => {
+  const flake = { x: 100, y: 100, speed: 20, size: 2 as const, phase: 0 };
+  assert.deepEqual(flakeOnScreen(flake, { x: 0, y: 0 }, 1280, 800), { x: 100, y: 100 });
+  assert.deepEqual(flakeOnScreen(flake, { x: 30, y: -40 }, 1280, 800), { x: 130, y: 60 });
+  assert.deepEqual(flakeOnScreen(flake, { x: 1200, y: 0 }, 1280, 800), { x: 16, y: 100 });
+  assert.deepEqual(flakeOnScreen(flake, { x: -150, y: -150 }, 1280, 800), { x: 1234, y: 754 });
+  assert.deepEqual(flakeOnScreen({ ...flake, y: -4 }, { x: 0, y: 0 }, 1280, 800), { x: 100, y: -4 });
+  for (const shift of [-5000.5, -1, 0, 777, 12345]) {
+    const shown = flakeOnScreen(flake, { x: shift, y: shift }, 1280, 800);
+    assert.ok(shown.x >= -4 && shown.x < 1280 && shown.y >= -4 && shown.y < 800, `${shift}`);
+  }
+});
 
 test('under reduced motion a few flakes lie still: the big ones, where they are', () => {
   const flakes = [{ x: 1, y: 1, speed: 10, size: 2 as const, phase: 0 }, { x: 5, y: 9, speed: 12, size: 4 as const, phase: 0 }];

@@ -102,6 +102,15 @@ test('Auto deploy from here: the settings window shows the plan per catch-up and
     await track.locator('.rv-track-pip').last().click();
     await expect.poll(() => lane.evaluate(node => Math.round(node.scrollLeft + node.clientWidth) >= node.scrollWidth - 2)).toBe(true);
 
+    // On the map both cards say Auto deploy; on the rollout's it takes the place of Waiting approval.
+    await page.getByRole('button', { name: 'Back to project', exact: true }).click();
+    const rolloutCard = page.locator('[data-item-id="rollout"]'), pullCard = page.locator('[data-item-id="pr"]');
+    await expect(rolloutCard.locator('[data-indicator="auto-deploy"]')).toHaveAttribute('aria-label', 'Auto deploy');
+    await expect(rolloutCard.locator('[data-indicator="rollout-state"]')).toHaveCount(0);
+    await expect(pullCard.locator('[data-indicator="auto-deploy"]')).toHaveAttribute('aria-label', 'Auto deploy');
+    await rolloutCard.click();
+    await expect(track).toHaveAttribute('data-state', 'armed');
+
     // Stop ends it: the rollout's own track takes its place, the entry offers it again.
     await track.getByRole('button', { name: 'Stop', exact: true }).click();
     await expect(track).toHaveAttribute('data-state', 'off');
@@ -113,6 +122,9 @@ test('Auto deploy from here: the settings window shows the plan per catch-up and
 
     // The merged pull request's menu offers auto deploy of its running rollout.
     await page.getByRole('button', { name: 'Back to project', exact: true }).click();
+    await expect(rolloutCard.locator('[data-indicator="auto-deploy"]')).toHaveCount(0);
+    await expect(pullCard.locator('[data-indicator="auto-deploy"]')).toHaveCount(0);
+    await expect(rolloutCard.locator('[data-indicator="rollout-state"]')).toHaveAttribute('aria-label', 'Waiting approval');
     await page.locator('[data-item-id="pr"]').click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Auto deploy', exact: true }).hover();
     const submenu = page.getByRole('menu', { name: 'Auto deploy', exact: true });

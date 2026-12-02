@@ -1,5 +1,5 @@
 import { sessionInputChunks } from '../../../packages/session-runtime/input-chunks.ts';
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createPortal } from 'react-dom';
 import type { SessionRecord, SessionSnapshot } from '../../../packages/session-runtime/protocol.ts';
@@ -24,9 +24,8 @@ import type { BoxMenuEntry } from '../../../src/resource-plugins/items/remote-bo
 import type { AgentProviderId } from '../../../packages/core/settings.ts';
 import { PixelGlyph } from './ui/pixel-glyph.tsx';
 import { SubagentsButton, SubagentsPopover, useSubagents } from './subagents.tsx';
-import { finishedGroupKey, gutterButtons, moveButton } from './subagents-view.ts';
+import { finishedGroupKey, gutterButtons, moveButton, subagentList } from './subagents-view.ts';
 import { useAgentViewFeatures } from './agent-view-settings.ts';
-import { groupSubagentRows } from '../../../packages/core/subagent-handoff.ts';
 import type { SubagentRow } from '../../../packages/core/subagent-handoff.ts';
 
 /** Recent output for a fresh view, sized to the scrollback it can keep; older output is skipped. */
@@ -133,9 +132,10 @@ function SessionMenu({ open, setOpen, resume, resumeDisabled, prompt, promptDisa
   setupAgent?: { label: string; run(): void };
 }) {
   const trigger = useRef<HTMLButtonElement>(null), menu = useRef<HTMLDivElement>(null);
-  const [subagentsShown, setSubagentsShown] = useState(false), [finishedShown, setFinishedShown] = useState(false);
-  useEffect(() => { if (!open) { setSubagentsShown(false); setFinishedShown(false); } }, [open]);
-  const grouped = groupSubagentRows(subagents?.rows ?? []);
+  const [subagentsShown, setSubagentsShown] = useState(false), [groupsShown, setGroupsShown] = useState<ReadonlySet<string>>(new Set());
+  useEffect(() => { if (!open) { setSubagentsShown(false); setGroupsShown(new Set()); } }, [open]);
+  const grouped = subagentList(subagents?.rows ?? []);
+  const showGroup = (key: string, shown: boolean) => setGroupsShown(current => { const next = new Set(current); if (shown) next.add(key); else next.delete(key); return next; });
   const subagentItem = (row: SubagentRow) => { const button = moveButton(row.agentId, subagents!.moving); return <button key={row.agentId} role="menuitem" disabled={button.disabled} aria-busy={button.busy || undefined} onClick={() => { close(true); subagents!.move(row.agentId); }}>{row.description}<small>{button.busy ? button.label : row.detail}</small></button>; };
   const close = (focus = false) => { setOpen(false); if (focus) trigger.current?.focus(); };
   useLayoutEffect(() => {
@@ -171,10 +171,13 @@ function SessionMenu({ open, setOpen, resume, resumeDisabled, prompt, promptDisa
       {subagents && subagents.rows.length > 0 && <>
         <button role="menuitem" aria-haspopup="menu" aria-expanded={subagentsShown} onClick={() => setSubagentsShown(!subagentsShown)}>Move a subagent to the map</button>
         {subagentsShown && <div className="native-session-submenu" role="group" aria-label="Move a subagent to the map">
+          {grouped.summary && <p>{grouped.summary}</p>}
           {grouped.running.map(subagentItem)}
-          {grouped.finished && <button role="menuitem" aria-haspopup="menu" aria-expanded={finishedShown} onClick={() => setFinishedShown(!finishedShown)}
-            onKeyDown={event => { const next = finishedGroupKey(finishedShown, event.key); if (next !== undefined && event.key.startsWith('Arrow')) { event.preventDefault(); setFinishedShown(next); } }}>{grouped.finished.label}</button>}
-          {grouped.finished && finishedShown && <div className="native-session-submenu" role="group" aria-label={grouped.finished.label}>{grouped.finished.rows.map(subagentItem)}</div>}
+          {grouped.groups.map(group => { const shown = groupsShown.has(group.key); return <Fragment key={group.key}>
+            <button role="menuitem" aria-haspopup="menu" aria-expanded={shown} onClick={() => showGroup(group.key, !shown)}
+              onKeyDown={event => { const next = finishedGroupKey(shown, event.key); if (next !== undefined && event.key.startsWith('Arrow')) { event.preventDefault(); showGroup(group.key, next); } }}>{group.label}</button>
+            {shown && <div className="native-session-submenu" role="group" aria-label={group.label}>{group.rows.map(subagentItem)}</div>}
+          </Fragment>; })}
         </div>}
       </>}
       <button role="menuitem" disabled={promptDisabled} aria-describedby="agent-prompt-explanation" onClick={() => { close(true); prompt(); }}>Add system prompt</button>

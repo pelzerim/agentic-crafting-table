@@ -38,6 +38,20 @@ test('a verdict that needs you replaces the jobs line; a running validation and 
   assert.deepEqual(lines(rolloutIndicators(passed, [validation({ scope: { runId: 41, attempt: 1, headSha: 'a'.repeat(40) }, verdict: 'failed' })], [], at(140))), ['rollout-state:Passed', 'rollout-jobs:2h 12m', 'rollout-line:2/2 jobs'], 'stale verdicts never show');
 });
 
+test('while auto deploy is armed the card says Auto deploy: in place of Waiting approval at a gate, else in place of the jobs summary; a verdict that needs you stays', () => {
+  const waiting = snapshot(2, [job(1, 'build / x', 'completed', 'success', 5, 9), job(2, 'deploy / prod', 'waiting', null)], 'approval', 'Waiting approval', 'waiting');
+  const events: RolloutEvent[] = [{ runId: 41, attempt: 2, kind: 'gate-waiting', jobId: 0, environment: 'production', body: { environmentId: 1 }, observedAt: at(17) }];
+  assert.deepEqual(lines(rolloutIndicators(waiting, [], events, at(30), true)), ['auto-deploy:Auto deploy', 'rollout-jobs:gate 13m', 'rollout-line:1/2 done']);
+  assert.deepEqual(lines(rolloutIndicators(waiting, [validation({})], events, at(30), true)), ['auto-deploy:Auto deploy', 'rollout-jobs:gate 13m', 'rollout-verdict:Concerns · Claude']);
+  const cue = rolloutIndicators(waiting, [], events, at(30), true)![0];
+  assert.deepEqual([cue.icon, cue.tone, cue.showLabel], ['auto', 'blue', true]);
+  const running = snapshot(2, [job(1, 'build / thumbnail-image', 'completed', 'success', 5, 9), job(2, 'e2e / staging smoke-test', 'in_progress', null, 24)], 'ongoing', 'Ongoing');
+  assert.deepEqual(lines(rolloutIndicators(running, [], [], at(30), true)), ['rollout-state:Ongoing', 'auto-deploy:Auto deploy', 'rollout-line:e2e 6m']);
+  const failed = snapshot(2, [job(1, 'build / x', 'completed', 'failure', 5, 9)], 'failed', 'Failed', 'completed');
+  assert.deepEqual(lines(rolloutIndicators(failed, [validation({ verdict: 'failed' })], [], at(30), true)), ['rollout-state:Failed', 'auto-deploy:Auto deploy', 'rollout-verdict:Failed · Claude']);
+  assert.deepEqual(lines(rolloutIndicators(waiting, [], events, at(30), false)), ['rollout-state:Waiting approval', 'rollout-jobs:gate 13m', 'rollout-line:1/2 done'], 'without auto deploy the card is unchanged');
+});
+
 test('the card follows the latest validation: an older one left running never hides a newer verdict, a newer running one shows', () => {
   const passed = snapshot(2, [job(1, 'build / x', 'completed', 'success', 5, 9), job(2, 'deploy / prod', 'completed', 'success', 10, 20)], 'passed', 'Passed', 'completed');
   const stuck = validation({ id: 'v1', ordinal: 1, state: 'running', verdict: undefined, finishedAt: undefined, reports: 2, requestedAt: at(10), updatedAt: at(12),
@@ -71,6 +85,13 @@ test('a queued rollout card says how many are ahead and whose is next, or which 
   assert.deepEqual(lines(rolloutIndicators(queued([run(99, 'in_progress', 21, 'octo-a'), run(100, 'queued', 23, 'octo-b')]), [], [], at(30))), ['rollout-state:Queued · 2 ahead · next: octo-a #21']);
   assert.deepEqual(lines(rolloutIndicators(queued([run(99, 'waiting', 21, 'octo-a', { stuck: { reason: 'approval' } })]), [], [], at(30))), ['rollout-state:Queued · behind stuck #21 (octo-a)']);
   assert.equal(rolloutIndicators(queued([run(99, 'waiting', 21, 'octo-a', { stuck: { reason: 'approval' } })]), [], [], at(30))![0].tone, 'blue');
+});
+
+test('a queued rollout under auto deploy keeps its queue label and adds Auto deploy', () => {
+  const value = snapshot(1, [], 'queued', 'Queued', 'queued');
+  const run = (id: number, status: string, pull: number, mergedBy: string) => ({ id, number: id, status, url: `https://github.com/acme/app/actions/runs/${id}`, pull: { number: pull, title: 'x', mergedBy } });
+  (value.detail as any).queue = { ahead: [run(99, 'in_progress', 21, 'octo-a')], you: run(41, 'queued', 24, 'you') };
+  assert.deepEqual(rolloutIndicators(value, [], [], at(30), true)!.map(cue => cue.id), ['rollout-state', 'auto-deploy']);
 });
 
 test('the hint under an empty timeline depends on state and never names a tool', () => {

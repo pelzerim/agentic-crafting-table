@@ -250,7 +250,7 @@ export class ResourceCoordinator {
           for (const id of new Set([nodeId, ...state.nodes.filter(node => matches.some(candidate => candidate.id === node.resourceId)).map(node => node.id)])) {
             const titled = findById(state.nodes, id)?.generatedTitle !== undefined;
             const shown = matches.find(candidate => findById(state.nodes, id)?.resourceId === candidate.id) ?? matches[0] ?? resource, pips = resourceMapPips(this.host, shown, resolved.snapshot, this.store);
-            commands.push({ type: 'node.update', id, ...(titled ? {} : { title: resolved.snapshot.title }), activity: resolved.snapshot.activity, summary: resolved.snapshot.label, indicators: resourceMapIndicators(this.host, shown, resolved.snapshot, this.store), ...(pips ? { pips } : {}) });
+            commands.push({ type: 'node.update', id, ...(titled ? {} : { title: resolved.snapshot.title }), activity: resolved.snapshot.activity, summary: resolved.snapshot.label, indicators: resourceMapIndicators(this.host, shown, resolved.snapshot, this.store, state), ...(pips ? { pips } : {}) });
           }
           this.observeAttention(commands, state, nodeId, resource, resolved.snapshot);
           prepared = { nodeId, created: !existing, envelope: { commandId: request.requestId + ':attach', expectedRevision: state.revision, actor: { kind: 'user', id: 'resource-attachment' }, commands } };
@@ -432,7 +432,7 @@ export class ResourceCoordinator {
       if (caller && isArchived(findById(state.nodes, nodeId)!, state.nodes)) return snapshot;
       const { matches, commands } = snapshot.resolution || snapshot.dataPatch ? this.resolution(state, { ...resource, data: snapshot.resolution?.data ?? resource.data }, snapshot) : { matches: [resource], commands: [] as WorkspaceCommand[] };
       for (const node of state.nodes.filter(node => matches.some(record => record.id === node.resourceId))) {
-        const shown = matches.find(record => record.id === node.resourceId)!, indicators = resourceMapIndicators(this.host, shown, snapshot, this.store), pips = resourceMapPips(this.host, shown, snapshot, this.store);
+        const shown = matches.find(record => record.id === node.resourceId)!, indicators = resourceMapIndicators(this.host, shown, snapshot, this.store, state), pips = resourceMapPips(this.host, shown, snapshot, this.store);
         const title = node.generatedTitle === undefined ? snapshot.title : undefined, pipsChanged = pips !== undefined && canonical(node.pips ?? null) !== canonical(pips);
         if (title && node.title !== title || node.summary !== snapshot.label || node.activity !== (node.rework ? 'working' : snapshot.activity) || indicators && canonical(node.indicators) !== canonical(indicators) || pipsChanged)
           commands.push({ type: 'node.update', id: node.id, ...(title ? { title } : {}), summary: snapshot.label, activity: snapshot.activity, indicators, ...(pipsChanged ? { pips } : {}) });
@@ -494,7 +494,7 @@ export class ResourceCoordinator {
         const cache = this.store.resourceCache(resource.id, 'snapshot', this.fingerprint(resource));
         if (!cache?.value) continue;
         this.observePresentationAttention(commands, state, resource, cache.value as ResourceSnapshot);
-        const indicators = resourceMapIndicators(this.host, resource, cache.value as ResourceSnapshot, this.store), pips = resourceMapPips(this.host, resource, cache.value as ResourceSnapshot, this.store);
+        const indicators = resourceMapIndicators(this.host, resource, cache.value as ResourceSnapshot, this.store, state), pips = resourceMapPips(this.host, resource, cache.value as ResourceSnapshot, this.store);
         for (const node of nodesOfResource(state.nodes, resource.id)) {
           // Keep the independent disconnected cue until a successful provider read.
           const paused = node.indicators?.find(cue => cue.id === 'connection');
@@ -632,7 +632,7 @@ export class ResourceCoordinator {
     return { ...state, nodes: state.nodes.map(node => {
       const write = node.resourceId ? this.writes.get(node.resourceId) : undefined, resource = write && findById(state.resources, node.resourceId);
       if (!write || !resource) return node;
-      const expected = write.optimism.snapshot, indicators = [...(resourceMapIndicators(this.host, resource, expected, this.store) ?? []).slice(0, 3), PENDING_CUE];
+      const expected = write.optimism.snapshot, indicators = [...(resourceMapIndicators(this.host, resource, expected, this.store, state) ?? []).slice(0, 3), PENDING_CUE];
       return { ...node, ...(node.generatedTitle === undefined && expected.title ? { title: expected.title } : {}), summary: expected.label, activity: expected.activity, indicators };
     }) };
   }

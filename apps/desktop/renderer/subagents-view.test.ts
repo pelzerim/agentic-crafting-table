@@ -45,3 +45,14 @@ test('QUEUE-02, AGENT-HANDOFF-01: Settings → Agents lists three rows; the thir
   assert.deepEqual(agentViewRows({ subagents: false }, 0).map(row => row.key), ['messageQueue', 'subagents']);
   assert.equal(agentViewRows({ agentsMoveSubagents: false }, 0)[2].checked, false);
 });
+
+test('AGENT-HANDOFF-01: the list shows the running ones open, then the groups that have entries, closed; with none running one line says what there is', async () => {
+  const { subagentList } = await import('./subagents-view.ts');
+  const row = (agentId: string, running: boolean, state?: 'unknown') => ({ agentId, description: agentId, running, at: 1, detail: '', ...(state ? { state } : {}) });
+  const view = subagentList([row('u', true, 'unknown'), row('f', false)]);
+  assert.deepEqual(view.running, []);
+  assert.deepEqual(view.groups.map(group => [group.key, group.label, group.rows.map(entry => entry.agentId)]), [['unknown', 'May still be running · 1', ['u']], ['finished', 'Finished · 1', ['f']]]);
+  assert.equal(view.summary, 'None running, 1 may still be running, 1 finished.');
+  assert.equal(subagentList([row('r', true), row('f', false)]).summary, undefined, 'something runs: its row says so');
+  assert.equal(subagentList([]).summary, 'No subagent is running.');
+});

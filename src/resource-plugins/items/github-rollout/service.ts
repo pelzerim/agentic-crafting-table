@@ -7,12 +7,13 @@ import { rolloutCardPips, rolloutIndicators } from './presentation.ts';
 import { githubRollout } from './definition.ts';
 import { stageRulesSetting } from './stages.ts';
 import type { StageRule } from './stages.ts';
-import { AutoDeploys, autoDeployArmed } from '../../../../packages/workspace-service/auto-deploy.ts';
+import { AUTO_DEPLOY_PACKAGE, AutoDeploys, autoDeployArmed, autoDeployFollowing } from '../../../../packages/workspace-service/auto-deploy.ts';
 import { AUTO_DEPLOY_OPERATION, AUTO_DEPLOY_PERSON_ONLY } from './auto-deploy.ts';
 
-/** Validation verdicts and recorded events drawn on the rollout's map card, and its phase pips read with these stage rules. */
+/** Validation verdicts, recorded events and an armed auto deploy following the rollout drawn on its map card, and its phase pips read with these stage rules. */
 export const rolloutPresentationWith = (stageRules: () => readonly StageRule[]): PresentationHooks => ({
-  indicators: (resource, snapshot, store) => rolloutIndicators(snapshot, store.rolloutValidations({ rolloutResourceId: resource.id }), store.rolloutEvents(resource.id), Date.now()),
+  indicators: (resource, snapshot, store, state) => rolloutIndicators(snapshot, store.rolloutValidations({ rolloutResourceId: resource.id }), store.rolloutEvents(resource.id), Date.now(),
+    autoDeployFollowing(store.pluginStorage(AUTO_DEPLOY_PACKAGE), state, resource.id)),
   pips: (resource, snapshot, store) => rolloutCardPips(snapshot, store.rolloutValidations({ rolloutResourceId: resource.id }), store.rolloutEvents(resource.id), stageRules()),
 });
 export const rolloutPresentation = rolloutPresentationWith(() => []);

@@ -1,4 +1,5 @@
 import { agentViewFeatures } from '../../../packages/core/settings.ts';
+import { groupSubagentRows } from '../../../packages/core/subagent-handoff.ts';
 import type { SubagentRow } from '../../../packages/core/subagent-handoff.ts';
 
 /** Whether the finished subagents' group is open after a key on its row: Enter and Space toggle it, Right opens and Left
@@ -40,4 +41,12 @@ export function agentViewRows(agentView: Partial<Record<AgentViewKey, boolean>> 
     { key: 'subagents' as const, label: 'Subagents', description: 'Move a subagent to the map as its own agent.', checked: features.subagents },
     ...(features.subagents ? [{ key: 'agentsMoveSubagents' as const, label: 'Agents may move their own subagents', description: 'Lets an agent do this through its tools, at most 3 an hour.', checked: features.agentsMoveSubagents, dependent: true }] : []),
   ];
+}
+
+/** A list of subagents as every place shows it: those known to run, open; the groups that have entries, closed; and, while
+ * none is known to run, one line that says what there is (the tooltip's words). */
+export function subagentList(rows: readonly SubagentRow[]) {
+  const { running, groups } = groupSubagentRows(rows), counts = subagentsTooltip(rows).replace(/^Subagents · /, '');
+  const summary = running.length ? undefined : rows.length ? `${counts.charAt(0).toUpperCase()}${counts.slice(1)}.` : 'No subagent is running.';
+  return { running, groups, ...(summary ? { summary } : {}) };
 }

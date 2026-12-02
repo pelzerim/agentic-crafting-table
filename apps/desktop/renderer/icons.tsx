@@ -25,7 +25,7 @@ const STATUS_GLYPHS: Record<string, GlyphName> = {
   'git-pull-request': 'git-pull-request', 'message-square': 'message', working: 'working', plus: 'plus', minus: 'minus',
   review: 'search', unlink: 'unlink', archive: 'archive', 'chevron-left': 'chevron-left', 'tier-board': 'tier-board',
   'tier-icon': 'tier-icon', 'tier-card': 'tier-card', open: 'open', external: 'external', remote: 'remote', 'on-box': 'on-box', 'box-cloud': 'box-cloud',
-  undermap: 'undermap', refresh: 'refresh', inbox: 'inbox', lock: 'lock', queue: 'queue-mark', 'send-next': 'send-next', gift: 'gift-small', snowflake: 'snowflake-small',
+  undermap: 'undermap', refresh: 'refresh', inbox: 'inbox', lock: 'lock', queue: 'queue-mark', 'send-next': 'send-next', gift: 'gift-small', snowflake: 'snowflake-small', auto: 'auto',
 };
 const VIEW_BOX: Record<GlyphSize, string> = { 8: '-.5 -.5 9 9', 12: '0 0 12 12' };
 

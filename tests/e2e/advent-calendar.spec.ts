@@ -59,7 +59,8 @@ test('on 3 December the rail slot opens door 3 into the sheet; earlier doors ope
   await launch('2026-12-03', async page => {
     const gift = page.getByRole('button', { name: 'Advent Calendar · door 3, 2 earlier doors closed' });
     await expect(gift).toHaveAttribute('title', 'Advent Calendar · door 3, 2 earlier doors closed');
-    await expect(page.locator('.advent-rail-slot .rail-seasonal-count')).toHaveText('2');
+    await expect(page.locator('.advent-rail-slot .rail-seasonal-count'), 'every closed door counts, today’s too').toHaveText('3');
+    expect(await page.locator('.advent-rail-slot .rail-seasonal-count').evaluate(mark => getComputedStyle(mark).backgroundColor), 'in the calendar’s red').toBe(await page.evaluate(() => { const probe = document.body.appendChild(document.createElement('i')); probe.style.background = 'var(--act-advent-red)'; const colour = getComputedStyle(probe).backgroundColor; probe.remove(); return colour; }));
     await expect(present(page)).toHaveAttribute('data-lid', 'closed');
     await gift.click();
     const sheet = page.getByRole('region', { name: 'Advent Calendar' }).or(page.locator('.advent-sheet'));
@@ -118,6 +119,36 @@ test('a click shows the sheet before the next task and marks the door opened wel
     await page.keyboard.press('Escape');
     await expect(page.locator('.advent-sheet')).toHaveCount(0);
     await expect(present(page)).toHaveAttribute('data-lid', 'closed');
+  });
+});
+
+test('the snow moves with the ground when the map is panned, and wraps around the window', async () => {
+  await launch('2026-12-02', async page => {
+    await page.getByRole('button', { name: /^Advent Calendar · door 2/ }).click();
+    await expect(page.locator('canvas.advent-snow')).toHaveCount(1);
+    await page.keyboard.press('Escape');
+    const flakes = () => page.locator('canvas.advent-snow').evaluate((canvas: HTMLCanvasElement) => {
+      const scale = devicePixelRatio || 1, width = Math.round(canvas.width / scale), height = Math.round(canvas.height / scale);
+      const pixels = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height).data;
+      const lit = (x: number, y: number) => x >= 0 && y >= 0 && x < width && y < height && pixels[(Math.round(y * scale) * canvas.width + Math.round(x * scale)) * 4 + 3] > 0;
+      const found: [number, number][] = [];
+      for (let y = 0; y < height; y += 2) for (let x = 0; x < width; x += 2) if (lit(x, y) && !lit(x - 2, y) && !lit(x, y - 2)) found.push([x, y]);
+      return { found, width, height };
+    });
+    await expect.poll(async () => (await flakes()).found.length).toBeGreaterThan(20);
+    const pane = (await page.locator('.react-flow__pane').boundingBox())!, from = { x: pane.x + 300, y: pane.y + 650 }, by = { x: 160, y: -90 };
+    const before = await flakes();
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(from.x + by.x, from.y + by.y, { steps: 4 });
+    const after = await flakes();
+    await page.mouse.up();
+    const near = (shift: { x: number; y: number }) => after.found.filter(([x, y]) => before.found.some(([oldX, oldY]) => {
+      const dx = ((x - oldX - shift.x) % (before.width + 4) + before.width + 4) % (before.width + 4), dy = ((y - oldY - shift.y) % (before.height + 4) + before.height + 4) % (before.height + 4);
+      return Math.min(dx, before.width + 4 - dx) <= 6 && Math.min(dy, before.height + 4 - dy) <= 12;
+    })).length / after.found.length;
+    expect(near(by), 'the flakes went with the ground').toBeGreaterThan(.8);
+    expect(near({ x: 0, y: 0 }), 'and did not stay on the window').toBeLessThan(.4);
   });
 });
 
@@ -245,7 +276,7 @@ for (const theme of ['dark', 'light'] as const) visualTest.describe(`screenshots
     visualTest.skip(!shots, 'ACT_ADVENT_SHOTS is not set');
     await mkdir(shots!, { recursive: true });
     const shot = writeShot(page, theme);
-    await expect(page.locator('.advent-rail-slot .rail-seasonal-count')).toHaveText('2');
+    await expect(page.locator('.advent-rail-slot .rail-seasonal-count')).toHaveText('3');
     await shot('calendar-1-rail-slot');
     await page.getByRole('button', { name: /^Advent Calendar · door 3/ }).click();
     await expect(page.locator('.advent-sheet')).toBeVisible();

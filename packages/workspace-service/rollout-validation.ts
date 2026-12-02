@@ -646,16 +646,20 @@ export class RolloutValidations {
     return typeof sessionId === 'string' && this.store.agentObservation(sessionId)?.event === 'Notification:idle_prompt';
   }
 
-  /** Since when the validation's agent has been idle without reporting, or undefined while it works. Claude at its idle prompt
-   * is idle since it got there, even across a restart; a question or permission prompt waits on the person. */
+  /** Since when the validation's agent has been idle without reporting, or undefined while it works. An agent that ended its turn
+   * with background work still running waits for that work and is not idle. Claude at its idle prompt is idle since it got there
+   * or since its background work ended, even across a restart; a question or permission prompt waits on the person. */
   private idleSince(state: WorkspaceState, validation: Validation & { idleSince?: number }, now: number) {
     const agent = findById(state.nodes, validation.agentNodeId);
     if (!agent || isOffMap(agent, state.nodes)) return validation.idleSince ?? now;
     if (agent.activity === 'working') return undefined;
+    const sessionId = findById(state.resources, agent.resourceId)?.data.sessionId, background = typeof sessionId === 'string' ? this.store.agentBackground(sessionId) : undefined;
+    if (background?.turnEnded && background.tasks.length) return undefined;
+    const backgroundSeenAt = Math.min(now, background?.observedAt ?? 0);
     if (agent.attention !== 'input') return validation.idleSince ?? now;
-    const sessionId = findById(state.resources, agent.resourceId)?.data.sessionId, last = typeof sessionId === 'string' ? this.store.agentObservation(sessionId) : undefined;
+    const last = typeof sessionId === 'string' ? this.store.agentObservation(sessionId) : undefined;
     if (last?.event !== 'Notification:idle_prompt') return undefined;
-    return validation.idleSince ?? Math.min(now, Math.max(last.observedAt, validation.updatedAt));
+    return validation.idleSince ?? Math.min(now, Math.max(last.observedAt, validation.updatedAt, backgroundSeenAt));
   }
 
   /** Stores a report. A report for an id nobody requested records that validation for the reporting agent (labelled unrequested)

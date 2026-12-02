@@ -74,6 +74,12 @@ test('QUEUE-01 … -11: queued messages are added and armed in the corner editor
     const editor = page.getByRole('dialog', { name: 'Queued messages for Claude' });
     await expect(editor).toBeVisible();
     await expect(editor.getByText('Nothing queued.', { exact: false })).toBeVisible();
+    // A right click closes the list and leaves the agent open.
+    await view.click({ button: 'right', position: { x: 40, y: 12 } });
+    await expect(editor).toHaveCount(0);
+    await expect(view).toBeVisible();
+    await corner.click();
+    await expect(editor).toBeVisible();
 
     // The agent works: a turn is open. Two armed messages wait for it to end.
     await type('work\r');

@@ -17,12 +17,24 @@ import type { ChipTone } from '../../view-header.ts';
 const time = (value?: string | null) => { const parsed = Date.parse(value ?? ''); return Number.isFinite(parsed) ? parsed : undefined; };
 const agentName = (validation: Validation) => validation.agent.provider ? validation.agent.provider[0].toUpperCase() + validation.agent.provider.slice(1) : validation.agent.title.split(/\s+·\s+/)[0];
 
+/** The cue of a rollout or pull request an armed auto deploy follows. */
+export const AUTO_DEPLOY_CUE: ResourceIndicator = { id: 'auto-deploy', label: 'Auto deploy', icon: 'auto', tone: 'blue', showLabel: true };
 /** Map card cues: the state, a jobs summary, then one line that
  * names a verdict needing you, else a validation under way with its last report and
  * current step (amber once it went quiet), else the running jobs with elapsed time,
  * else a passed validation. At most three, leaving room for the paused cue.
- * A queued rollout with runs ahead shows only the queue label. */
-export function rolloutIndicators(snapshot: ResourceSnapshot, validations: readonly Validation[], events: readonly RolloutEvent[], now: number): ResourceIndicator[] | undefined {
+ * A queued rollout with runs ahead shows only the queue label.
+ * `autoDeploying`, an armed auto deploy follows the rollout: Auto deploy takes the place of Waiting approval, since it
+ * approves that gate itself or reports a gate it cannot approve, and otherwise the place of the jobs summary. */
+export function rolloutIndicators(snapshot: ResourceSnapshot, validations: readonly Validation[], events: readonly RolloutEvent[], now: number, autoDeploying = false): ResourceIndicator[] | undefined {
+  const cues = stateIndicators(snapshot, validations, events, now);
+  if (!autoDeploying || !cues) return cues;
+  const at = cues.findIndex(cue => cue.id === 'rollout-state' && (snapshot.detail as { state?: string } | undefined)?.state === 'approval');
+  if (at >= 0) return cues.with(at, AUTO_DEPLOY_CUE);
+  const jobs = cues.findIndex(cue => cue.id === 'rollout-jobs');
+  return jobs >= 0 ? cues.with(jobs, AUTO_DEPLOY_CUE) : [...cues.slice(0, 2), AUTO_DEPLOY_CUE];
+}
+function stateIndicators(snapshot: ResourceSnapshot, validations: readonly Validation[], events: readonly RolloutEvent[], now: number): ResourceIndicator[] | undefined {
   const state = snapshot.indicators?.find(cue => cue.id === 'rollout-state'), observation = snapshot.detail as unknown as (RolloutObservation & { state?: string }) | undefined;
   if (!state || !observation?.run) return snapshot.indicators;
   if (observation.state === 'queued' && observation.queue?.ahead.length) return [{ ...state, label: queueLabel(observation.queue), showLabel: true }];

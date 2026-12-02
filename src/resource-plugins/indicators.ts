@@ -3,7 +3,7 @@ import * as z from 'zod/v4';
 /** Provider-neutral saved cues. The renderer supplies every icon and color. */
 export const indicatorsSchema = z.array(z.object({
   id: z.string().min(1).max(80), label: z.string().min(1).max(120),
-  icon: z.enum(['check', 'message-square', 'git-pull-request', 'git-merge', 'x', 'clock', 'alert-triangle']),
+  icon: z.enum(['check', 'message-square', 'git-pull-request', 'git-merge', 'x', 'clock', 'alert-triangle', 'auto']),
   tone: z.enum(['neutral', 'green', 'blue', 'amber', 'violet', 'red']),
   showLabel: z.boolean().optional(),
   /** Provider-neutral progress for far-zoom summaries: ready to ship, failing, or finished. */

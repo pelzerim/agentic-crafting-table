@@ -21,6 +21,7 @@ import { blockerList, blockerName, blockingState } from '../../../src/graph/bloc
 import './blocking.css';
 import { attentionAge, attentionCountText, attentionDetails, attentionLabel, attentionTierInfo, countsAsNeedsMe, memberAttentionCounts, nodeAttention, sessionLost } from '../../../src/graph/attention.ts';
 import { useNow } from './use-now.ts';
+import { closeTopmostOnRightClick } from './right-click-dismissal.ts';
 import { crackLabel, crackLevel, crackPaths } from './session-cracks.ts';
 import { cardReference } from '../../../src/graph/reference.ts';
 import type { AttentionCounting, AttentionCounts, AttentionTier } from '../../../src/graph/attention.ts';
@@ -775,6 +776,7 @@ function MapCanvas(props: ProjectMapProps) {
     // Capture before native terminal handlers or map menus: secondary click is navigation here.
     const returnToProject = (event: MouseEvent) => {
       event.preventDefault(); event.stopPropagation();
+      if (closeTopmostOnRightClick()) return;
       if (!keepsOpen(event.target)) back();
     };
     window.addEventListener('contextmenu', returnToProject, true);

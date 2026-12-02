@@ -175,9 +175,11 @@ test('AGENT-HANDOFF-01: a subagent type limits its tools unless it is general-pu
 test('AGENT-HANDOFF-01: the list is the running subagents, then one group of the finished ones; none of the 12 rows is lost', async () => {
   const { groupSubagentRows } = await import('./subagent-handoff.ts');
   const row = (agentId: string, running: boolean) => ({ agentId, description: agentId, running, at: 1, detail: running ? 'running' : 'finished 10:00' });
-  assert.deepEqual(groupSubagentRows([row('a', true), row('b', false), row('c', false)]), { running: [row('a', true)], finished: { label: 'Finished · 2', rows: [row('b', false), row('c', false)] } });
-  assert.deepEqual(groupSubagentRows([row('a', true)]), { running: [row('a', true)] });
-  assert.deepEqual(groupSubagentRows([row('b', false)]), { running: [], finished: { label: 'Finished · 1', rows: [row('b', false)] } });
+  const unknown = { ...row('u', true), state: 'unknown' as const };
+  assert.deepEqual(groupSubagentRows([row('a', true), unknown, row('b', false), row('c', false)]), { running: [row('a', true)], groups: [
+    { key: 'unknown', label: 'May still be running · 1', rows: [unknown] }, { key: 'finished', label: 'Finished · 2', rows: [row('b', false), row('c', false)] }] });
+  assert.deepEqual(groupSubagentRows([row('a', true)]), { running: [row('a', true)], groups: [] }, 'a group with no entries is not there');
+  assert.deepEqual(groupSubagentRows([row('b', false)]), { running: [], groups: [{ key: 'finished', label: 'Finished · 1', rows: [row('b', false)] }] });
 });
 
 test('AGENT-HANDOFF-01: a parent’s mode is the stricter of its launch settings and the mode it was started with', async () => {

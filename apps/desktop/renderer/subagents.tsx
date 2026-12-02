@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
+import { useCloseOnRightClick } from './right-click-dismissal.ts';
 import type { RefObject } from 'react';
-import { groupSubagentRows, subagentsButton } from '../../../packages/core/subagent-handoff.ts';
-import { finishedGroupKey, moveButton, subagentsTooltip } from './subagents-view.ts';
+import { subagentsButton } from '../../../packages/core/subagent-handoff.ts';
+import { finishedGroupKey, moveButton, subagentList, subagentsTooltip } from './subagents-view.ts';
 import { GutterTip } from './gutter-tip.tsx';
 import type { SubagentRow } from '../../../packages/core/subagent-handoff.ts';
 import type { NativeTerminalOptions } from '../../../src/resource-plugins/types.ts';
@@ -43,21 +44,19 @@ export function SubagentsButton({ rows, open, toggle, button }: { rows: readonly
   </button></GutterTip>;
 }
 
-/** The list the button opens, anchored to it and growing upward: one row per running subagent with Move to the map, then the
- * finished ones under one row, “Finished · N”, closed each time the list opens. */
+/** The list the button opens, anchored to it and growing upward: one row per subagent known to run, with Move to the map,
+ * then one closed row per group that has entries (“May still be running · N”, “Finished · N”), closed each time the list
+ * opens; with none known to run, one line above them says what there is. */
 export function SubagentsPopover({ rows, name, left, move, close, moving }: { rows: readonly SubagentRow[]; name: string; left: number; move(agentId: string): void; close(): void; moving?: string }) {
-  const list = useRef<HTMLOListElement>(null), [finishedOpen, setFinishedOpen] = useState(false), { running, finished } = groupSubagentRows(rows);
+  const list = useRef<HTMLOListElement>(null), [open, setOpen] = useState<ReadonlySet<string>>(new Set()), view = subagentList(rows);
   useEffect(() => { list.current?.querySelector('button')?.focus(); }, []);
+  useCloseOnRightClick(close);
+  const toggle = (key: string, shown: boolean) => setOpen(current => { const next = new Set(current); if (shown) next.add(key); else next.delete(key); return next; });
   const subagentRow = (row: SubagentRow) => { const button = moveButton(row.agentId, moving); return <li key={row.agentId} className="subagents-row" data-running={row.running || undefined}>
     <span className="subagents-description" title={row.description}>{row.description}</span>
     <span className="subagents-detail">{row.detail}</span>
     <button type="button" className="agent-messages-action" disabled={button.disabled} aria-busy={button.busy || undefined} onClick={() => move(row.agentId)}>{button.label}</button>
   </li>; };
-  const finishedRow = finished && <li key="finished" className="subagents-finished">
-    <button type="button" aria-expanded={finishedOpen} onClick={() => setFinishedOpen(!finishedOpen)}
-      onKeyDown={event => { const next = finishedGroupKey(finishedOpen, event.key); if (next !== undefined && event.key.startsWith('Arrow')) { event.preventDefault(); setFinishedOpen(next); } }}>
-      <PixelGlyph name={finishedOpen ? 'chevron' : 'chevron-right'} />{finished.label}</button>
-  </li>;
   return <div className="subagents-popover" role="dialog" aria-label={`Subagents of ${name}`} data-shortcuts="off" data-owns-escape style={{ left }}
     onKeyDown={event => { event.stopPropagation(); if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); close(); } }}>
     <div className="agent-messages-head">
@@ -65,10 +64,14 @@ export function SubagentsPopover({ rows, name, left, move, close, moving }: { ro
       <button type="button" className="agent-messages-icon" aria-label="Close subagents" title="Close" onClick={close}><PixelGlyph name="close" /></button>
     </div>
     <ol className="subagents-list" ref={list}>
-      {!running.length && <li className="agent-messages-empty">No subagent is running.</li>}
-      {running.map(subagentRow)}
-      {finishedRow}
-      {finished && finishedOpen && finished.rows.map(subagentRow)}
+      {view.summary && <li className="agent-messages-empty">{view.summary}</li>}
+      {view.running.map(subagentRow)}
+      {view.groups.map(group => { const shown = open.has(group.key); return <Fragment key={group.key}>
+        <li className="subagents-finished"><button type="button" aria-expanded={shown} onClick={() => toggle(group.key, !shown)}
+          onKeyDown={event => { const next = finishedGroupKey(shown, event.key); if (next !== undefined && event.key.startsWith('Arrow')) { event.preventDefault(); toggle(group.key, next); } }}>
+          <PixelGlyph name={shown ? 'chevron' : 'chevron-right'} />{group.label}</button></li>
+        {shown && group.rows.map(subagentRow)}
+      </Fragment>; })}
     </ol>
   </div>;
 }

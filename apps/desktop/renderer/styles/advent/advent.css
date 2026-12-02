@@ -493,3 +493,8 @@
   translate: calc(var(--sprite-width,14px) + 2px) 6px;
   scale: 1 -1;
 }
+
+.advent-rail-slot .rail-seasonal-count {
+  color: var(--act-advent-snow-hi);
+  background: var(--act-advent-red);
+}

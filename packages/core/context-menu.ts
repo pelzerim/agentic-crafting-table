@@ -12,7 +12,7 @@ import { groupSubagentRows } from './subagent-handoff.ts';
 import type { SubagentRow } from './subagent-handoff.ts';
 
 export type MenuScope = 'board' | 'neighborhood' | 'item' | 'project' | 'link';
-export type MenuActionId = 'open' | 'connect' | 'new-item' | 'new-project' | 'archive-browser' | 'edit' | 'complete' | 'reopen' | 'archive' | 'below' | 'surface' | 'remove-link' | 'make-blocking' | 'make-normal' | 'reverse-link' | 'open-web' | 'copy-url' | 'add-todo' | 'remove-todo' | 'auto-title' | 'move-plot' | 'plot-new' | 'plot-unpin' | `plot-pin:${string}` | 'plot-select' | 'plot-rename' | 'plot-auto' | 'plot-color' | 'plot-color-auto' | 'plot-hide' | 'plot-leave' | 'plot-below' | 'plot-lock' | `plot-merge:${string}` | 'project-into' | `project-into:${string}` | 'delete' | 'delete-cancel' | 'delete-confirm' | 'plots-toggle' | 'plots-unhide' | 'send-project' | 'context-show' | 'context-hide' | 'context-add' | 'context-clear' | 'archive-stale' | 'mute' | 'unmute' | 'settings' | 'size-default' | 'standup-report' | 'tidy' | 'show-hidden' | 'hide-item' | 'coffee' | 'subagents' | `subagent:${string}` | 'subagents-finished' | 'menu-back' | 'advent-menu' | 'advent-open' | `advent:${string}` | `send:${string}` | `convert:${string}` | `plugin:${string}` | `field:${string}`;
+export type MenuActionId = 'open' | 'connect' | 'new-item' | 'new-project' | 'archive-browser' | 'edit' | 'complete' | 'reopen' | 'archive' | 'below' | 'surface' | 'remove-link' | 'make-blocking' | 'make-normal' | 'reverse-link' | 'open-web' | 'copy-url' | 'add-todo' | 'remove-todo' | 'auto-title' | 'move-plot' | 'plot-new' | 'plot-unpin' | `plot-pin:${string}` | 'plot-select' | 'plot-rename' | 'plot-auto' | 'plot-color' | 'plot-color-auto' | 'plot-hide' | 'plot-leave' | 'plot-below' | 'plot-lock' | `plot-merge:${string}` | 'project-into' | `project-into:${string}` | 'delete' | 'delete-cancel' | 'delete-confirm' | 'plots-toggle' | 'plots-unhide' | 'send-project' | 'context-show' | 'context-hide' | 'context-add' | 'context-clear' | 'archive-stale' | 'mute' | 'unmute' | 'settings' | 'size-default' | 'standup-report' | 'tidy' | 'show-hidden' | 'hide-item' | 'coffee' | 'subagents' | `subagent:${string}` | 'subagents-finished' | 'subagents-unknown' | 'menu-back' | 'advent-menu' | 'advent-open' | `advent:${string}` | `send:${string}` | `convert:${string}` | `plugin:${string}` | `field:${string}`;
 /** One choice of a row: `swatch` is the colour it is drawn in. */
 export interface MenuRowChoice { value: string; label: string; swatch?: string; checked: boolean }
 /** `remote` marks actions that write to a provider (drawn with a remote glyph). An action with a `row` is a labelled
@@ -208,12 +208,14 @@ export function coffeeMenuAction(agent: CoffeeAgent | undefined, now: number): M
 }
 
 const SUBAGENTS_ENTRY = { id: 'subagents', label: 'Move a subagent to the map' } as const satisfies MenuAction;
-/** Move a subagent to the map (AGENT-HANDOFF-01): one row per running subagent, its description and “running”, then
- * “Finished · N”, which shows the finished ones in its place with when each finished. Not offered without subagents. */
+/** Move a subagent to the map (AGENT-HANDOFF-01) in the item menu: one row per running subagent, its description and “running”,
+ * then “Finished · N” showing its subagents in its place. Those that may still be running are left to the Session menu and the
+ * view's list. Not offered when nothing is left to show. */
 export function subagentsMenuAction(rows: readonly SubagentRow[]): MenuAction | undefined {
-  if (!rows.length) return undefined;
-  const entry = (row: SubagentRow): MenuAction => ({ id: `subagent:${row.agentId}`, label: `${row.description} · ${row.detail}` }), { running, finished } = groupSubagentRows(rows);
-  return { ...SUBAGENTS_ENTRY, children: [...running.map(entry), ...(finished ? [{ id: 'subagents-finished' as const, label: finished.label, inPlace: finished.rows.map(entry) }] : [])] };
+  const entry = (row: SubagentRow): MenuAction => ({ id: `subagent:${row.agentId}`, label: `${row.description} · ${row.detail}` }), { running, groups } = groupSubagentRows(rows);
+  const shown = groups.filter(group => group.key !== 'unknown');
+  if (!running.length && !shown.length) return undefined;
+  return { ...SUBAGENTS_ENTRY, children: [...running.map(entry), ...shown.map(group => ({ id: `subagents-${group.key}` as const, label: group.label, inPlace: group.rows.map(entry) }))] };
 }
 
 /** A type that names its own way off the map (`archiveLabel`, such as Remove sled) gets it as the menu's last entry; it

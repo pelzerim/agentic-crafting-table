@@ -17,7 +17,7 @@ import type { SessionCoordinator } from './sessions.ts';
 import { rolloutDiscoveryKey } from '../provider-runtime/github-status.ts';
 import type { RolloutObservation } from '../provider-runtime/github-rollout.ts';
 import type { PullMergeReadiness } from '../provider-runtime/github.ts';
-import { AutoDeploys, AUTO_DEPLOY_COLLECTION, autoDeployArmed, validationRequestFailure } from './auto-deploy.ts';
+import { AutoDeploys, AUTO_DEPLOY_COLLECTION, autoDeployArmed, autoDeployFollowing, validationRequestFailure } from './auto-deploy.ts';
 import { armRecord, AUTO_DEPLOY_OPERATION, AUTO_DEPLOY_PERSON_ONLY, AUTO_DEPLOY_SETTINGS_VIEW } from '../../src/resource-plugins/items/github-rollout/auto-deploy.ts';
 import type { AutoDeploySettings as Settings } from '../../src/resource-plugins/items/github-rollout/auto-deploy.ts';
 import { windowOnlyCall } from '../plugin-sdk/host.ts';
@@ -44,6 +44,8 @@ async function fixture(options: { starter?: boolean; tagging?: boolean; director
   const readiness: PullMergeReadiness = { pullRequestId: 'PR_node42', number: 42, title: 'Batch exports', lifecycle: 'open', head, base: 'main', mergeStateStatus: 'CLEAN', reviewDecision: 'APPROVED', checks: 'passing', queued: false, queueEnabled: false, mergeWhenReady: false, method: 'SQUASH' };
   const github = { readiness, failing: [] as string[], observation: undefined as RolloutObservation | undefined, outcomes: {} as Record<string, Outcome>, reads: 0,
     writes: [] as { nodeId: string; actionId: string; input: JsonObject }[], approvable: '', merged: false };
+  /** Items whose map cues were recomputed from the saved read. */
+  const repainted: string[] = [];
   const resources = {
     async cached(nodeId: string) {
       if (nodeId === 'pr') return { detail: { pull: { title: github.readiness.title, state: github.merged ? 'closed' : 'open', merged: github.merged, draft: github.readiness.lifecycle === 'draft', base: { ref: 'main' }, head: { ref: 'feature/exports', sha: github.readiness.head } }, ...(github.failing.length ? { failingChecks: github.failing } : {}) } };
@@ -67,7 +69,7 @@ async function fixture(options: { starter?: boolean; tagging?: boolean; director
       store.transitionJob(job.id, 'running', 'succeeded', { result: {} });
       return {};
     },
-    async writing() {}, async refreshPresentation() {},
+    async writing() {}, async refreshPresentation(nodeId?: string) { repainted.push(nodeId ?? 'all'); },
   } as unknown as ResourceCoordinator;
   const triggers: { nodeId: string; input: JsonObject }[] = [];
   const verdicts: { label: string; state: string; verdict?: string; resolvedBy?: string }[] = [], earlier = options.validated ?? [];
@@ -121,7 +123,7 @@ async function fixture(options: { starter?: boolean; tagging?: boolean; director
   const gate = (id: number, name: string) => ({ environment: { id, name }, wait_timer: 0, current_user_can_approve: true, reviewers: [{ type: 'User' }] });
   const pass = async (minutes = 1) => { now += minutes * 60_000; await deploys.reconcile(); };
   const attention = async (nodeId = 'pr') => (await control.read()).nodes.find(node => node.id === nodeId)?.attentionSources?.['auto-deploy'] ?? null;
-  return { directory, store, control, deploys, github, review, triggers, verdicts, events, launches, prompts, run, arm, record, discover, job, gate, pass, attention, apply, failTriggers: (message: string) => { triggerFailure = message; }, setNow: (value: number) => { now = value; } };
+  return { directory, store, control, deploys, github, review, repainted, triggers, verdicts, events, launches, prompts, run, arm, record, discover, job, gate, pass, attention, apply, failTriggers: (message: string) => { triggerFailure = message; }, setNow: (value: number) => { now = value; } };
 }
 
 test('arming from the menu opens the settings window, which says what will happen; arming is idempotent, and Stop ends it before the next step', async () => {
@@ -509,6 +511,37 @@ test('a merged pull request offers auto deploy of the running rollout its merge 
   f.github.approvable = '7';
   await f.pass();
   assert.deepEqual(f.github.writes.map(write => write.actionId), ['rollout.approve'], 'no tag and no merge on a merged pull request');
+});
+
+test('autoDeployFollowing names the rollouts an armed auto deploy follows, and arming or stopping repaints the pull request and those rollouts at once', async () => {
+  const f = await fixture({ tagging: false });
+  f.github.merged = true; f.github.readiness.lifecycle = 'merged';
+  await midRollout(f);
+  await f.apply([
+    { type: 'item.add', id: 'rollout-2', resourceId: 'rollout-2-r', pluginId: 'github.rollout', title: 'Workers / Release', projectId: 'web', position: { x: 600, y: 400 }, data: { owner: 'acme', repo: 'app', runId: 102 } },
+    { type: 'link.save', link: { id: discoveredLinkId('pr-r', rolloutDiscoveryKey(102)), sourceId: 'pr', targetId: 'rollout-2', kind: 'reference', label: '' } }]);
+  const following = async () => { const state = await f.control.read(); return ['rollout-r', 'rollout-2-r', 'pr-r'].map(id => autoDeployFollowing(f.store.pluginStorage('github.rollout'), state, id)); };
+  assert.deepEqual(await following(), [false, false, false]);
+  await f.run({ operation: 'set', value: 'arm', from: 'here', catchUp: 'validate', sourceResourceId: 'rollout-r', requestId: randomUUID() }, 'rollout');
+  assert.deepEqual(await following(), [true, false, false], 'a rollout the takeover did not name is not followed');
+  assert.deepEqual(f.repainted.splice(0).sort(), ['pr', 'rollout']);
+  await f.run({ operation: 'set', value: 'stop', sourceResourceId: 'rollout-r', requestId: randomUUID() }, 'rollout');
+  assert.deepEqual(await following(), [false, false, false]);
+  assert.deepEqual(f.repainted.splice(0).sort(), ['pr', 'rollout']);
+});
+
+test('a rollout\'s own auto deploy follows it while armed, and a halt repaints it', async () => {
+  const f = await fixture({ tagging: false });
+  await midRollout(f, false);
+  const following = async () => autoDeployFollowing(f.store.pluginStorage('github.rollout'), await f.control.read(), 'rollout-r');
+  await f.run({ operation: 'set', value: 'arm', from: 'here', catchUp: 'validate', sourceResourceId: 'rollout-r', requestId: randomUUID() }, 'rollout');
+  assert.equal(await following(), true);
+  f.repainted.splice(0);
+  await f.discover([], [f.job(1, 'build'), f.job(2, 'deploy-preview / ship', 'completed', 'failure')], 'completed', 'failure', false);
+  await f.pass();
+  assert.equal((f.store.pluginStorage('github.rollout').get(AUTO_DEPLOY_COLLECTION, 'rollout-r')?.value as unknown as AutoDeployRecord).state, 'halted');
+  assert.equal(await following(), false);
+  assert.deepEqual(f.repainted, ['rollout']);
 });
 
 test('autoDeployArmed reads the stored record: only an armed one counts', () => {

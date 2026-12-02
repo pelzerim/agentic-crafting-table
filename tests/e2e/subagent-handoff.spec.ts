@@ -51,7 +51,7 @@ test('AGENT-HANDOFF-01: a finished subagent of the scripted agent moves to the m
     const agents = () => page.evaluate(async () => { const { state } = await window.craftingTable.workspaceRead(); return state.nodes.filter(node => state.resources.some(resource => resource.id === node.resourceId && resource.pluginId === 'agent.session')).map(node => node.title); });
 
     // The view: the gutter button counts no known running subagent; its tooltip names the one that may still run and the
-    // finished one; its popover lists the first as a row and the second under Finished · 1.
+    // finished one; its popover says so in one line and keeps each under its own closed group.
     await page.locator(`[data-item-id="${nodeId}"]`).first().click();
     const view = page.locator(`[data-expanded-item-id="${nodeId}"]`);
     await expect(view).toBeVisible();
@@ -62,9 +62,10 @@ test('AGENT-HANDOFF-01: a finished subagent of the scripted agent moves to the m
     await expect(button).not.toHaveAttribute('title');
     await button.click();
     const popover = page.getByRole('dialog', { name: 'Subagents of Claude' });
-    await expect(popover.getByText('Quiet work')).toBeVisible();
-    await expect(popover.getByText('may still be running')).toBeVisible();
-    await expect(popover.getByText('No subagent is running.')).toHaveCount(0);
+    await expect(popover.getByText('None running, 1 may still be running, 1 finished.')).toBeVisible();
+    await expect(popover.getByText('Quiet work')).toHaveCount(0);
+    const mayRun = popover.getByRole('button', { name: 'May still be running · 1' });
+    await expect(mayRun).toHaveAttribute('aria-expanded', 'false');
     const finished = popover.getByRole('button', { name: 'Finished · 1' });
     await expect(finished).toHaveAttribute('aria-expanded', 'false');
     await expect(popover.getByText('Find the callers')).toHaveCount(0);
@@ -73,12 +74,19 @@ test('AGENT-HANDOFF-01: a finished subagent of the scripted agent moves to the m
     await expect(popover.getByText(/^finished \d\d:\d\d$/)).toBeVisible();
     await finished.press('ArrowLeft');
     await expect(popover.getByText('Find the callers')).toHaveCount(0);
-    await page.keyboard.press('Escape');
+    // The one that may still run shows once its group is opened, and moves from there.
+    await mayRun.click();
+    await expect(popover.getByText('Quiet work')).toBeVisible();
+    await expect(popover.getByText('may still be running', { exact: true })).toBeVisible();
+    await popover.getByRole('button', { name: 'Move to the map' }).click();
+    await expect.poll(async () => (await agents()).filter(title => title === 'Quiet work').length, { timeout: 25_000 }).toBe(2);
     await expect(popover).toHaveCount(0);
     // The Session menu lists it under its entry.
     await page.getByRole('button', { name: 'Agent session menu' }).click();
     await page.getByRole('menuitem', { name: 'Move a subagent to the map' }).click();
-    await expect(page.getByRole('group', { name: 'Move a subagent to the map' }).getByRole('menuitem', { name: /Quiet work.*may still be running/ })).toBeVisible();
+    await expect(page.getByRole('group', { name: 'Move a subagent to the map' }).getByRole('menuitem', { name: /Quiet work/ })).toHaveCount(0);
+    await page.getByRole('group', { name: 'Move a subagent to the map' }).getByRole('menuitem', { name: 'May still be running · 1' }).click();
+    await expect(page.getByRole('group', { name: 'May still be running · 1' }).getByRole('menuitem', { name: /Quiet work.*may still be running/ })).toBeVisible();
     await page.getByRole('group', { name: 'Move a subagent to the map' }).getByRole('menuitem', { name: 'Finished · 1' }).click();
     await expect(page.getByRole('group', { name: 'Finished · 1' }).getByRole('menuitem', { name: /Find the callers/ })).toBeVisible();
     await page.keyboard.press('Escape');
@@ -89,7 +97,9 @@ test('AGENT-HANDOFF-01: a finished subagent of the scripted agent moves to the m
     // armed, and is typed into it as it waits at its prompt. The scripted agent logs every byte its terminal receives.
     await page.locator(`.react-flow__node[data-id="${nodeId}"]`).click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Move a subagent to the map' }).hover();
-    await expect(page.getByRole('menuitem', { name: 'Quiet work · may still be running' })).toBeVisible();
+    await expect(page.getByRole('menuitem', { name: 'Finished · 1' })).toBeVisible();
+    await expect(page.getByRole('menuitem', { name: 'May still be running · 1' })).toHaveCount(0);
+    await expect(page.getByRole('menuitem', { name: 'Quiet work · may still be running' })).toHaveCount(0);
     await page.getByRole('menuitem', { name: 'Finished · 1' }).click();
     await expect(page.getByRole('menuitem', { name: 'Back' })).toBeVisible();
     await page.getByRole('menuitem', { name: /^Find the callers · finished \d\d:\d\d$/ }).click();

@@ -1607,8 +1607,8 @@ unless it pins a day with `ACT_TEST_ADVENT_DATE=YYYY-MM-DD`, so screenshots do n
 
 **ADVENT-03 — The calendar on screen.** As ADVENT-C1 … C5 in [the Advent calendar document](advent-calendar.md): while the
 calendar is on and in season, the tool rail ends in one more slot, after Settings and without a number key, holding a closed
-16×16 pixel present with the latest closed door's number (none once every door is open) and a neutral count mark for the
-earlier doors still closed; its tooltip reads `Advent Calendar · door n[, m earlier doors closed]`. A click opens the door and at
+16×16 pixel present with the latest closed door's number (none once every door is open) and a count mark in
+`--act-advent-red` with every door up to today that is still closed, today's too (none once all are open); its tooltip reads `Advent Calendar · door n[, m earlier doors closed]`. A click opens the door and at
 once shows the calendar sheet beside the rail (the 24 doors, the selected gift with On / Turn off / Settings or Start / Later, and
 the earlier doors still closed). The lid follows the sheet: it lifts in four steps over 0.7 s as the sheet opens, from the
 slot or the map menu, stays up while it shows, and comes down when it closes. The slot shows wherever the rail does, also on the Undermap and while an item is open, and docks with it. Only
@@ -1648,7 +1648,9 @@ it. An ended or idle mark has no animal and no hat. No change to layout, hit are
 **ADVENT-08 — Day 2, Snow.** Square 2 or 4 px flakes in `--act-advent-flake` fall over the ground and the links, behind the
 cards: about one flake per 9,000 square pixels of map view, at most 200, 10–22 px a second with a slight sway, at most 30
 frames a second. One canvas in the map's viewport between the links and the cards (React Flow's edge label layer), kept over
-the visible map; project titles, plot signs and cards stay above it; no layout, no pointer. None on
+the visible map; project titles, plot signs and cards stay above it; no layout, no pointer. A pan carries the flakes with
+the ground, drawn again in the frame of the pan, and a flake that leaves one side of the window comes back on the
+opposite side; a zoom leaves them where they are on the window. None on
 the Undermap, while an item is open or while the window is hidden; under reduced motion a few big flakes lie still.
 
 **ADVENT-D03 — Day 3, Christmas tree.** As in [the Advent calendar document](advent-calendar.md): an item type
@@ -2843,11 +2845,14 @@ it are under “Where the person finds it”.
 - **Where the person finds it.** The item menu of a Claude agent on the map (after Give it a
   coffee) and the Session menu of its opened view offer **Move a subagent to the map**, with a
   submenu (in the Session menu, rows below the entry) of its subagents, at most 12: those
-  running, newest first, each an entry of its own, then one entry “Finished · N” for those
-  that finished. The item menu's component has one submenu level, so picking “Finished · N”
-  shows the finished ones in the submenu's place behind a Back entry (Right opens, Left goes
-  back), as its confirmation steps replace an entry; the Session menu opens them as rows below
-  that entry. Each row is the subagent's
+  known to run, newest first, each an entry of its own, then one entry “May still be running ·
+  N” for those that may still be running and one entry “Finished · N” for those that finished;
+  a group with no entries is not shown. The item menu leaves out those that may still be
+  running (they stay in the Session menu and the view's list), and does not offer the entry
+  when nothing else is left. The item menu's component has one submenu level, so
+  picking a group shows its subagents in the submenu's place behind a Back entry (Right opens,
+  Left goes back), as its confirmation steps replace an entry; the Session menu opens them as
+  rows below that entry. Each row is the subagent's
   description cut at 60 characters and “running” or “finished <time>” (the time of day; the
   date too for an earlier day). The item menu reads the list before it opens (waiting at most
   0.8 s, then opening without the entry), so the entry never appears in an open menu. The
@@ -2855,14 +2860,17 @@ it are under “Where the person finds it”.
   `subagent-out`, a figure stepping out of a box, and how many subagents run, dim while none
   does; its name is “Subagents: N running”, its tooltip “Move a subagent to the map”. It opens a
   popover anchored to it in the queue popover's pattern (non-modal, growing upward, Escape
-  closes it and not the view, one of the two open at a time) with the running subagents as
-  rows, each with **Move to the map**, and below them one row “Finished · N”, closed each time
-  the popover opens, which opens on a click, Enter, Space or Right and closes on Left or a
-  second click to show the finished ones with their times and the same button. With none
-  running, the line “No subagent is running.” stands above that row. The MCP tool
+  closes it and not the view, as does a right click anywhere while it is open, which closes
+  the popover of either button and leaves the view open, whatever the terminal's right-click
+  setting; the next right click is the view's again; one of the two open at a time) with the subagents known to run
+  as rows, each with **Move to the map**, and below them one row per group that has entries,
+  “May still be running · N” and “Finished · N”, each closed every time the popover or menu
+  opens (neither remembers its state), opening on a click, Enter, Space or Right and closing on
+  Left or a second click to show its subagents as they are, with the same button. With none
+  known to run, one line above the groups says what there is in the tooltip's words (“None
+  running, 1 may still be running, 1 finished.”), or “No subagent is running.” without any. The MCP tool
   `workspace_subagents` still lists both, each marked running or finished. Without subagents the menu entries are not shown; the gutter
-  button stays, dimmed, while the feature is on (QUEUE-02), and its popover then says “No
-  subagent is running.” The button's number and its name (“Subagents: 1 running”) count only the
+  button stays, dimmed, while the feature is on (QUEUE-02). The button's number and its name (“Subagents: 1 running”) count only the
   subagents known to run; its tooltip also names those that may still be running and, while
   none is known to run, the finished ones: “Subagents · 1 running”, “Subagents · 1 running, 1
   may still be running”, “Subagents · none running, 1 may still be running, 2 finished” or
@@ -5253,7 +5261,9 @@ running validation whose agent stays idle for two minutes without a final report
 becomes **No report**. Idle includes Claude sitting at its idle prompt (“Agent
 waiting”), counted from when it got there, so a validation abandoned before a restart
 ends on the first pass after it; a question or permission prompt waits on
-the person and does not count. A validation that hears nothing from its agent for
+the person and does not count. An agent that ended its turn with background work still
+running (a command it waits on, a subagent) is waiting for that work and is not idle; the
+two minutes count from when that work ended. A validation that hears nothing from its agent for
 15 minutes (no report since it was requested, the last report or Ask to report) also
 becomes No report, whatever the agent seems to be doing, since agents report progress
 at least every 2 minutes; at the speed it was requested with that silence is 6 minutes for
@@ -5296,7 +5306,8 @@ open; a toggled row keeps its state across refreshes while the view is open. The
 request asks agents for a one-sentence lead in the summary, observations of one or two
 sentences with details as bullet lines, and comparisons in labelled metrics. The rollout map card shows the state and a jobs summary, then a
 verdict that needs you, else a validation under way, else the running jobs with elapsed
-time, else a passed validation. Reuse the plugin/account/cache/command infrastructure for UI and MCP.
+time, else a passed validation. While an armed auto deploy follows the rollout, **Auto deploy**
+takes the place of **Waiting approval**, or else of the jobs summary (PR-AUTO-DEPLOY, On the map). Reuse the plugin/account/cache/command infrastructure for UI and MCP.
 
 **Validation liveness.** A validation under way (requested or running, not
 stale or resolved) shows when its lead last reported and its current step: the first
@@ -5902,6 +5913,20 @@ concerns or failure, a failed rollout, a halt and done still alert. Stop ends it
 Needs me; so does taking the pull request out of the merge queue after auto deploy queued it,
 which counts as a person stopping it, and requeueing it by hand does not arm it again. Arming
 again starts a new record and withdraws the old reason.
+
+**On the map.** While a record is armed, the pull request's card and the card of every rollout
+it follows show the cue **Auto deploy** (cue id `auto-deploy`, the `auto` pixel glyph, blue, label
+shown), after the pull request's state. A rollout card never reads **Waiting approval** while
+armed: auto deploy approves that gate itself, and a gate it cannot approve (one that waits for
+another approver) is reported in its own status, so **Auto deploy** takes the place of the state
+cue there. In every other state (Ongoing, Queued, Failed, Passed …) the state cue stays and
+**Auto deploy** takes the place of the jobs summary, the cue that yields because the phase pips
+already show how far the rollout is; a verdict that needs you, a validation under way or the running
+jobs keep the third place, so Failed, Concerns and validation failures read as before. Halted,
+stopped, done or no record: the cards are as without auto deploy. Arming, Stop and a halt or done
+repaint the cards at once from the saved read, without waiting for the next provider poll. The
+open rollout view keeps its own status chip (**Waiting approval**, which still jumps to the gate)
+and says Auto deploy on its track.
 
 The PR view shows a status line under the frame bar while a record exists (not after
 Stop): “Auto deploy · marking the pull request ready”, “· updating the branch from main”, “· rebasing onto main (1/2) · Claude ·

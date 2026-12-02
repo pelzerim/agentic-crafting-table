@@ -572,6 +572,10 @@ test('AGENT-HANDOFF-01: a Claude agent with subagents offers Move a subagent to 
   const entry = subagentsMenuAction([{ agentId: 'a1', description: 'Fix the cache', running: true, at: 2, detail: 'running' }, { agentId: 'a2', description: 'Find callers', running: false, at: 1, detail: 'finished 14:05' }]);
   assert.deepEqual(entry, { id: 'subagents', label: 'Move a subagent to the map', children: [{ id: 'subagent:a1', label: 'Fix the cache · running' },
     { id: 'subagents-finished', label: 'Finished · 1', inPlace: [{ id: 'subagent:a2', label: 'Find callers · finished 14:05' }] }] }, 'finished ones behind one entry that shows them in place');
+  const withUnknown = subagentsMenuAction([{ agentId: 'u1', description: 'Quiet work', running: true, state: 'unknown', at: 3, detail: 'may still be running' }, { agentId: 'a2', description: 'Find callers', running: false, at: 1, detail: 'finished 14:05' }]);
+  assert.deepEqual(withUnknown?.children?.map(child => [child.id, child.label, child.inPlace?.map(entry => entry.label)]), [
+    ['subagents-finished', 'Finished · 1', ['Find callers · finished 14:05']]], 'those that may still be running are left out of the item menu');
+  assert.equal(subagentsMenuAction([{ agentId: 'u1', description: 'Quiet work', running: true, state: 'unknown', at: 3, detail: 'may still be running' }]), undefined, 'not offered when every subagent may still be running');
   const menu = contextMenuActions('item', false, undefined, [], undefined, undefined, undefined, true, undefined, moveToProjectAction([]), undefined, [], {}, undefined, {}, [], [], { id: 'coffee', label: 'Make it go faster' }, entry);
   assert.deepEqual(menu.slice(2, 4).map(action => action.label), ['Make it go faster', 'Move a subagent to the map']);
   assert.equal(itemMenuEntries({ name: 'Note' }).some(row => row.id === 'subagents'), false);

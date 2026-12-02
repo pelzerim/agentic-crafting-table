@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useCloseOnRightClick } from './right-click-dismissal.ts';
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, RefObject } from 'react';
 import { agentMessageCounts, agentMessageCue, agentMessageState, holdOf, sendNowRefusal } from '../../../packages/core/agent-messages.ts';
 import { armButtonTitle, composerAction, cornerState, dragOrder, messageOrigin, noticesLeft, pollDelay, queueTooltip, rowMove } from './agent-messages-view.ts';
@@ -75,6 +76,7 @@ export function AgentMessagesEditor({ view, run, error, name, close, draft, setD
   const edit = useRef<{ id: string; text: string } | undefined>(undefined);
   const startEdit = (next?: { id: string; text: string }) => { edit.current = next; setEditing(next); };
   useEffect(() => { composer.current?.focus(); }, []);
+  useCloseOnRightClick(close);
   const counting = view?.messages.some(message => message.sendAfter && Date.parse(message.sendAfter) > now);
   useEffect(() => { if (!counting) return; const timer = setInterval(() => setNow(Date.now()), 250); return () => clearInterval(timer); }, [counting]);
   useEffect(() => { setNow(Date.now()); }, [view]);

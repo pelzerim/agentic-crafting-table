@@ -210,6 +210,25 @@ test('an agent sitting at Claude\'s idle prompt has not reported: its validation
   } finally { f.close(); }
 });
 
+test('a validating agent that ended its turn with background work still running is waiting, not idle: No report comes two minutes after that work ended', async () => {
+  const f = await fixture();
+  try {
+    await f.run({ operation: 'trigger', sourceResourceId: 'rollout-r', value: 'direct', requestId: randomUUID() });
+    await f.run({ ...report('V1', 1), agentNodeId: 'direct' });
+    f.store.observeBackground('direct-session', { observedAt: f.now(), snapshot: [{ id: 'wait-window', type: 'shell', status: 'running' }], turnEnded: true });
+    f.store.observeAgent('direct-session', f.now(), 'Notification:idle_prompt');
+    await f.apply([{ type: 'node.update', id: 'direct', activity: 'idle', attention: 'input', attentionNote: 'Agent waiting', summary: 'Waiting for your input' }]);
+    const state = async () => (await f.run({ operation: 'list' }) as any).validations[0].state;
+    await f.validations.reconcile(); f.tick(10 * 60_000); await f.validations.reconcile();
+    assert.equal(await state(), 'running', 'ten minutes at the prompt with a background command running');
+    f.store.observeBackground('direct-session', { observedAt: f.now(), snapshot: [], turnEnded: true });
+    await f.validations.reconcile(); f.tick(119_000); await f.validations.reconcile();
+    assert.equal(await state(), 'running', 'the idle clock starts when the background work ended');
+    f.tick(1_000); await f.validations.reconcile();
+    assert.equal(await state(), 'no-report');
+  } finally { f.close(); }
+});
+
 test('the idle clock starts when the agent reached its idle prompt, so a validation already abandoned before a restart ends on the first pass', async () => {
   const f = await fixture();
   try {

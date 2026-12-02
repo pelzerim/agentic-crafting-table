@@ -31,11 +31,44 @@ import type { StageRule } from '../../src/resource-plugins/items/github-rollout/
 import { VALIDATION_AGENT } from '../../src/resource-plugins/items/github-rollout/validation.ts';
 import { findById, nodesOfResource } from '../../src/graph/lookup.ts';
 
-/** The plugin storage collection holding one record per pull request resource. */
+/** The package whose plugin storage holds the records, and the collection holding one record per pull request resource. */
+export const AUTO_DEPLOY_PACKAGE = 'github.rollout';
 export const AUTO_DEPLOY_COLLECTION = 'auto-deploy';
 const ROLLOUT_ATTENTION = 'provider:github.rollout';
 /** Whether Auto deploy is armed on a pull request, from its stored record. */
 export const autoDeployArmed = (storage: Pick<PluginStorage, 'get'>, pullResourceId: string) => (storage.get(AUTO_DEPLOY_COLLECTION, pullResourceId)?.value as { state?: unknown } | undefined)?.state === 'armed';
+const onMap = (state: WorkspaceState, node: Node | undefined) => node && !isOffMap(node, state.nodes) ? node : undefined;
+function pullNode(state: WorkspaceState, record: Pick<AutoDeployRecord, 'pullNodeId' | 'pullResourceId'>) {
+  if (!record.pullResourceId) return undefined;
+  return onMap(state, state.nodes.find(node => node.id === record.pullNodeId && node.resourceId === record.pullResourceId)) ?? nodesOfResource(state.nodes, record.pullResourceId).find(node => !isOffMap(node, state.nodes));
+}
+function rolloutNode(state: WorkspaceState, record: Pick<AutoDeployRecord, 'rolloutNodeId' | 'rolloutResourceId'>) {
+  if (!record.rolloutResourceId) return undefined;
+  return onMap(state, state.nodes.find(node => node.id === record.rolloutNodeId && node.resourceId === record.rolloutResourceId)) ?? nodesOfResource(state.nodes, record.rolloutResourceId).find(node => !isOffMap(node, state.nodes));
+}
+/** Rollouts the pull request's merge discovered (PR-05), on the map. */
+function rollouts(state: WorkspaceState, record: Pick<AutoDeployRecord, 'pullResourceId'>) {
+  if (!record.pullResourceId) return [];
+  const pullResourceId = record.pullResourceId, pulls = new Set(nodesOfResource(state.nodes, pullResourceId).map(node => node.id));
+  return state.nodes.filter(node => {
+    const resource = findById(state.resources, node.resourceId), runId = Number(resource?.data.runId);
+    if (resource?.pluginId !== 'github.rollout' || !Number.isSafeInteger(runId) || isOffMap(node, state.nodes)) return false;
+    const id = discoveredLinkId(pullResourceId, rolloutDiscoveryKey(runId));
+    return state.links.some(link => link.id === id && (pulls.has(link.sourceId) && link.targetId === node.id || pulls.has(link.targetId) && link.sourceId === node.id));
+  });
+}
+/** The rollouts a record follows: its own rollout; the rollouts a takeover named; else every rollout the pull request's merge discovered. */
+function followed(state: WorkspaceState, record: AutoDeployRecord) {
+  if (!record.pullResourceId) { const own = rolloutNode(state, record); return own ? [own] : []; }
+  const discovered = rollouts(state, record), named = record.takeover?.rolloutNodeIds;
+  return named ? discovered.filter(node => named.includes(node.id)) : discovered;
+}
+/** Whether a record follows the rollout resource: its own rollout's, or one its pull request on the map follows. */
+const followsRollout = (state: WorkspaceState, record: AutoDeployRecord, rolloutResourceId: string | undefined) => record.pullResourceId
+  ? Boolean(pullNode(state, record)) && followed(state, record).some(rollout => rollout.resourceId === rolloutResourceId) : record.rolloutResourceId === rolloutResourceId;
+/** Whether an armed auto deploy follows the rollout resource, from the stored records and the map. */
+export const autoDeployFollowing = (storage: Pick<PluginStorage, 'list'>, state: WorkspaceState, rolloutResourceId: string) =>
+  storage.list(AUTO_DEPLOY_COLLECTION).map(entry => entry.value as unknown as AutoDeployRecord).some(record => record.state === 'armed' && followsRollout(state, record, rolloutResourceId));
 /** `from: 'here'` takes over rollouts already running (from a rollout, or a merged pull request's), with `catchUp` for what already deployed. */
 export const autoDeployInput = z.discriminatedUnion('operation', [
   z.object({ operation: z.literal('status') }).strict(),
@@ -98,7 +131,7 @@ export class AutoDeploys {
     const armed = this.options.storage.list(AUTO_DEPLOY_COLLECTION).map(entry => entry.value as unknown as AutoDeployRecord).filter(record => record.state === 'armed');
     if (!armed.length) return commands;
     const rollouts = new Set<string>(), agents = new Set<string>();
-    for (const record of armed) for (const rollout of this.followed(state, record)) {
+    for (const record of armed) for (const rollout of followed(state, record)) {
       if (!rollout.resourceId) continue;
       rollouts.add(rollout.resourceId);
       for (const validation of this.options.store.rolloutValidations({ rolloutResourceId: rollout.resourceId }))
@@ -172,14 +205,14 @@ export class AutoDeploys {
   private async arm(record: AutoDeployRecord, rollouts: readonly RolloutFacts[]) {
     const armed = seedCatchUp(record, rollouts, this.now());
     this.save(armed); this.readAt.delete(recordKey(armed));
-    await this.attention(armed); await this.options.changed(); this.observe();
+    await this.attention(armed); await this.options.changed(); await this.repaint(armed); this.observe();
     return armed;
   }
   private async stop(record: AutoDeployRecord | undefined) {
     if (record?.state !== 'armed') return record;
     const stopped: AutoDeployRecord = { ...record, state: 'stopped', step: 'stopped', updatedAt: this.now() };
     delete stopped.detail;
-    this.save(stopped); await this.attention(stopped); await this.options.changed();
+    this.save(stopped); await this.attention(stopped); await this.options.changed(); await this.repaint(stopped);
     return stopped;
   }
 
@@ -195,7 +228,7 @@ export class AutoDeploys {
       const track = phaseTrack(undefined, { ...await this.rolloutFacts(node), autoValidate: autoValidatingPulls(state, node.id).length > 0 });
       return { ...this.view(record), track, ...(record?.state === 'done' ? { events: await this.events(state, record) } : {}) };
     }
-    const pull = record.pullResourceId ? this.pullNode(state, record) : undefined, number = Number(findById(state.resources, record.pullResourceId)?.data.number);
+    const pull = record.pullResourceId ? pullNode(state, record) : undefined, number = Number(findById(state.resources, record.pullResourceId)?.data.number);
     const track = phaseTrack(record, await this.rolloutFacts(node));
     return { ...this.view(record), ...(pull ? { pullNodeId: pull.id, pullTitle: pull.title, ...(Number.isSafeInteger(number) ? { pullNumber: number } : {}) } : {}), track, next: trackNext(track), events: await this.events(state, record) };
   }
@@ -213,7 +246,7 @@ export class AutoDeploys {
       }
       return runs.get(nodeId)!;
     };
-    let rollout = this.followed(state, record)[0]?.id ?? record.checks[0]?.rolloutNodeId;
+    let rollout = followed(state, record)[0]?.id ?? record.checks[0]?.rolloutNodeId;
     const events = [];
     for (const event of autoDeployEvents(record)) {
       const links = [item(event.agentNodeId), item(event.reviewNodeId), event.commit && repository ? { label: event.commit.slice(0, 7), url: `${repository}/commit/${event.commit}` } : undefined].filter(Boolean);
@@ -237,13 +270,13 @@ export class AutoDeploys {
   }
   /** The pull request whose speed a rollout's validations use: the one owning the auto deploy that follows it, else the one whose merge discovered it. */
   private speedOwner(state: WorkspaceState, node: Node, record: AutoDeployRecord | undefined) {
-    return (record?.pullResourceId ? this.pullNode(state, record) : undefined) ?? this.discoverer(state, node);
+    return (record?.pullResourceId ? pullNode(state, record) : undefined) ?? this.discoverer(state, node);
   }
   /** A pull request's own validation speed, and `others`: the most thorough speed another pull request of the rollouts it discovered asks
    * for (an off-map one while its auto deploy is armed), which their validations use when it is more thorough (VALIDATION-SPEED). */
   private speedOfPull(state: WorkspaceState, pull: Node) {
     const resourceId = pull.resourceId ?? '', armed = (other: { id: string }) => autoDeployArmed(this.options.storage, other.id);
-    const speeds = this.rollouts(state, { pullResourceId: resourceId }).flatMap(rollout => discoveringPulls(state, rollout.id, armed).filter(entry => entry.pull.id !== resourceId).map(entry => speedOf(entry.pull.data)));
+    const speeds = rollouts(state, { pullResourceId: resourceId }).flatMap(rollout => discoveringPulls(state, rollout.id, armed).filter(entry => entry.pull.id !== resourceId).map(entry => speedOf(entry.pull.data)));
     return { current: speedOf(findById(state.resources, resourceId)?.data), ...(speeds.length ? { others: thoroughest(speeds) } : {}) };
   }
   /** Saves the pull request's validation speed, Normal as nothing. Validations asked from now on use it; one already asked keeps its own. */
@@ -416,7 +449,7 @@ export class AutoDeploys {
       }
       return facts;
     }
-    for (const rollout of this.followed(state, record)) facts.rollouts.push(await this.rolloutFacts(rollout));
+    for (const rollout of followed(state, record)) facts.rollouts.push(await this.rolloutFacts(rollout));
     return facts;
   }
   /** The newest review linked to the pull request that is running or finished with findings, and the last findings send as its
@@ -622,6 +655,12 @@ export class AutoDeploys {
     if (changed) this.save(next);
     await this.attention(next);
     if (changed) await this.options.changed();
+    if ((latest?.state === 'armed') !== (next.state === 'armed')) await this.repaint(next);
+  }
+  /** Recomputes the map cues of the record's item and the rollouts it follows, which show Auto deploy only while it is armed. */
+  private async repaint(record: AutoDeployRecord) {
+    const state = await this.options.control.read();
+    for (const node of new Set([this.ownerNode(state, record), ...followed(state, record)])) if (node) await this.options.resources.refreshPresentation(node.id).catch(() => {});
   }
   private async attention(record: AutoDeployRecord) {
     const want = record.state === 'halted' ? { reason: 'error' as const, note: 'Auto deploy halted', eventId: `${record.id}:halted` }
@@ -637,28 +676,11 @@ export class AutoDeploys {
     }
   }
 
-  private pullNode(state: WorkspaceState, record: Pick<AutoDeployRecord, 'pullNodeId' | 'pullResourceId'>) {
-    if (!record.pullResourceId) return undefined;
-    const onMap = (node: Node | undefined) => node && !isOffMap(node, state.nodes) ? node : undefined;
-    return onMap(state.nodes.find(node => node.id === record.pullNodeId && node.resourceId === record.pullResourceId)) ?? nodesOfResource(state.nodes, record.pullResourceId).find(node => !isOffMap(node, state.nodes));
-  }
-  private rolloutNode(state: WorkspaceState, record: Pick<AutoDeployRecord, 'rolloutNodeId' | 'rolloutResourceId'>) {
-    if (!record.rolloutResourceId) return undefined;
-    const onMap = (node: Node | undefined) => node && !isOffMap(node, state.nodes) ? node : undefined;
-    return onMap(state.nodes.find(node => node.id === record.rolloutNodeId && node.resourceId === record.rolloutResourceId)) ?? nodesOfResource(state.nodes, record.rolloutResourceId).find(node => !isOffMap(node, state.nodes));
-  }
   /** The item a record belongs to, where its Needs me shows: the pull request, or the rollout for a rollout's own record. */
-  private ownerNode(state: WorkspaceState, record: AutoDeployRecord) { return record.pullResourceId ? this.pullNode(state, record) : this.rolloutNode(state, record); }
-  /** The rollouts a record follows: its own rollout; the rollouts a takeover named; else every rollout the pull request's merge discovered. */
-  private followed(state: WorkspaceState, record: AutoDeployRecord) {
-    if (!record.pullResourceId) { const own = this.rolloutNode(state, record); return own ? [own] : []; }
-    const discovered = this.rollouts(state, record), named = record.takeover?.rolloutNodeIds;
-    return named ? discovered.filter(node => named.includes(node.id)) : discovered;
-  }
+  private ownerNode(state: WorkspaceState, record: AutoDeployRecord) { return record.pullResourceId ? pullNode(state, record) : rolloutNode(state, record); }
   /** The newest record that follows this rollout, armed ones first. */
   private following(state: WorkspaceState, node: Node) {
-    const records = this.options.storage.list(AUTO_DEPLOY_COLLECTION).map(entry => entry.value as unknown as AutoDeployRecord)
-      .filter(record => record.pullResourceId ? this.pullNode(state, record) && this.followed(state, record).some(rollout => rollout.id === node.id || rollout.resourceId === node.resourceId) : record.rolloutResourceId === node.resourceId);
+    const records = this.options.storage.list(AUTO_DEPLOY_COLLECTION).map(entry => entry.value as unknown as AutoDeployRecord).filter(record => followsRollout(state, record, node.resourceId));
     return records.sort((a, b) => Number(b.state === 'armed') - Number(a.state === 'armed') || b.armedAt - a.armedAt)[0];
   }
   /** The pull request on the map whose merge discovered this rollout (PR-05), if any. */
@@ -675,22 +697,11 @@ export class AutoDeploys {
   /** The rollouts a pull request's merge discovered that are still running, with what was read of them. */
   private async runningRollouts(state: WorkspaceState, pullResourceId: string) {
     const found: { node: Node; facts: RolloutFacts }[] = [];
-    for (const node of this.rollouts(state, { pullResourceId })) {
+    for (const node of rollouts(state, { pullResourceId })) {
       const facts = await this.rolloutFacts(node);
       if (!takeoverRefusal(facts)) found.push({ node, facts });
     }
     return found;
-  }
-  /** Rollouts the pull request's merge discovered (PR-05), on the map. */
-  private rollouts(state: WorkspaceState, record: Pick<AutoDeployRecord, 'pullResourceId'>) {
-    if (!record.pullResourceId) return [];
-    const pullResourceId = record.pullResourceId, pulls = new Set(nodesOfResource(state.nodes, pullResourceId).map(node => node.id));
-    return state.nodes.filter(node => {
-      const resource = findById(state.resources, node.resourceId), runId = Number(resource?.data.runId);
-      if (resource?.pluginId !== 'github.rollout' || !Number.isSafeInteger(runId) || isOffMap(node, state.nodes)) return false;
-      const id = discoveredLinkId(pullResourceId, rolloutDiscoveryKey(runId));
-      return state.links.some(link => link.id === id && (pulls.has(link.sourceId) && link.targetId === node.id || pulls.has(link.targetId) && link.sourceId === node.id));
-    });
   }
   private tagging() {
     if (this.options.tagging) return this.options.tagging();

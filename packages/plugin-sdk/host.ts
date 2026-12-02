@@ -91,7 +91,8 @@ export interface ActionContribution {
 
 /** Local overlays computed from a saved snapshot; never a provider read. */
 export interface PresentationHooks {
-  indicators?(resource: ResourceRecord, snapshot: ResourceSnapshot, store: SqliteStore): ResourceSnapshot['indicators'];
+  /** `state` is the workspace the host read for this repaint, for cues that depend on other items on the map. */
+  indicators?(resource: ResourceRecord, snapshot: ResourceSnapshot, store: SqliteStore, state: WorkspaceState): ResourceSnapshot['indicators'];
   /** Pips for the item's map card, drawn at the sizes whose preset sets `presentationPips`; undefined clears them. */
   pips?(resource: ResourceRecord, snapshot: ResourceSnapshot, store: SqliteStore): CardPips | undefined;
   /** Raises or clears Needs me under `source`, independent of the provider's own attention. */

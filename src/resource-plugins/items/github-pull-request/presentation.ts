@@ -5,6 +5,8 @@ import type { ResourceRecord, ResourceSnapshot } from '../../types.ts';
 import { unreadCommentsIndicator } from '../../indicators.ts';
 import { visibleComments, type PullComment } from './discussion.ts';
 import { commentKey, commentVersion } from './comment-state.ts';
+import { AUTO_DEPLOY_PACKAGE, autoDeployArmed } from '../../../../packages/workspace-service/auto-deploy.ts';
+import { AUTO_DEPLOY_CUE } from '../github-rollout/presentation.ts';
 
 export const commentReceiptFingerprint = (resource: ResourceRecord) => JSON.stringify([resource.connectionId, resource.data.owner, resource.data.repo, resource.data.number]);
 export const commentDigest = (comment: PullComment) => createHash('sha256').update(commentVersion(comment)).digest('hex');
@@ -18,12 +20,13 @@ function unseenPullComments(resource: ResourceRecord, snapshot: ResourceSnapshot
     .map(comment => `${commentKey(comment)}:${commentDigest(comment)}`);
 }
 
-/** Local overlays for a PR: the unseen-comment badge, and new comments entering Needs me once
- * each (edits count again). Marking some seen never re-alerts the rest; marking all seen clears
+/** Local overlays for a PR: Auto deploy after its state while one is armed on it, the unseen-comment badge, and new comments
+ * entering Needs me once each (edits count again). Marking some seen never re-alerts the rest; marking all seen clears
  * it. A PR's first observation only records existing comments, so attaching never floods Needs me. */
 export const pullRequestPresentation: PresentationHooks = {
   indicators(resource, snapshot, store) {
     const indicators = (snapshot.indicators ?? []).filter(cue => cue.id !== 'comments');
+    if (autoDeployArmed(store.pluginStorage(AUTO_DEPLOY_PACKAGE), resource.id)) indicators.splice(1, 0, AUTO_DEPLOY_CUE);
     const count = unseenPullComments(resource, snapshot, store).length;
     if (count) indicators.push(unreadCommentsIndicator(count, 'unseen'));
     return indicators;

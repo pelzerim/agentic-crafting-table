@@ -182,14 +182,14 @@ export function adventMapMenu(settings: AdventSettings, now: Date, builtIn = ADV
   return { id: 'advent-menu', label: 'Christmas', children: [...rows, { id: 'advent-open', label: 'Open Advent Calendar', ...(rows.length ? { divider: true } : {}) }] };
 }
 /** The calendar's slot at the end of the tool rail (ADVENT-C1) while the calendar is on and in season: the door the present
- * carries (none once every available door is open), the earlier doors still closed, and the slot's name and tooltip. */
-export type AdventRailSlot = { day: number | undefined; earlierClosed: number; label: string };
+ * carries (none once every available door is open), how many doors up to today are still closed, and the slot's name and tooltip. */
+export type AdventRailSlot = { day: number | undefined; closed: number; label: string };
 export function adventRailSlot(settings: AdventSettings, now: Date, builtIn = ADVENT_CALENDAR_BUILT_IN): AdventRailSlot | undefined {
   const calendar = adventCalendar(settings, now, builtIn);
   if (!calendar) return undefined;
   const day = calendar.shownDoor?.day, earlierClosed = calendar.earlierClosedDoors.length;
   const earlier = earlierClosed ? `, ${earlierClosed} earlier ${earlierClosed === 1 ? 'door' : 'doors'} closed` : '';
-  return { day, earlierClosed, label: day === undefined ? 'Advent Calendar' : `Advent Calendar · door ${day}${earlier}` };
+  return { day, closed: earlierClosed + (day === undefined ? 0 : 1), label: day === undefined ? 'Advent Calendar' : `Advent Calendar · door ${day}${earlier}` };
 }
 /** The sheet's line under the selected door (ADVENT-C3) naming the earlier doors still closed. */
 export function closedDoorsLine(days: readonly number[]): string {
