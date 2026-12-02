@@ -6,7 +6,7 @@ their pull request and author.
 ## Unreleased
 
 ### Settings
-- **Search settings**: a field at the top of the Settings sidebar finds a page, section, provider or single setting by its name or description, and opens it, also under Advanced settings. ⌘F (Ctrl+F off macOS) goes to the field. (#PR, @pmallol)
+- **Search settings**: a field at the top of the Settings sidebar finds a page, section, provider or single setting by its name or description, and opens it, also under Advanced settings. ⌘F (Ctrl+F off macOS) goes to the field. (#50, @pmallol)
 
 ## 0.28.0 — 2026-12-02
 
