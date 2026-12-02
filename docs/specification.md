@@ -4913,6 +4913,19 @@ without; × with changes asks “Discard N changes?” (Keep editing / Discard).
 stack below 540 px of content width (switches stay right); at narrow windows the
 tree narrows to 152 px and Items collapses when another top-level page is chosen.
 
+**SETTINGS-SEARCH — Find a setting.** A **Search settings** field stays at the top of
+the Settings sidebar and has focus when the dialog opens; ⌘F (Ctrl+F off macOS) returns
+to it from anywhere in the dialog. While it holds text, results take the tree's place.
+Pages, sections, providers and rows match when their label, place and description
+together hold every typed word, in any order, ignoring case and accents. Labels that
+start with the query come first, then other label matches, then the rest in Settings
+order. Each result names the setting and where it lives (Map › Placing items). Up/Down
+move, Enter or a click opens its page and, when needed, its Advanced settings, scrolls
+to the setting, marks it for a moment and focuses its first control; a page result
+focuses its tree entry. No match says so. Escape clears the field first and closes the
+dialog only when it is empty. Searching never changes a setting or a draft. Rows that
+appear only under another setting's current value are found while they are shown.
+
 ## 6. Resource behavior and provider workflows
 
 ### Rollout observation

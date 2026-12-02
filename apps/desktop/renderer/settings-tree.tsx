@@ -64,5 +64,5 @@ export function SettingsTree({ entries, selected, expanded, select, toggle }: {
       {branch && <ul role="group" hidden={!open}>{rows(entry.children!, level + 1)}</ul>}
     </li>;
   });
-  return <nav className="settings-sidebar" aria-label="Settings navigation"><ul className="settings-tree" role="tree" aria-label="Settings">{rows(entries)}</ul></nav>;
+  return <ul className="settings-tree" role="tree" aria-label="Settings">{rows(entries)}</ul>;
 }

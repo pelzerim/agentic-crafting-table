@@ -167,3 +167,70 @@
 .settings-tree [role=group][hidden] {
   display: none;
 }
+
+/* SETTINGS-SEARCH: the find field stays at the top while the sidebar scrolls. */
+.settings-search {
+  position: sticky;
+  z-index: 1;
+  top: -10px;
+  margin-top: -10px;
+  padding: 10px 0 8px 8px;
+  background: var(--act-surface);
+}
+
+.settings-search input {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.settings-search input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.settings-search-results {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.settings-search-results [role=option] {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  cursor: pointer;
+  font-size: var(--act-fs-ui);
+  line-height: 17px;
+}
+
+.settings-search-results [role=option][aria-selected=true] {
+  background: var(--act-selected);
+  color: var(--act-settings-tree-selected-ink);
+  border-color: var(--act-settings-select-line);
+  box-shadow: inset 3px 0 var(--act-settings-tree-selected-bar);
+}
+
+.settings-search-results [role=option]>strong {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.settings-search-results [role=option]>span,
+.settings-search-empty {
+  color: var(--act-ink-faint);
+  font-size: var(--act-fs-meta);
+  overflow-wrap: anywhere;
+}
+
+.settings-search-empty {
+  margin: 0;
+  padding: 6px 8px;
+}
+
+/* The setting a search opened, marked for a moment. */
+.settings-editor [data-search-hit] {
+  box-shadow: inset 3px 0 var(--act-settings-tree-selected-bar);
+  background: var(--act-selected);
+}
