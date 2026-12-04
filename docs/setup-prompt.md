@@ -9,8 +9,9 @@ similar) in a terminal on the Mac you want to set up. It follows
 ---
 
 You are setting up **Agentic Crafting Table** (ACT), an Electron desktop app, on
-this Mac so I can build it from source, install it in the Dock, and use it with
-Claude Code and GitHub. Optional connectors (Codex, Linear, Slack, Notion) are set up
+this Mac so I can install it with Homebrew and use it with Claude Code and GitHub.
+Building it from source is only for working on the app itself, and only if I say so
+when you ask. Optional connectors (Codex, Linear, Slack, Notion) are set up
 only if I say so when you ask.
 
 Rules:
@@ -30,40 +31,48 @@ Rules:
 
 Steps:
 
-**1. Platform and build tools.** Check `uname -m` prints `arm64`. Check
-`xcode-select -p` prints a path; if not, run `xcode-select --install` and wait for
-me to finish the dialog. Check `brew --version`; if Homebrew is missing, stop and
-give me the install line from https://brew.sh to run myself.
+**1. Platform, Homebrew and Git.** Check `uname -m` prints `arm64`. Check
+`brew --version`; if Homebrew is missing, stop and give me the install line from
+https://brew.sh to run myself. Then `brew install git` (skip if `git --version` works).
 
-**2. Git and Node.** `brew install git nvm` (skip what is present). Follow the nvm
-post-install note so `nvm` works in a new shell. In the repository directory run
-`nvm install` and `nvm use`; check `node --version` prints `v26.8.2` and
-`npm --version` starts with `11.`.
+**2. The app.** `brew install --cask pelzerim/act/agentic-crafting-table` (skip if
+`brew list --cask agentic-crafting-table` succeeds). Check
+`/Applications/Agentic Crafting Table.app` exists. Tell me to open it from Applications,
+look for a window that says **Create your first project**, and pin it in the Dock. The
+cask clears the download quarantine itself; do not run `xattr`. Then ask me whether I
+also want to build the app from source to work on it. If not, skip to step 7.
 
-**3. The repository.** If this directory is not already the ACT checkout, clone
+**3. Build tools and Node (building from source only).** Check `xcode-select -p`
+prints a path; if not, run `xcode-select --install` and wait for me to finish the
+dialog. `brew install nvm` (skip if present). Follow the nvm post-install note so
+`nvm` works in a new shell. In the repository directory run `nvm install` and
+`nvm use`; check `node --version` prints `v26.8.2` and `npm --version` starts with `11.`.
+
+**4. The repository.** If this directory is not already the ACT checkout, clone
 `https://github.com/pelzerim/agentic-crafting-table.git` and work in it. Check out the
 newest release: `git checkout "$(git tag --list 'v*' --sort=-v:refname | head -1)"`
 (check `git describe --tags` prints a `vX.Y.Z`). Then `npm ci`. Check it ends without errors
 (Electron is downloaded and native modules are rebuilt during install; that takes a minute).
 
-**4. Run from source.** `npm run dev`. Tell me to look for a window that says
-**Create your first project**, then quit the app, then continue.
+**5. Run from source.** Ask me to quit the installed app first. `npm run dev`. Tell me
+to look for a window that says **Create your first project**, then quit the app, then
+continue.
 
-**5. Install into the Dock.** With the app quit: `npm run package`, then
-`npm run install:local`. Check the installer prints `Installed …` or
-`Already up to date`. Tell me to launch and pin
-`release/mac-arm64/Agentic Crafting Table.app` (not the one under `release/staged`).
+**6. Install your build.** With the app quit: `npm run package`, then
+`npm run install:local -- --applications`, which puts the build where the cask
+installed the app. Check the installer prints `Installed …` or `Already up to date`.
+Tell me that `brew upgrade --cask agentic-crafting-table` puts the release back over it.
 
-**6. Claude Code.** Check `claude --version`; if missing,
+**7. Claude Code.** Check `claude --version`; if missing,
 `npm install -g @anthropic-ai/claude-code`. Check `claude --help` mentions
 `--session-id`, `--resume`, `--mcp-config` and `--plugin-dir`; if not, update it.
 Then run `claude` once so I can sign in; stop and hand it to me; I will type `/exit`.
 
-**7. GitHub.** Check `gh --version`; if missing, `brew install gh`. Run
+**8. GitHub.** Check `gh --version`; if missing, `brew install gh`. Run
 `gh auth status`; if not logged in, run `gh auth login` (github.com, HTTPS, browser)
 and hand it to me. Check `gh auth status` shows the account.
 
-**8. Optional connectors.** Ask me which of these I want, then do only those:
+**9. Optional connectors.** Ask me which of these I want, then do only those:
 - *Codex:* `npm install -g @openai/codex`, check `codex --version`, run `codex` once
   for me to sign in.
 - *Linear:* ask me to create a personal API key in Linear with read access to my
@@ -78,10 +87,10 @@ and hand it to me. Check `gh auth status` shows the account.
   it to me, check `notion auth status`. Remind me to enable **Read comments** on the
   integration and share each page with it.
 
-**9. Final check.** Run:
+**10. Final check.** Run:
 
 ```sh
-uname -m && xcode-select -p && git --version && node --version && npm --version
+uname -m && git --version && ls -d "/Applications/Agentic Crafting Table.app"
 claude --version && gh auth status
 codex --version 2>/dev/null; notion auth status 2>/dev/null
 security find-generic-password -s dev.agentcraftingtable.linear -a default >/dev/null 2>&1 && echo linear ok
@@ -91,5 +100,5 @@ security find-generic-password -s dev.agentcraftingtable.slack -a default >/dev/
 Then tell me to open the app, create a project with a working directory, start an
 **Agent session** with Claude, and go to **Settings → Connections** to connect the
 accounts we set up. Tell me that the app shows a notice when a newer release exists and
-that updating is `npm run update` in this checkout with the app quit. Give me the report
-from rule 6.
+that updating is `brew upgrade --cask agentic-crafting-table` with the app quit. Give me
+the report from rule 6.

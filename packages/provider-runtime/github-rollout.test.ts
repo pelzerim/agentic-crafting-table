@@ -344,3 +344,14 @@ test('the connector reads what a run ships as read-only content for the run it i
   assert.deepEqual([shipped.since.runId, shipped.pulls.map((pull: any) => pull.number)], [95, [16]]);
   assert.ok(f.paths.includes('/repos/fixture/web/actions/workflows/9/runs?status=success&per_page=10&branch=main'));
 });
+
+test('a rollout says how it went: finished is good, cancelled or skipped is neutral, failed is bad, a gate is neutral', async () => {
+  const f = rolloutFixture(), state = async () => rolloutStatus(await f.client.observe(key, signal()));
+  assert.equal((await state()).outcome, undefined);
+  f.run.status = 'waiting'; f.gates = [{ environment: { id: 1, name: 'production' }, wait_timer: 0, current_user_can_approve: true, reviewers: [{ type: 'User' }] }];
+  assert.equal((await state()).outcome, 'neutral');
+  f.gates = []; f.run.status = 'completed'; f.run.conclusion = 'failure'; assert.equal((await state()).outcome, 'bad');
+  f.jobs = f.jobs.map(j => ({ ...j, status: 'completed', conclusion: 'success' })); f.run.conclusion = 'success'; assert.equal((await state()).outcome, 'good');
+  f.run.conclusion = 'cancelled'; assert.deepEqual([(await state()).reason, (await state()).outcome], ['finished', 'neutral']);
+  f.run.conclusion = 'skipped'; assert.deepEqual([(await state()).reason, (await state()).outcome], ['finished', 'neutral']);
+});

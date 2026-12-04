@@ -31,7 +31,7 @@ export const BOX_CALLER_ACTIONS = {
 /** The service methods a box caller's bridge reaches at all; every other method is refused. */
 export const BOX_CALLER_METHODS = ['hello', 'plugins.loaded', 'read', 'apply', 'runtime.run'] as const;
 /** The fields of its own item a box agent may report, as agents report their status. */
-const STATUS_FIELDS = new Set(['type', 'id', 'summary', 'activity', 'attention', 'attentionNote', 'lastLine']);
+const STATUS_FIELDS = new Set(['type', 'id', 'summary', 'activity', 'attention', 'attentionNote', 'attentionOutcome', 'lastLine']);
 /** The fields of an item a box agent adds from a URL, and of each of its links. */
 /** The item types a box agent may add from a URL, each reviewed for what its reading of a URL does with the person's
  * accounts; a type outside this set is refused whatever its definition says. A Slack message is not one: its title is

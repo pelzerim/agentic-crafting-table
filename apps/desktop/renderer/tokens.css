@@ -32,6 +32,7 @@
   --act-ink-on-selected: #c8d8cc;
   --act-ink-on-accent: #15251a;
   --act-ink-on-attention: #262014;
+  --act-ink-on-outcome: #1a1f1b;
 
   /* Accent and focus */
   --act-accent: #98d6ac;
@@ -174,6 +175,11 @@
   --act-pending-line: #6c5a2c;
   --act-needs-me-fill: #3b3222;
   --act-needs-me-edge: #967d4d;
+  /* The Needs me slot when its mark is good or bad (STATE-02 Outcome). */
+  --act-needs-me-fill-good: #233a2b;
+  --act-needs-me-edge-good: #5f9c70;
+  --act-needs-me-fill-bad: #3f2624;
+  --act-needs-me-edge-bad: #cc7a72;
   --act-session-lost-edge: #6f7785;
   --act-error: #f0b8a1;
   --act-error-bg: #402225;
@@ -201,6 +207,9 @@
   --act-tone-violet: #d8c2f1;
   --act-tone-red: #f0aaa4;
   --act-tone-coral: #f29b7a;
+  /* Needs me outcomes (STATE-02): the tier mark and reason words of a good or bad signal. */
+  --act-outcome-good: var(--act-tone-green);
+  --act-outcome-bad: var(--act-tone-red);
 
   /* Agents, brands and copper (agent work) */
   --act-agent-claude: #e39a79;
@@ -505,6 +514,7 @@
   --act-ink-on-selected: #1f3326;
   --act-ink-on-accent: #f4fbf6;
   --act-ink-on-attention: #241c0c;
+  --act-ink-on-outcome: #ffffff;
 
   --act-accent: #2c7a49;
   --act-accent-bg: #d4eadb;
@@ -620,6 +630,10 @@
   --act-pending-line: #d6bd84;
   --act-needs-me-fill: #f7ecd0;
   --act-needs-me-edge: #c7a35c;
+  --act-needs-me-fill-good: #e1f0e5;
+  --act-needs-me-edge-good: #4f8a60;
+  --act-needs-me-fill-bad: #f7e0dc;
+  --act-needs-me-edge-bad: #b3625a;
   --act-session-lost-edge: #a4abb8;
   --act-error: #9e3720;
   --act-error-bg: #f9e2dc;
@@ -644,6 +658,8 @@
   --act-tone-violet: #7449ad;
   --act-tone-red: #b43f37;
   --act-tone-coral: #c0552d;
+  --act-outcome-good: #1f6a3a;
+  --act-outcome-bad: #a0302a;
 
   --act-agent-claude: #bc613d;
   --act-agent-codex: #4264c2;

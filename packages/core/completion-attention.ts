@@ -1,11 +1,12 @@
 import type { GraphNode } from '../../src/graph/graph.ts';
+import type { AttentionOutcome } from '../../src/graph/attention.ts';
 import type { WorkspaceCommand } from './control.ts';
 
 /** Stable producer event IDs make completion replay/reconnect idempotent. The note
- * is the short Needs me reason, e.g. "Agent finished". */
-export function completionAttention(node: GraphNode, eventId: string, note: string): WorkspaceCommand[] {
+ * is the short Needs me reason, e.g. "Agent finished"; `outcome` is given when finishing is not by itself good. */
+export function completionAttention(node: GraphNode, eventId: string, note: string, outcome?: AttentionOutcome): WorkspaceCommand[] {
   return node.attentionEvents?.completion === eventId ? [] : [
-    { type: 'attention.set', id: node.id, source: 'completion', reason: 'finished', note, eventId },
+    { type: 'attention.set', id: node.id, source: 'completion', reason: 'finished', note, ...(outcome ? { outcome } : {}), eventId },
   ];
 }
 

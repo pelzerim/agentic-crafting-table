@@ -94,13 +94,21 @@ test('an agent reports its own status without a revision, but not another nodeâ€
   } finally { await bench.close(); }
 });
 
-test('a stale explicit revision still conflicts, even for a command that could go without one', async () => {
+test('a stale explicit revision is applied when nothing the commands act on changed since, and refused naming what did', async () => {
   const bench = await table();
   try {
-    const stale = await bench.apply({ expectedRevision: 0, command: note('stale') });
+    const seen = (await bench.service.control.read()).revision;
+    await bench.service.control.dispatch({ commandId: 'recap', expectedRevision: seen, actor: { kind: 'system', id: 'recaps' }, commands: [{ type: 'node.update', id: 'other', summary: 'Quiet' }] });
+    const archived = await bench.apply({ expectedRevision: seen, command: { type: 'node.archive', id: 'other' } });
+    assert.ok(!archived.isError, JSON.stringify(archived.content));
+    assert.deepEqual(parse(archived).rebased, { from: seen, onto: seen + 1 });
+    const later = (await bench.service.control.read()).revision;
+    await bench.service.control.dispatch({ commandId: 'edit', expectedRevision: later, actor: { kind: 'user', id: 'desktop' }, commands: [{ type: 'item.update', id: 'other', data: { text: 'Edited' } }] });
+    const stale = await bench.apply({ expectedRevision: later, command: { type: 'item.update', id: 'other', data: { text: 'Mine' } } });
     assert.equal(stale.isError, true); assert.equal(parse(stale).error.code, 'REVISION_CONFLICT');
+    assert.match(parse(stale).error.message, new RegExp(`other changed since revision ${later} \\(revision ${later + 1}: user:desktop item\\.update other\\)`));
     assert.equal(parse(stale).error.currentRevision, (await bench.service.control.read()).revision);
-    assert.ok(!(await bench.service.control.read()).nodes.some(node => node.id === 'stale'));
+    assert.equal((await bench.service.control.read()).resources.find(resource => resource.id === 'other-r')!.data.text, 'Edited');
   } finally { await bench.close(); }
 });
 

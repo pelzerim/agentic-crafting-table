@@ -47,6 +47,21 @@ test('a Slow and critical validation has no time limit, checks everything, is gi
   assert.ok(critical.includes('never sleep longer than 30 seconds in one command'));
 });
 
+test(`a validation told something by the person gets one quoted section after the table's context, before the rules, the pace and the report contract`, () => {
+  for (const [name, request] of Object.entries(requests)) {
+    assert.equal(validationPrompt({ ...request, instructions: [] }), golden(name), `${name}: none leaves the prompt as it was`);
+    const told = validationPrompt({ ...request, instructions: [{ pull: '#42', text: 'Watch the queue depth.' }, { pull: '#43', text: 'EU first.' }] });
+    const changes = difference(validationPrompt(request), told);
+    assert.equal(changes.length, 1, name);
+    assert.ok(changes[0].startsWith('+ Additional information from the person for this rollout\'s validations.'), name);
+    assert.ok(changes[0].includes('From pull request #42:\n> Watch the queue depth.') && changes[0].includes('From pull request #43:\n> EU first.'), name);
+    const parts = told.split('\n\n'), at = parts.indexOf(changes[0].slice(2));
+    assert.ok(at > parts.findIndex(part => part.startsWith('Context from the table') || part.startsWith('Rollout state') || part.startsWith('Read its current state')), `${name}: after the table's context`);
+    for (const rule of ['Do not approve, rerun, cancel or change deployments.', 'Report on the table with workspace_report_validation', 'Let the rollout land before you judge it'])
+      assert.ok(parts.findIndex(part => part.includes(rule)) > at, `${name}: ${rule} comes after`);
+  }
+});
+
 test('a skills catalog that mixes in custom slash commands gives no names; one of skills only gives those that can run', () => {
   const skill = (name: string, unavailable?: string) => ({ id: name, name, description: '', ...(unavailable ? { unavailable } : {}) });
   assert.equal(skillNamesOf({ cwd: '/work', skills: [skill('grafana'), skill('deploy-notes')], warnings: [], includesCommands: true }), undefined);
@@ -54,4 +69,11 @@ test('a skills catalog that mixes in custom slash commands gives no names; one o
   const critical = validationPrompt({ ...requests.phase, speed: 'critical' });
   assert.ok(critical.includes('Use every skill you have that applies to verifying a rollout.'), 'without a list the agent is told to use every skill that applies');
   assert.ok(!critical.includes('Skills available to you'));
+});
+
+test('a pull request title is one plain line in the prompt: every line break a space, no control or format characters, never half a character at the cut', () => {
+  const line = (title: string) => validationPrompt({ ...requests.phase, pulls: [{ ...pull, node: { ...pull.node, title } }] }).split('\n\n').find(part => part.startsWith('Pull request behind this rollout:'))!;
+  assert.equal(line('Ship the\u0085reading list\r\nnow\rtoo'), 'Pull request behind this rollout: Ship the reading list now too (https://github.com/acme/app/pull/42).');
+  assert.equal(line('Ship‮ the​ \u001b[31mlist⁦﻿'), 'Pull request behind this rollout: Ship the [31mlist (https://github.com/acme/app/pull/42).');
+  assert.equal(line(`${'x'.repeat(198)}\u{1F600}${'x'.repeat(10)}`), `Pull request behind this rollout: ${'x'.repeat(198)}… (https://github.com/acme/app/pull/42).`);
 });

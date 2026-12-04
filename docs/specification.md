@@ -1924,7 +1924,60 @@ grouping and never a second concept. The mapping is one constant next to the rea
 | My turn | Work waits on me; nothing is stopped | `review`, `assigned`, `checks-failing`, `comment`, `validation` | Amber triangle | 1 px amber | Yes |
 | Finished | For my information | `finished`, `approved` | Dim dot | None; the type edge stays | No |
 
-An item with several reasons takes its highest tier. The **Needs me number** is Asking me
+An item with several reasons takes its highest tier.
+
+**Outcome.** Beside the tier, each signal has an **outcome** that says whether what raised it
+went well: **good** (“Rollout finished”, “PR approved”, “Agent finished”, “Review loop clean”,
+“Auto deploy done”), **neutral** (questions, permission, gates, assignments, comments, reviews
+ready to read, “Validation found concerns”, “Rollout cancelled”) or **bad** (“Rollout failed”,
+“Validation failed”, “Agent hit an error”, “Terminal exited with an error”, “Checks failing”).
+A source whose reason can mean either sends the outcome with the signal, stored and carried
+exactly like its note (`attention.set` `outcome`, `node.update` `attentionOutcome`, snapshot
+`attentionOutcome`; kept per source in `attentionOutcomes`); it is never guessed from the note.
+A signal without one takes its reason's default from `attentionOutcomeOf`, next to
+`attentionTierOf`: `error` and `checks-failing` bad, `finished` and `approved` good, every
+other reason neutral. So the rollout connector sends good for a passed run, neutral for a
+cancelled or skipped one and for a gate, bad for a failed one; a finished code review and a
+workflow review report are neutral (“Review ready” may hold findings), a workflow review
+whose /review trigger is unconfirmed is neutral, and everything else uses the default. Data
+saved before outcomes existed reads the defaults. Wherever a Needs me reason is shown in
+words, the words and the tier mark beside them carry the outcome: the Needs me sheet's
+rows, the card's corner mark and reason words, the project column's rows and their tooltip,
+a dashboard's Needs me rows and its hover preview, the open item's frame bar, and the reason
+in an Atlas item's hover tooltip (its tier words stay amber). Each reason
+phrase takes its own outcome (several reasons stay separate phrases joined by a spaced dot);
+a tier mark takes the worst outcome (bad, then neutral, then good) among the signals that
+give the item its tier. A single reason (a card's second line, a column or dashboard row, the
+frame bar) takes the outcome of that first reason. Every surface reads these from the same
+functions (`attentionDetails` and `nodeAttention`; `nodeWaitingAttention`, for a seen row that
+still waits, runs the same rule over the signals that still wait); none works them out
+again. Good draws in `--act-outcome-good`, bad in
+`--act-outcome-bad` (at least 4.5:1 on every one of these backgrounds in both themes),
+neutral keeps the ink that place had: the tier's amber, or the column's dim reason ink.
+A row's own edge follows its mark: a Needs me sheet row's edge on hover and focus, and a
+dashboard Needs me row's edge at rest (the slot's `--act-needs-me-edge-good` / `-bad`) and on
+hover (the outcome colour); a Finished dashboard row keeps its plain line at rest. A mark that
+stands for several items takes one colour by one rule, from `attentionCounts`: the worst
+outcome (bad, then neutral, then good) among the items of the tier whose shape it shows. So a
+neutral Asking me item and a bad My turn item give a neutral, amber Asking me mark, while the
+My turn count beside it is red. This colours the group heading's mark in the sheet, the tier
+counts in the sheet title and wherever tier counts are drawn (project column, its tooltip,
+dashboards, the Atlas footer, the project plate), the column icon's numbered mark, a
+dashboard's plot chips, the Atlas marks (a merged badge and its number too) and its overview
+chips, and the rail slot: its shape, fill, edge and number (`--act-needs-me-fill-good` /
+`-bad`, `--act-needs-me-edge-good` / `-bad`, the number in `--act-ink-on-outcome` on the
+outcome colour). The rail at zero is unchanged. Stay as they were: card frames, the words of
+group headings such as “Asking me · N” and of dashboard section headings, the frame bar's tier
+name, the Dock badge (it cannot be coloured), Earlier entries (history), a seen row that still
+waits (dimmed) and a muted project's rows (muted ink). Marks and edges keep at least 3:1, and
+numbers and words 4.5:1, on their backgrounds in both themes. The tier's shape and the words
+carry the meaning, so the outcome is never the only signal. A count of a green or red tier also
+says it in words, from the same aggregate (`attentionOutcomeText`): “went wrong” or “some went
+wrong”, “went well” or “all went well”, in brackets after the count, in the rail's title (“Needs me
+· 2 asking (some went wrong) · 1 finished (went well)”), in every accessible name built from tier
+counts and, heard only by assistive technology, in the drawn tier counts; a neutral tier adds nothing.
+
+The **Needs me number** is Asking me
 + My turn, one resource once, without archived items and muted projects: the rail badge,
 the sheet, the Dock badge, the dashboard heading and the mute hint all show that number.
 Finished is listed and marked everywhere but not counted, and raises no macOS banner;
@@ -1954,7 +2007,10 @@ Asking me, **hover and an open item no longer thicken the edge**: both lift the 
 brighten the 1 px edge; selection stays the separate light rectangle.
 
 **Amber is exclusive to Needs me**: `--act-attention` (My turn and umbrella),
-`--act-attention-asking` (brighter) and `--act-attention-finished` (dim). Provider cues
+`--act-attention-asking` (brighter) and `--act-attention-finished` (dim). Needs me is not only
+amber: a good or bad outcome draws its marks, edges and reason words in green or red, and the
+rail slot is amber, green or red by the aggregate rule (Outcome above), while nothing outside
+Needs me draws amber. Provider cues
 that a plugin tones `amber` (Queued, Changes requested, Waiting approval, Updates paused),
 stale-data marks, remote-menu marks, the to-do pin and group count and the unblocked
 notice draw in neutral or info. A session lost to a restart is not in Needs me: a reboot
@@ -1988,7 +2044,11 @@ text is cut with “…”). It is stored with its source (`attention.set` `note
 `node.update` `attentionNote`, snapshot `attentionNote`), replaced or dropped
 whenever that source changes reason or clears, and kept with each Earlier entry.
 A restated reason (a replayed event or the same attention in new words) updates
-the note without making a seen item unread. Copy names the trigger, for example
+the note without making a seen item unread. A cycle can be raised already seen
+(`attention.set` `seen`, `node.update` `attentionSeen`): it never enters Needs me and is
+recorded under Earlier at once; a replayed or restated raise leaves the read state alone, and
+on an item that already has unread attention the raise joins that unread cycle, so nothing
+waiting is marked read. Copy names the trigger, for example
 “Production needs approval” (a single gate whose name fits; otherwise “Job needs
 approval” / “N jobs need approval”), “Rollout failed”, “Rollout finished”, “Agent
 needs permission”, “Agent asked a question”, “Agent waiting”, “Agent finished”,
@@ -2777,11 +2837,11 @@ transport pass through without knowing the item's type:
   that only sets scene fields (`node.update` with nothing else) is saved and broadcast but
   keeps the workspace revision, so a pose change never makes a pending action stale. A
   change that also sets activity, attention, summary or anything else is a new revision.
-- A stale map action from the desktop is applied to the newest workspace when nothing it
-  names changed there apart from session status (scene, summary, activity, attention,
-  indicators); otherwise it is refused with “This changed elsewhere while you were acting
-  on it.” Every refused stale command is recorded in the workspace's
-  `revision_conflicts` table (last 1000) with the commits that landed in between.
+- A stale command is applied to the newest workspace when nothing it acts on changed
+  there apart from session status (scene, summary, activity, attention, indicators); see
+  AGENT-REVISION-STACK under MCP. Every stale command the service sees is recorded in the
+  workspace's `revision_conflicts` table (last 1000 of each outcome) with the commits that landed in
+  between and its `outcome`: `refused`, or `applied` to the newest workspace.
 - `moment`: `{ kind, at }` with kind `stumble`, `bump`, `enter`, `leave` or `coffee`; a
   coffee also carries `along` (0–1, where across the card it was poured, AGENT-COFFEE-01). A
   one-shot: the map plays it once when `at` is now, and nothing clears it. No other moment is
@@ -4513,6 +4573,21 @@ repeats a review; pull requests added while it was off are part of the new basel
 The service keeps its record in the code.review package's plugin storage (`auto-review`)
 and checks every 15 seconds and on workspace changes. Later pushes are not reviewed
 again (Review loop does that).
+An automatic review raises Needs me like a requested one: a run that found nothing leaves
+Needs me (its “Review ready” entry goes to Earlier with the **No findings** cue on the card),
+critical or high findings are My turn, other findings and a text result stay Finished
+“Review ready” (neutral). The same section has the switch **Keep automatic reviews out of
+Needs me** (`autoReview.outOfNeedsMe`, off by default, independent of Review new pull
+requests). When on, the My turn and Finished attention an automatic review raises (“Review
+ready”, urgent findings, “Workflow review ready”) is raised already seen: it never enters
+Needs me, its count, banners or completion notices, and it is listed under Earlier, so it
+stays discoverable. Asking me still asks: an automatic review stopped until the person acts
+(“Review failed”, “Review setup failed”, “Workflow review failed”, a permission prompt) enters
+Needs me as any other item does. Automatic means a direct review this setting started (its request id is the
+one derived from the pull request and agent; a retry by the person is a new request and is
+not automatic) or a workflow review showing a report the workflow posted on its own
+(PR-03-ADOPT). Requested reviews are unchanged. A raise applies the switch as it lands: a
+cycle already in Needs me when it is turned on stays until seen.
 
 **SETTINGS-GROUND-RING — Right click opens the radial menu (MAP-31).** Settings → Map,
 section **Placing items**, has the switch **Right-click opens the radial menu** (off by
@@ -4797,9 +4872,9 @@ to add to the map. `expectedRevision` is optional on `workspace_apply`,
 `workspace_create_item` and `workspace_run_skill`; when it is omitted the service
 applies the request to the newest workspace (read, apply against that revision,
 read again if another writer got there first, at most five times, then the
-conflict is returned). When it is given, the rules are unchanged everywhere: a
-stale revision is refused, even for a command that could have gone without one.
-The reducer always checks a revision; the app always sends one.
+conflict is returned). When it is given and stale, the command is applied to the
+newest workspace if nothing it acts on changed since (AGENT-REVISION-STACK below),
+and refused otherwise. The reducer always checks a revision; the app always sends one.
 The one exception is the user's own placement: a batch from the app (actor `user`) of only
 `node.move`, `nodes.move`, `node.attach` and `node.resize` lands on the current revision
 when another write got there first. A drag is the user's latest intent, and overlaps are
@@ -4837,6 +4912,118 @@ positions the user may be changing. Pass the revision from workspace_read.”
 however far the map has moved, and never applies twice; the same id with another
 payload is refused. Every result carries the new revision. `workspace_settings`
 keeps its own required settings revision.
+
+**AGENT-REVISION-STACK — A stale revision stacks when nothing it acts on changed.**
+The revision moves many times a minute from session status and other people's edits,
+so a command that names the revision of its sender's last read is applied to the
+newest workspace when nothing it acts on changed since, apart from session status;
+changes that do not touch each other stack. This holds for every actor that writes
+through the workspace service (agents, the app, providers and services alike), and the
+same rule decides the app's own retries (`staleConflicts` in
+`packages/core/revision-policy.ts`).
+
+- *What changed* is recorded with each commit, in the same transaction: the ids of the
+  nodes (with the item behind them), resources, links and to-dos whose saved fields
+  differ apart from session status, whether the order of the to-do list (Inbox, Next,
+  Later) changed and whether the view changed; apart, the nodes whose session status
+  changed (not the scene); the nodes whose only change was their place, and the nodes
+  and items whose only change was their title; and the sessions that started working or
+  raised attention of the Asking me or My turn tier (`revision_changes`, the last 10,000
+  revisions). It is read from the rows the commit
+  wrote, so its cost follows the size of the change, not of the map. The decision is
+  taken inside the transaction that would commit the command, on the commands as they
+  are reduced (after filters), so nothing lands between the check and the apply.
+- *What cannot be established is a conflict.* A revision in between without a record
+  (an older version wrote it, it was pruned, a map-size setting re-placed the items, or
+  the gap is larger than what is kept) refuses the command: “What changed after revision
+  N is not recorded, so nothing is applied on top of it.” A write that kept or moved the
+  revision back, and an upgrade, leave every revision up to the one they rewrote
+  unrecorded for good, since the same numbers can come back with other changes: after a
+  rewind from revision R, a revision read after it but at or below R is still refused
+  until the workspace passes R. A record without the status, place or started lists
+  counts as no record.
+- *What a command acts on* is the ids it names (`id`, `ids` and `…Id` fields at any
+  depth; `map:<nodeId>` names its node) and what its reducer branch in
+  `packages/core/control.ts` reads or writes past them on the workspace it is applied
+  to, taken from the same supersets (`reach` in `revision-policy.ts`). A test reduces
+  one command of every type on a map with each of these relations and fails when the
+  reducer changes something the rule does not reach (`command-reach.test.ts`). The test
+  fails until a new command type that needs a revision, or a new selection action, is
+  added to it, and it fails when any one rule's reach is removed: status a command writes
+  must be listed as status, an item it archives or deletes as a session it stops, the
+  item a node is repointed to as reached, and a command that moves an entry within the
+  to-do list as acting on the order. The rule gets the plugin registry, for an item's provider identity and its
+  generated title field.
+
+  | Command | Acts on, besides the ids it names | Why |
+  | --- | --- | --- |
+  | `item.update` | the item's data, not its title; the other nodes showing the item only when the edit changes the type's generated title field | that edit renames every node showing the item; any other edit leaves titles and the other nodes as they are |
+  | `item.resolve`, `item.bind` | the item's data as above; the item with the provider identity the reading or binding gives, and its nodes | the item merges into that one, and a reading replaces its data |
+  | `item.convert` | the aliases, and their status | converting resets the aliases' summary, activity and indicators |
+  | `node.below`, `nodes.action` below | a project's members; the badge notes drawn on the item (`mapBadges`, as the reducer picks them) and the links that make them badges, a badge only for changes other than where it stands | a project goes below with its items, an item with its badges; another linked item does not |
+  | `node.archive`, `nodes.action` archive | a project's members; sessions started since | archiving stops the sessions it reaches (below) |
+  | `node.surface`, `node.restore` | a project's members | they return with the project |
+  | `node.delete` | a project's members, the links it removes, the list-only to-dos attached to it, the view when it shows the item; sessions started since | deleting strips links and to-do attachments, resets the view and stops the session |
+  | `nodes.send` | the linked items | a sent to-do item brings the items linked to it |
+  | `todo.send`, `todo.place` | the linked items, a list-only to-do's attached items and the ids its placement creates | placing a checklist creates nodes and links to its items |
+  | `project.merge` | `into`, the source's members, the to-dos attached to the source | members move into `into` and to-dos are rewritten to it |
+  | `nodes.action` complete, reopen, add-todo, remove-todo, restore, surface | what each single command acts on | the action runs that command per item |
+  | `todo.move` (not to Done), `todos.reorder` | the order of the to-do list | they renumber the group they file into |
+  | `layout.repair` | the whole map | it re-places every item; any change refuses it |
+  | `view.set` | the view | it replaces the whole view |
+  | `attention.set`, `node.update` of status on another session's node | that node's status and its aliases' | below |
+  | every other command | nothing more | its reducer touches only what it names |
+
+  A node whose only change since is where it stands is not acted on unless the command
+  names it or sends it along. A to-do that leaves the list
+  renumbers nothing the command read; the test checks that the order of the entries a
+  command does not reach is unchanged.
+- *Session status* does not refuse a command, with one exception: `attention.set`, and a
+  `node.update` that writes status (summary, activity, attention, indicators, …), on a
+  node other than the sender's own act on that node's status and its aliases', so a
+  stale clear never removes attention raised since; `attention.acknowledge` and
+  `attention.restore` name their versions instead. A session's own reports (`node.update`
+  of its status and `attention.set` on its own node) act on nothing and always stack.
+- *A stale command never stops a session that started since.* `node.archive`,
+  `node.delete` and `nodes.action` archive act on whether a session they archive or
+  delete (a project's members included) started working or began asking after the read
+  (activity became working, or attention whose tier (`attentionTierOf`) is Asking me or
+  My turn was raised): then the command is refused. Going idle, a Finished-tier signal,
+  an acknowledgement, a recap or a summary does not hold them back, so archiving helpers
+  once they report done stacks.
+- *Only commands that never need a revision* (`item.add`, `item.create`,
+  `project.create`, `attention.acknowledge`, `attention.restore`, `node.todo.label`,
+  `node.title.generated`, `todo.context`, `node.rework`) act on nothing here. The
+  conditional ones (`link.save`, `todo.save`, `node.todo`, `node.attach`) act on what
+  they name once a revision is given, so a link or to-do removed since, or an item that
+  left its project since, is not brought back; without a revision they are judged on
+  the newest workspace as before.
+- *Moves and resizes* (`node.move`, `nodes.move`, `node.resize`, `node.place`,
+  `node.surface`, `node.show`, `node.reopen`) act on the items they name only: a
+  neighbour that moved since does not refuse them, and neither does a badge note drawn on
+  a moved item, which `moveItems` never moves (it has no footprint of its own). They place against the newest map,
+  and the reducer's placement (`moveItems`, `freePosition`) settles overlaps with
+  whatever is there now, as it does for the person's own drags. A moved item that was
+  itself moved or resized by someone else is refused. The reach test excuses a node whose
+  only change is its place for these and the other commands whose reducer places items
+  (sends, `todo.place`, `node.complete`, `node.attach`, `project.merge`, `item.convert`,
+  selection actions), and for no other command.
+- *A real conflict* is refused with REVISION_CONFLICT, naming each subject that changed
+  and the commits that changed it: “Revision conflict: expected 41, current 43. a
+  changed since revision 41 (revision 42: user:desktop item.update a). Read the
+  workspace again.” A batch is applied or refused as a whole. The message names at most
+  five subjects, each with the last three commits that changed it, and says how many
+  more changed.
+- Commands an agent may not apply (`project.mute`, `project.merge`, `node.hide`,
+  `node.show`, a hidden item) stay refused. `commandId` replays as before: the receipt
+  keeps the revision the sender named, so the same id and payload replays and another
+  payload under that id is refused.
+- An applied stale command answers with `rebased: { from, onto }` (the revision it named
+  and the one it was applied to) and is recorded in `revision_conflicts` with outcome
+  `applied` once it was reduced and passed the guards, so how often it happens can be
+  counted. Each outcome keeps its last 1,000 records.
+- This holds for the workspace service. The legacy stdio MCP server (`src/mcp/server.ts`)
+  and stores without a record of changes keep refusing every stale revision.
 
 **SETTINGS-07 — Item view sizes and subgroups.** Settings → Items lists a
 subgroup per registered item type, with separate **Claude** and **Codex** groups.
@@ -5494,8 +5681,61 @@ person sets the speed, through this dropdown and the Auto deploy settings window
 `speed` of `github.rollout.autoDeploy` is human-only and refused to any caller but the window.
 Agents may read `autoValidate` and `validationSpeed`, but a batch from any actor other than the person
 (an agent, a provider or a service acting by itself) that changes either on a pull request is refused
-with “Only the person sets Auto validate and the validation speed of a pull request, in its view. You
-may read them.”; an update that leaves both as they are lands.
+with “Only the person sets Auto validate, the validation speed and what every validation is told of a
+pull request. You may read them.”; an update that leaves them as they are lands.
+
+**VALIDATION-INSTRUCTIONS — What every validation is told.** The Auto deploy settings window has,
+under Speed, in both forms (Start auto deploy and Auto deploy settings… while armed), a multi-line
+field **Tell every validation** with the hint “Added to every validation of this pull request's
+rollouts as information from you. It never changes what counts as a pass.” and, from 1,800
+characters on, a count (“1,850 / 2,000”). The pull request stores the text as
+`validationInstructions` beside `validationSpeed`: plain text, at most 2,000 characters, absent for
+none. One cleaning applies when it is saved and again whenever it is read to be sent or shown (the
+window, every prompt, the tag's tooltip): CR LF, CR, U+0085, U+2028 and U+2029 become a newline,
+every other control character (C0, DEL and C1) except tab is removed, and the text is trimmed; on
+reading it is also clipped to 2,000 characters, so a value written another way, a restored backup or
+older data never sends more or other than this rule allows. Like the speed it is
+`settingsData` of the type, never part of its identity, so saving it never remounts the view and
+keeps the cached read. Start auto deploy and Save save a changed text after the speed and, for
+Start, before arming. The speed, the text and arming are one unit in both forms: when any step fails
+(the speed, the text, or arming), what the window already saved is put back and the window stays
+open with the failure, or it says what could not be put back (“The speed is still … : it could not
+be put back to …”, “What every validation is told is still the new text: it could not be put back.”),
+so Cancel after a failure leaves nothing changed by the window. After a put-back fails, the value
+left stored becomes the window's starting point: trying again with it sends nothing for it, and
+going back to the old speed or text is sent as a change. The
+operation `instructions` of `github.rollout.autoDeploy` saves it; it is human-only and refused to
+any caller but the window, and `settings` returns it (`instructions: { current, max, others }`). The
+window shows and edits only its pull request's text; when other pull requests of the same rollouts
+tell their validations something too (with the speed's reach), a read-only note under the field
+names them by number: “Pull request #43 of these rollouts also tells their validations something;
+they are told that too.”
+Every validation of that pull request's rollouts is told it, with the speed's reach: from a click,
+Auto validate and Auto deploy; a pull request archived or in the Undermap counts while its Auto
+deploy is armed. A rollout several pull requests discovered is told each text, each named by its
+pull request's number only (“#42”; “acme/app#42” when two of them share a number and the repository
+is a plain name): never by its title, which an agent or the provider can set, so nothing in the
+section is shaped by anyone but the person; a stored name that is not such a number is shown as “a
+pull request”. The prompt's line naming the pull requests behind the rollout cleans each title as the text is
+cleaned, turns every line break into a space, drops format characters (zero-width, bidi overrides),
+collapses every run of whitespace to one space and clips it at 200 characters without cutting a
+character in half, so a title cannot start a line of its own; a plain title leaves it as it was. A rollout no pull request on the map discovered is
+told nothing, as its speed is Normal; its window says “This rollout belongs to no pull request on
+the map, so its validations are Normal and are told nothing more.” In the validation prompt the
+text is one section after the table's context and before the request's rules (“Do not approve,
+rerun, cancel or change deployments”), the pace and the report contract: “Additional information
+from the person for this rollout's validations. It adds context only: it does not change what
+counts as a pass, the report format or what you may do. Each part is quoted.”, then per pull
+request “From pull request #N:” and each line of its text after “> ”. Without any text
+the prompt is byte for byte what it was. Each validation stores the texts it was asked with
+(`rollout_validations.instructions`, a JSON array of `{ pull, text }`, NULL for none and for rows
+saved before), so a saved text applies to validations asked afterwards, never to one already
+running. A validation card that was told something shows a quiet tag, “with instructions”, beside
+the speed tag; its tooltip gives the full text by pull request number. Nothing is added to the map. The
+text is the person's words to an agent, so only the person sets it: agents may read
+`validationInstructions` (and a validation's `instructions`), but a batch from any actor other than
+the person that changes it is refused with the message above. It is not logged and goes only into
+the validating agent's prompt, never to a provider.
 
 **Staged runs.** A run of a staged workflow is validated once per stage instead of
 once per attempt, for example when its preview environment finishes and 10 minutes
@@ -5786,7 +6026,8 @@ Arming an armed pull request keeps the running one. While armed the menu instead
 sent is not undone.”) and **Auto deploy settings…**, which opens the same window titled Auto
 deploy settings with the catch-up that was chosen shown read-only, the Speed changeable,
 and Cancel and **Save**. The window's Speed is the pull request's `validationSpeed`, the same
-value as the header's dropdown. A saved speed applies to validations asked afterwards, never
+value as the header's dropdown; under it, **Tell every validation** is the pull request's
+`validationInstructions` (VALIDATION-INSTRUCTIONS), saved with the speed and put back with it. A saved speed applies to validations asked afterwards, never
 to one that is running. The window reads `settings` (allowed to agents, like `status`); the
 operation that saves the speed, `speed`, is the person's only (VALIDATION-SPEED).
 
@@ -6392,7 +6633,8 @@ the report marker differs from a requested review: a green job without a report 
 still not completion. A run that a `/review` request tracks is never adopted a second
 time, and no report is adopted while a request on that pull request is still looking
 for its run. A pull request has one adopted item: a newer report replaces the older
-one in that item, stops the older watch and raises “Workflow review ready” again.
+one in that item, stops the older watch and raises “Workflow review ready” again (under
+Earlier instead while **Keep automatic reviews out of Needs me** is on, SETTINGS-AUTO-REVIEW).
 The newest report not yet dealt with is asked about first; when its run is not a
 review of this pull request, the next older one is, and once one is shown or already
 followed by a request, every older report is dealt with too. A report posted before
@@ -6905,9 +7147,14 @@ release as an info notice in the notice corner, "<name> vX.Y.Z is available", un
 person opens it or closes it; a closed notice stays closed for that version only
 (`view.dismissedUpdates`), a newer tag is offered again. For the app the notice opens
 Settings → General, whose About section shows the running version, the newest release,
-when it was checked or why it could not be, and the update command; a packaged app that
-was not installed from a checkout, such as one downloaded from a GitHub release, offers
-**Download** instead, which opens that release's page; for a pack it opens
+when it was checked or why it could not be, and the update command. A packaged macOS app
+installed by the Homebrew cask (its executable inside `/Applications/Agentic Crafting Table.app`
+and an `agentic-crafting-table` entry in `/opt/homebrew/Caskroom` or `/usr/local/Caskroom`,
+decided by the main process) says “Quit the app and run `brew upgrade --cask
+agentic-crafting-table`” and keeps **Check now**; the app never runs `brew` itself. A
+packaged app that was installed neither from a checkout nor by the cask, such as one
+downloaded from a GitHub release, offers **Download** instead, which opens that release's
+page, and names the releases page while no newer release is known; for a pack it opens
 Settings → Plugins with the pack's source and new tag filled in for the usual review.
 Nothing is downloaded or installed by the check. `npm run update` in a checkout refuses
 while the app runs or tracked files have local changes, fetches tags, checks out the
@@ -6948,6 +7195,12 @@ validating installed metadata. Retain the prior build; a completed activation st
 installed. Recovery must also work without a staged build and refuse unfamiliar
 or redirected files instead of guessing which backup to restore.
 An identical verified app must not create another installed copy or rollback build.
+On macOS, `npm run install:local -- --applications` installs the staged build over
+`/Applications/Agentic Crafting Table.app`, where the Homebrew cask installs it, with the same
+guarantees; it also refuses while the app runs from the checkout's installed copy. Its journal,
+private staging copy and rollback builds stay in the checkout's `release/mac-arm64`, never in
+`/Applications`. Linux and Windows refuse the flag. A later `brew upgrade --cask` puts the
+release back over it.
 Compare contents, executable modes and symlink targets rather than version alone.
 Capture that inventory before verifying the staged app and confirm verification
 did not change it. Before activation, compare the private copied bundle with the

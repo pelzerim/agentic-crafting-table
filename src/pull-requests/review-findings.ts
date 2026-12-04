@@ -59,7 +59,7 @@ export type ParsedReview = { kind: 'findings'; review: ReviewFindings } | { kind
 export function clip(value: string, max: number) {
   if (value.length <= max) return value;
   const cut = value.slice(0, max), space = cut.search(/\s\S*$/);
-  return `${(space > max * .6 ? cut.slice(0, space) : cut.slice(0, max - 1)).replace(/[\s,;:.–—-]+$/, '')}…`;
+  return `${(space > max * .6 ? cut.slice(0, space) : cut.slice(0, max - 1)).replace(/[\ud800-\udbff]$/, '').replace(/[\s,;:.–—-]+$/, '')}…`;
 }
 const clean = (value: string, max: number) => clip(value.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '').trim(), max);
 const line = (value: string, max: number) => clean(value.replace(/\s+/g, ' '), max);

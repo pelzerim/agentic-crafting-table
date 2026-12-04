@@ -105,8 +105,19 @@ server, so an agent puts its own pull request, review and notes where they belon
 
 ## Get it running
 
-macOS on Apple silicon, Linux on x64 or arm64 ([what differs](docs/setup.md#on-linux)), or Windows on x64 (early, [what differs](docs/setup.md#on-windows)).
-Node 26 and npm 11 to build; the packaged app brings its own.
+On macOS (Apple silicon), install it with Homebrew:
+
+```sh
+brew install --cask pelzerim/act/agentic-crafting-table
+```
+
+Then open **Agentic Crafting Table** from Applications. The cask installs the released
+build and clears the download quarantine itself, so no `xattr` step is needed.
+
+On Linux (x64 or arm64, [what differs](docs/setup.md#on-linux)), on Windows (x64, early,
+[what differs](docs/setup.md#on-windows)), or to work on the app itself, build it from
+a checkout. Node 26 and npm 11 to build; the packaged app brings its own.
+
 You also want the Claude Code CLI and the GitHub CLI signed in; Codex, Linear, Slack
 and Notion are optional. [Setup](docs/setup.md) lists every tool with its `brew`
 or `npm` install and a check, and [the setup prompt](docs/setup-prompt.md) is the
@@ -128,6 +139,9 @@ npm run install:local    # install it (quit the running app first)
 Then launch `release/mac-arm64/Agentic Crafting Table.app`; on Linux, open
 **Agentic Crafting Table** from the launcher; on Windows, run
 `release\win-x64\Agentic Crafting Table\Contents\agentic-crafting-table.exe`.
+On macOS, `npm run install:local -- --applications` puts a local build where the cask
+installed the app instead; a later `brew upgrade --cask agentic-crafting-table` puts the
+release back.
 
 First steps:
 1. **Create your first project** and give it a working directory.
@@ -141,14 +155,21 @@ Middle-click any item to open it on the web.
 ### Updating
 
 Releases are tags (`vX.Y.Z`); [CHANGELOG.md](CHANGELOG.md) lists what each one
-changed. The app tells you when a newer one exists. Quit it, then:
+changed. The app tells you when a newer one exists. Quit it, then for a Homebrew
+install:
+
+```sh
+brew upgrade --cask agentic-crafting-table
+```
+
+and for an install from a checkout:
 
 ```sh
 npm run update           # check out the newest release, build it and install it
 ```
 
-It refuses while the app runs or the checkout has local changes. Your projects and
-settings stay where they are.
+`npm run update` refuses while the app runs or the checkout has local changes. Your
+projects and settings stay where they are either way.
 
 0.1.0 has no `npm run update` yet, so move off it once by hand, with the app quit:
 

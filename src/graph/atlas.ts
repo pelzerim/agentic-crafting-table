@@ -1,7 +1,7 @@
 import type { Point } from './neighborhood.ts';
 import { outlineDistance } from './neighborhood.ts';
-import { attentionItems, attentionTiers } from './attention.ts';
-import type { AttentionTier } from './attention.ts';
+import { attentionCounts, attentionItems, attentionTiers } from './attention.ts';
+import type { AttentionOutcome, AttentionTier } from './attention.ts';
 import type { GraphNode } from './graph.ts';
 
 /** The Atlas is a semantic minimap: project blobs plus one glyph per item state.
@@ -10,8 +10,11 @@ export interface AtlasRect { x: number; y: number; width: number; height: number
 export interface AtlasProject { id: string; points: readonly Point[]; left: number; top: number; right: number; bottom: number; center: Point }
 export interface AtlasItem { id: string; x: number; y: number; width: number; height: number; projectId?: string; resourceId?: string; activity?: string; completedAt?: string }
 export type AtlasGlyphKind = 'idle' | 'working' | 'needs';
-/** A `needs` glyph carries its tier; a merged one the highest tier of its items. */
-export interface AtlasGlyph { kind: AtlasGlyphKind; ids: string[]; projectId?: string; x: number; y: number; count: number; tier?: AttentionTier }
+/** A `needs` glyph carries its tier and the outcome of its mark; a merged one the highest tier of its
+ * items and the worst outcome among its items of that tier (`attentionCounts`). */
+export interface AtlasGlyph { kind: AtlasGlyphKind; ids: string[]; projectId?: string; x: number; y: number; count: number; tier?: AttentionTier; outcome?: AttentionOutcome }
+/** The tier and mark outcome of a card's Needs me entry. */
+export interface AtlasNeed { tier: AttentionTier; outcome: AttentionOutcome }
 /** Atlas pixel = world * scale + offset. */
 export interface AtlasTransform { scale: number; x: number; y: number }
 export type AtlasDirection = 'left' | 'right' | 'up' | 'down';
@@ -37,16 +40,16 @@ export function atlasTransform(bounds: AtlasRect, size: { width: number; height:
   return { scale, x: size.width / 2 - (bounds.x + bounds.width / 2) * scale, y: size.height / 2 - (bounds.y + bounds.height / 2) * scale };
 }
 
-export function atlasGlyphKind(item: AtlasItem, needsMe: ReadonlyMap<string, AttentionTier>): AtlasGlyphKind | undefined {
+export function atlasGlyphKind(item: AtlasItem, needsMe: ReadonlyMap<string, AtlasNeed>): AtlasGlyphKind | undefined {
   if (!item.resourceId) return undefined;
   if (needsMe.has(item.id)) return 'needs';
   if (item.completedAt) return undefined;
   return item.activity === 'working' ? 'working' : 'idle';
 }
 
-/** Every card that shows Needs me, with the tier of its resource's entry. */
-export function needsMeIds(nodes: readonly (GraphNode & { attention?: string })[]): Map<string, AttentionTier> {
-  return new Map(attentionItems(nodes).flatMap(entry => entry.aliases.map(alias => [alias.id, entry.tier] as const)));
+/** Every card that shows Needs me, with the tier and mark outcome of its resource's entry. */
+export function needsMeIds(nodes: readonly (GraphNode & { attention?: string })[]): Map<string, AtlasNeed> {
+  return new Map(attentionItems(nodes).flatMap(entry => entry.aliases.map(alias => [alias.id, { tier: entry.tier, outcome: entry.outcome }] as const)));
 }
 
 function medianSpacing(points: readonly { x: number; y: number }[]) {
@@ -63,15 +66,15 @@ function medianSpacing(points: readonly { x: number; y: number }[]) {
  * there are many projects; a project's Asking me and My turn badges collapse into one count,
  * in the shape of the highest tier, when they overlap. Finished dots are never counted: they
  * stay single and go where idle dots go. Items of `muted` projects get no mark at all. */
-export function atlasGlyphs(items: readonly AtlasItem[], needsMe: ReadonlyMap<string, AttentionTier>, transform: AtlasTransform, projectCount: number, muted?: ReadonlySet<string>): AtlasGlyph[] {
+export function atlasGlyphs(items: readonly AtlasItem[], needsMe: ReadonlyMap<string, AtlasNeed>, transform: AtlasTransform, projectCount: number, muted?: ReadonlySet<string>): AtlasGlyph[] {
   const placed = items.flatMap(item => {
     const kind = item.projectId && muted?.has(item.projectId) ? undefined : atlasGlyphKind(item, needsMe);
     return kind ? [{ item, kind, x: item.x * transform.scale + transform.x, y: item.y * transform.scale + transform.y }] : [];
   });
   const many = projectCount >= ATLAS_COLLAPSE_PROJECTS;
   const dropIdle = many || medianSpacing(placed.filter(glyph => glyph.kind !== 'needs')) < MIN_IDLE_SPACING;
-  const tierOf = (glyph: typeof placed[number]) => needsMe.get(glyph.item.id)!;
-  const single = (glyph: typeof placed[number]): AtlasGlyph => ({ kind: glyph.kind, ids: [glyph.item.id], projectId: glyph.item.projectId, x: glyph.x, y: glyph.y, count: 1, ...(glyph.kind === 'needs' ? { tier: tierOf(glyph) } : {}) });
+  const tierOf = (glyph: typeof placed[number]) => needsMe.get(glyph.item.id)!.tier;
+  const single = (glyph: typeof placed[number]): AtlasGlyph => ({ kind: glyph.kind, ids: [glyph.item.id], projectId: glyph.item.projectId, x: glyph.x, y: glyph.y, count: 1, ...(glyph.kind === 'needs' ? needsMe.get(glyph.item.id) : {}) });
   const groups = new Map<string, typeof placed>(), badges: AtlasGlyph[] = [];
   const finished = placed.filter(glyph => glyph.kind === 'needs' && tierOf(glyph) === 'finished');
   for (const glyph of placed.filter(glyph => glyph.kind === 'needs' && tierOf(glyph) !== 'finished')) {
@@ -81,7 +84,8 @@ export function atlasGlyphs(items: readonly AtlasItem[], needsMe: ReadonlyMap<st
   for (const group of groups.values()) {
     const overlap = group.some((a, i) => group.slice(i + 1).some(b => Math.hypot(a.x - b.x, a.y - b.y) < BADGE_OVERLAP));
     if (!group[0].item.projectId || group.length < 2 || !(many || overlap)) { badges.push(...group.map(single)); continue; }
-    badges.push({ kind: 'needs', tier: attentionTiers.find(tier => group.some(glyph => tierOf(glyph) === tier)), ids: group.map(glyph => glyph.item.id), projectId: group[0].item.projectId, count: new Set(group.map(glyph => glyph.item.resourceId ?? glyph.item.id)).size,
+    const counts = attentionCounts(group.map(glyph => needsMe.get(glyph.item.id)!));
+    badges.push({ kind: 'needs', tier: counts.top, ...(counts.top ? { outcome: counts.outcomes[counts.top] } : {}), ids: group.map(glyph => glyph.item.id), projectId: group[0].item.projectId, count: new Set(group.map(glyph => glyph.item.resourceId ?? glyph.item.id)).size,
       x: group.reduce((sum, glyph) => sum + glyph.x, 0) / group.length, y: group.reduce((sum, glyph) => sum + glyph.y, 0) / group.length });
   }
   return [...placed.filter(glyph => glyph.kind === 'idle' && !dropIdle).map(single), ...placed.filter(glyph => glyph.kind === 'working').map(single), ...(many ? [] : finished.map(single)), ...badges];

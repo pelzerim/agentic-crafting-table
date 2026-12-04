@@ -13,6 +13,7 @@ import { useRailTool } from './rail-state.ts';
 import { shortcutKey, useWorkspaceShortcuts } from './shortcuts.ts';
 import { ItemIcon } from './icons.tsx';
 import { TierCounts, TierMark } from './ui/tier-mark.tsx';
+import { AttentionPhrases } from './ui/attention-phrases.tsx';
 import { PixelGlyph } from './ui/pixel-glyph.tsx';
 import { Button } from './ui/button.tsx';
 
@@ -90,6 +91,7 @@ export function NeedsMeTool({ size, onSize, ...props }: AttentionRowsProps & { s
   // Receipts freeze at click time, so attention that arrives while earlier rows clear stays unread.
   const clearAll = async () => { const receipts = shown.map(item => attentionReceipt(item.aliases, item.node.id)); setClearing(true); try { for (const receipt of receipts) await rows.dismiss(receipt.id, receipt); } finally { setClearing(false); } };
   const { rail, open, pinned } = useRailTool('attention'), counts = attentionCounts(rows.items, rows.counting), count = counts.needsMe, button = needsMeButton(counts);
+  const outcome = counts.top && counts.outcomes[counts.top];
   // The slot is filled for the highest tier that is counted; uncounted Finished work only tints it.
   const filled = counts.top && (counts.top !== 'finished' || count > 0);
   const root = useRef<HTMLElement>(null), closeTimer = useRef<ReturnType<typeof setTimeout>>(undefined), takeFocus = useRef(false);
@@ -126,9 +128,9 @@ export function NeedsMeTool({ size, onSize, ...props }: AttentionRowsProps & { s
     onSize={next => { if (resizing) setDraft(next); else onSize(next); }} onResizing={active => { setResizing(active); if (active) { clearTimeout(closeTimer.current); setDraft(size); } else { if (draft) onSize(draft); setDraft(undefined); } }}
     onPointerEnter={() => clearTimeout(closeTimer.current)} onPointerLeave={leave}
     onKeyDownCapture={event => { if (event.key === 'Escape' && open) { event.preventDefault(); event.stopPropagation(); close(); } }}
-    toggle={{ label: button.label, title: button.title, pressed: pinned, className: `${filled ? 'needs-me-button' : 'needs-me-quiet'}${counts.top ? ` needs-me-tier-${counts.top}` : ''}`,
+    toggle={{ label: button.label, title: button.title, pressed: pinned, className: `${filled ? 'needs-me-button' : 'needs-me-quiet'}${counts.top ? ` needs-me-tier-${counts.top}` : ''}${outcome && outcome !== 'neutral' ? ` needs-me-${outcome}` : ''}`,
       shortcut: `${shortcutKey('rail.attention')} ${shortcutKey('attention.toggle')}`, onClick: slotClick, onDwell: () => { clearTimeout(closeTimer.current); rail.open('attention'); },
-      icon: counts.top ? <TierMark tier={counts.top} className="needs-me-shape" /> : <ItemIcon icon="bang" />, badge: count > 0 && <span className="needs-me-count" aria-hidden="true">{count}</span> }}
+      icon: counts.top ? <TierMark tier={counts.top} outcome={outcome} className="needs-me-shape" /> : <ItemIcon icon="bang" />, badge: count > 0 && <span className="needs-me-count" aria-hidden="true">{count}</span> }}
     heading={<><h2 className="needs-me-title">{NEEDS_ME}</h2>{counts.top && <span className="needs-me-tiers"><TierCounts counts={counts} /></span>}
       <span className="needs-me-actions">
         <Button size="sm" variant="quiet" className="needs-me-order" title={time === 'newest' ? 'Show the oldest first in each group' : 'Show the newest first in each group'} onClick={flip}>{time === 'newest' ? 'Newest first' : 'Oldest first'}</Button>
@@ -170,7 +172,7 @@ function AttentionRows({ items, muted = [], counting, state, reveal, locate, hig
     const clear = () => { setHovered(undefined); setFocused(undefined); };
     window.addEventListener('blur', clear); return () => window.removeEventListener('blur', clear);
   }, []);
-  const row = (item: AttentionItem) => <div key={item.identity} className="attention-row" data-tier={item.tier}
+  const row = (item: AttentionItem, muted = false) => <div key={item.identity} className="attention-row" data-tier={item.tier} data-outcome={muted ? undefined : item.outcome}
       onPointerEnter={() => { setHovered(item.identity); setFocused(undefined); }} onPointerLeave={() => setHovered(undefined)}
       onPointerDown={() => setFocused(undefined)}
       onMouseDown={event => { if (event.button === 1) event.preventDefault(); }}
@@ -178,7 +180,7 @@ function AttentionRows({ items, muted = [], counting, state, reveal, locate, hig
       onFocusCapture={event => { if (event.target.matches(':focus-visible')) setFocused(item.identity); }}
       onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(undefined); }}>
     <button className="attention-entry" aria-label={`Open ${item.node.title}`} aria-description={attentionLabel(item.tier, item.details.join(' · '))} onClick={() => { reveal(item.node.id); close(); }}>
-      <strong>{item.node.title}<BadgeChips badges={badges.get(item.node.id)} /></strong><span className="attention-reason" data-tier={item.tier}><TierMark tier={item.tier} />{item.details.join(' · ')}{attentionAge(item.since, now) && <span className="attention-age"> · {attentionAge(item.since, now)}</span>}</span>
+      <strong>{item.node.title}<BadgeChips badges={badges.get(item.node.id)} /></strong><span className="attention-reason" data-tier={item.tier}><TierMark tier={item.tier} outcome={item.outcome} /><AttentionPhrases details={item.details} outcomes={item.outcomes} />{attentionAge(item.since, now) && <span className="attention-age"> · {attentionAge(item.since, now)}</span>}</span>
       {summaries.get(item.identity) && <span className="attention-summary" data-said={agentSaid(nodes.get(item.node.id)) ? true : undefined} title={summaries.get(item.identity)}>{summaries.get(item.identity)}</span>}
       <small>{[...new Set(item.aliases.map(alias => nodes.get(alias.projectId ?? '')?.title ?? 'Floating item'))].join(' · ')}{item.node.completedAt ? ' · Marked done' : ''}</small>
     </button><div className="attention-actions">
@@ -190,11 +192,11 @@ function AttentionRows({ items, muted = [], counting, state, reveal, locate, hig
     {attentionTiers.map(tier => { const group = items.filter(item => item.tier === tier), info = attentionTierInfo[tier], open = !folded.has(tier);
       return group.length > 0 && <div key={tier} className="attention-tier" role="group" aria-label={info.name} data-tier={tier} data-folded={open ? undefined : true}>
         <h3><button type="button" className="attention-fold" aria-expanded={open} title={open ? `Collapse ${info.name}` : `Expand ${info.name}`} onClick={() => toggle(tier)}>
-          <TierMark tier={tier} /><span>{info.name} · {group.length}</span>{tier === 'finished' && !counting?.countFinished && <small>not counted</small>}<PixelGlyph name="chevron" /></button></h3>{open && group.map(row)}</div>; })}
+          <TierMark tier={tier} outcome={attentionCounts(group).outcomes[tier]} /><span>{info.name} · {group.length}</span>{tier === 'finished' && !counting?.countFinished && <small>not counted</small>}<PixelGlyph name="chevron" /></button></h3>{open && group.map(item => row(item))}</div>; })}
     {muted.length > 0 && <div className="attention-muted" role="group" aria-label="Muted projects">
       <button type="button" className="attention-muted-toggle" aria-expanded={mutedOpen} title="In muted projects; not counted anywhere and not announced" onClick={() => setMutedOpen(open => !open)}>
         <PixelGlyph name="moon" /><span>Muted · {muted.length}</span><PixelGlyph name="chevron" /></button>
-      {mutedOpen && muted.map(row)}
+      {mutedOpen && muted.map(item => row(item, true))}
     </div>}
     {(history.entries.length > 0 || history.failed) && <div className="attention-earlier" role="group" aria-label="Earlier" data-folded={folded.has('earlier') || undefined}>
       <h3><button type="button" className="attention-fold" aria-expanded={!folded.has('earlier')} title={folded.has('earlier') ? 'Expand Earlier' : 'Collapse Earlier'} onClick={() => toggle('earlier')}>

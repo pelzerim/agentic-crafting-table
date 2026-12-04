@@ -1,17 +1,23 @@
 import { execFileSync } from 'node:child_process';
+import { resolve } from 'node:path';
 import { installBundle, recoverBundle } from '../packages/desktop-update/install.ts';
+import { localInstallTarget } from '../packages/core/bundle-layout.ts';
 import { bundleInfo, executableIn, installedBundle, isRunningFrom, registerDesktopEntry, stagedBundle } from './local-bundle.mjs';
 
-const source = stagedBundle, destination = installedBundle;
-if (process.argv.slice(2).some(arg => arg !== '--recover-only')) throw new Error('Usage: npm run install:local [-- --recover-only]');
+const args = process.argv.slice(2);
+if (args.some(arg => arg !== '--recover-only' && arg !== '--applications')) throw new Error('Usage: npm run install:local [-- [--applications] [--recover-only]]');
+const target = localInstallTarget(process.platform, process.arch, args.includes('--applications'));
+if ('refusal' in target) { console.error(target.refusal); process.exit(1); }
+const source = stagedBundle, destination = resolve(target.destination), installerDirectory = resolve(target.installerDirectory);
 const assertStopped = async () => {
-  if (isRunningFrom([source, destination])) throw new Error('Quit Agentic Crafting Table before installing. The app or its background services are still running; no files were replaced.');
+  if (isRunningFrom([...new Set([source, installedBundle, destination])])) throw new Error('Quit Agentic Crafting Table before installing. The app or its background services are still running; no files were replaced.');
 };
-if (process.argv.includes('--recover-only')) {
-  const result = await recoverBundle(destination, assertStopped);
+if (args.includes('--recover-only')) {
+  const result = await recoverBundle(destination, assertStopped, { installerDirectory });
   console.log(`Installer recovery: ${result.recovery ?? 'nothing pending'}\nWorkspace data was not changed.`);
 } else {
   const result = await installBundle(source, destination, assertStopped, {
+    installerDirectory,
     async verify(staged, installed) {
       // Recovery runs first: an interrupted swap can temporarily omit the bundle info.
       const identifier = bundleInfo(staged).identifier;

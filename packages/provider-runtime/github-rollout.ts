@@ -3,6 +3,7 @@ import { GitHubError, checkedGitHubResponse } from './github.ts';
 import type { GitHubTransport } from './github.ts';
 import type { JsonObject, ResourceSnapshot } from '../../src/resource-plugins/types.ts';
 import type { ResourceIndicator } from '../../src/resource-plugins/indicators.ts';
+import type { AttentionOutcome } from '../../src/graph/attention.ts';
 import { githubRollout } from '../../src/resource-plugins/items/github-rollout/definition.ts';
 
 const id = z.number().int().positive().safe(), text = z.string().max(1000);
@@ -84,6 +85,7 @@ export function rolloutStatus(value: RolloutObservation) {
   return { state, indicator, progress, label: `${indicator.label}${jobs.length ? ` · ${progress}` : ''}${state === 'failed' && live ? ' · still running' : ''}`,
     // Runs waiting on a gate are idle; queued runs count as work about to start.
     activity: (live && (state === 'ongoing' || state === 'queued' || (state === 'failed' && jobs.some(j => j.status === 'in_progress'))) ? 'working' : run?.status === 'completed' ? 'complete' : 'idle') as ResourceSnapshot['activity'], reason, ...(reason && note ? { note } : {}),
+    ...(reason ? { outcome: (state === 'failed' ? 'bad' : state === 'passed' ? 'good' : 'neutral') as AttentionOutcome } : {}),
     eventId: run ? `${run.id}:${run.run_attempt}:${run.status === 'completed' ? 'finished' : 'active'}:${state}:${gateKey}` : 'no-runs' };
 }
 

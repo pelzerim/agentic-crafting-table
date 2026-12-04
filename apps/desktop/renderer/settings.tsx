@@ -14,7 +14,7 @@ import type { SettingsSnapshot } from '../../../packages/core/settings.ts';
 import type { AppSettings } from '../../../packages/core/settings.ts';
 import { REVIEW_AGENTS } from '../../../src/pull-requests/review-agents.ts';
 import { STANDUP_ENABLED } from '../../../packages/core/standup.ts';
-import { UPDATE_COMMAND, appReleaseUrl, appUpdateRow } from '../../../packages/core/updates.ts';
+import { appReleaseUrl, appUpdateDescription, appUpdateRow } from '../../../packages/core/updates.ts';
 import type { UpdateStatus } from '../../../packages/core/updates.ts';
 import { Button } from './ui/button.tsx';
 import { claudePermissionSettings } from '../../../packages/core/claude-settings.ts';
@@ -99,7 +99,8 @@ export function Settings({ startGuide, close, providers, plugins, openArchive, c
   const [checkingUpdates, setCheckingUpdates] = useState(false), [updateCheck, setUpdateCheck] = useState(true), updates = updatesProp?.status;
   const checkUpdates = () => { setCheckingUpdates(true); updatesProp?.check().catch(() => {}).finally(() => setCheckingUpdates(false)); };
   const [restartError, setRestartError] = useState<string>();
-  const updateRow = appUpdateRow({ app: updates?.app, checkout: Boolean(appInfo?.updateRestart), packaged: Boolean(appInfo?.packaged), failure: restartError ? { at: Infinity, message: restartError } : appInfo?.updateFailure });
+  const install = { app: updates?.app, checkout: Boolean(appInfo?.updateRestart), packaged: Boolean(appInfo?.packaged), homebrew: Boolean(appInfo?.homebrew) };
+  const updateRow = appUpdateRow({ ...install, failure: restartError ? { at: Infinity, message: restartError } : appInfo?.updateFailure });
   const updateAndRestart = () => { setRestartError(undefined); window.craftingTable.updatesRestart().catch(error => setRestartError(error.message)); };
   useEffect(() => { let mounted = true; window.craftingTable.appInfo().then(info => { if (mounted) setAppInfo(info); }).catch(error => { if (mounted) setInfoError(String(error)); }); return () => { mounted = false; }; }, []);
   const sections = ['Connections', 'Items', 'Agents', 'Secrets', 'Remote boxes', 'Map', 'Notifications', 'AI features', 'General', ...adventSettingsPages(), 'Plugins', 'Data & diagnostics'] as const;
@@ -153,7 +154,7 @@ export function Settings({ startGuide, close, providers, plugins, openArchive, c
     if (features.messageQueue) return;
     void window.craftingTable.workspaceRead().then(snapshot => setHeldMessages(Object.values((snapshot as { agentMessages?: Record<string, { count: number }> }).agentMessages ?? {}).reduce((total, entry) => total + entry.count, 0)), () => {});
   }, [features.messageQueue]);
-  const [warnBeforeClosing, setWarnBeforeClosing] = useState(true), [agentsActForPerson, setAgentsActForPerson] = useState(true), [doubleClickOpensWeb, setDoubleClickOpensWeb] = useState(false), [snapToGrid, setSnapToGrid] = useState(false), [groundRightClickRing, setGroundRightClickRing] = useState(false), [offscreenAttention, setOffscreenAttention] = useState(false), [reviewOpenCounts, setReviewOpenCounts] = useState(false), [sessionCracks, setSessionCracks] = useState(false), [agentMessagesOnCards, setAgentMessagesOnCards] = useState(false), [boxClouds, setBoxClouds] = useState(true), [mapCorner, setMapCorner] = useState<AppSettings['mapCorner']>('projects'), [mapCollisions, setMapCollisions] = useState<AppSettings['mapCollisions']>('shove'), [appearance, setAppearance] = useState<AppSettings['appearance']>('system'), [itemDelete, setItemDelete] = useState(false), [autoReview, setAutoReview] = useState<AppSettings['autoReview']>({ enabled: false, agents: ['claude'] }), [mapPlots, setMapPlots] = useState(true), [hideImpliedLinks, setHideImpliedLinks] = useState(true);
+  const [warnBeforeClosing, setWarnBeforeClosing] = useState(true), [agentsActForPerson, setAgentsActForPerson] = useState(true), [doubleClickOpensWeb, setDoubleClickOpensWeb] = useState(false), [snapToGrid, setSnapToGrid] = useState(false), [groundRightClickRing, setGroundRightClickRing] = useState(false), [offscreenAttention, setOffscreenAttention] = useState(false), [reviewOpenCounts, setReviewOpenCounts] = useState(false), [sessionCracks, setSessionCracks] = useState(false), [agentMessagesOnCards, setAgentMessagesOnCards] = useState(false), [boxClouds, setBoxClouds] = useState(true), [mapCorner, setMapCorner] = useState<AppSettings['mapCorner']>('projects'), [mapCollisions, setMapCollisions] = useState<AppSettings['mapCollisions']>('shove'), [appearance, setAppearance] = useState<AppSettings['appearance']>('system'), [itemDelete, setItemDelete] = useState(false), [autoReview, setAutoReview] = useState<AppSettings['autoReview']>({ enabled: false, agents: ['claude'], outOfNeedsMe: false }), [mapPlots, setMapPlots] = useState(true), [hideImpliedLinks, setHideImpliedLinks] = useState(true);
   const [advent, setAdvent] = useState<AppSettings['advent']>({ enabled: true, opened: {}, switchedOff: [], giftOptions: {} });
   const [itemViews, setItemViews] = useState<AppSettings['itemViews']>({});
   const [pluginSettings, setPluginSettings] = useState<AppSettings['plugins']>({}), pluginPages = useMemo(() => pluginSettingsPages(plugins), [plugins]);
@@ -246,6 +247,7 @@ export function Settings({ startGuide, close, providers, plugins, openArchive, c
           <SettingRow label="Review new pull requests" meta="Off by default"><Switch checked={autoReview.enabled} change={enabled => setAutoReview({ ...autoReview, enabled })} /></SettingRow>
           {REVIEW_AGENTS.map(agent => <div key={agent.id} className="settings-choice"><label><input type="checkbox" disabled={!autoReview.enabled} checked={autoReview.agents.includes(agent.id)}
             onChange={event => setAutoReview({ ...autoReview, agents: REVIEW_AGENTS.map(known => known.id).filter(id => id === agent.id ? event.target.checked : autoReview.agents.includes(id)) })} />{agent.name}</label></div>)}
+          <SettingRow label="Keep automatic reviews out of Needs me" description="Reviews started here, and reports a review workflow posts on its own, list their results under Earlier instead of Needs me. A review that failed still asks." meta="Off by default"><Switch checked={autoReview.outOfNeedsMe} change={outOfNeedsMe => setAutoReview({ ...autoReview, outOfNeedsMe })} /></SettingRow>
         </SettingsSection><SettingsSection label="Map card">
           <SettingRow label="Labels on the card" description="Shows up to three of the pull request's GitHub labels on its map card, in their own colours, then +N. The open view lists all of them either way." meta="Off by default"><Switch checked={cardLabels} change={setCardLabels} /></SettingRow>
         </SettingsSection><SettingsSection label="Conversation" description="What appears in pull request conversations. Approval and check status sync regardless.">
@@ -481,7 +483,7 @@ export function Settings({ startGuide, close, providers, plugins, openArchive, c
           <SettingRow label="Warn before closing with active sessions" description="Closing the window keeps sessions running in the background; reopen it from the Dock. Quit stops them: when this is off, Quit saves and stops running sessions right away. Startup recovery still applies." meta="Off by default"><Switch checked={warnBeforeClosing} change={setWarnBeforeClosing} /></SettingRow>
         </SettingsSection>
         <SettingsSection label="About">
-          <SettingRow label="Version" description={updateRow.action === 'restart' ? `${updates!.app.latest} is available. Update and restart quits the app, checks out the newest release in your checkout, builds and installs it, then reopens the app. Sessions come back as after any quit.` : updateRow.action === 'download' ? `${updates!.app.latest} is available. Download opens its release page: quit the app and replace it with the new build.` : updates?.app.available && updates.app.latest ? `${updates.app.latest} is available. In your checkout, quit the app and run ${UPDATE_COMMAND}: it checks out the newest release, builds it and installs it in place.` : `Releases are tags of the public repository. To update, quit the app and run ${UPDATE_COMMAND} in your checkout.`}
+          <SettingRow label="Version" description={appUpdateDescription(install)}
             meta={updateRow.failure ? <span className="settings-update-status" role="alert">Update{updateRow.failure.tag ? ` to ${updateRow.failure.tag}` : ''} failed: {updateRow.failure.message}</span> : <span className="settings-update-status" role="status">{updateStatusText(appInfo, updates)}</span>}>
             {updateRow.action === 'restart' ? <Button size="sm" onClick={updateAndRestart}>Update and restart</Button>
               : updateRow.action === 'download' ? <Button size="sm" onClick={() => { void window.craftingTable.openUrl(appReleaseUrl(updates!.app.latest!)).catch(() => {}); }}>Download</Button>

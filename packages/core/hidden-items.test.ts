@@ -28,7 +28,7 @@ test('an item created hidden is kept with its label but is no obstacle, Needs me
   assert.deepEqual(layoutFootprints(state.nodes, state.resources, registry).map(box => box.id).sort(), ['rollout']);
   state = await f.apply({ type: 'node.update', id: 'validator', activity: 'working', attention: 'input' });
   assert.deepEqual(attentionItems(state.nodes), []);
-  assert.deepEqual(projectActivity('p', state.nodes as any), { working: 0, needsMe: 0, asking: 0, turn: 0, finished: 0 });
+  assert.deepEqual(projectActivity('p', state.nodes as any), { working: 0, needsMe: 0, asking: 0, turn: 0, finished: 0, outcomes: {} });
   // The next item takes the slot beside the rollout the hidden one would have held.
   state = await f.apply(agent('visible'));
   assert.deepEqual(node(state, 'visible').position, hidden.position);

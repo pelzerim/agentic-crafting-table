@@ -57,7 +57,7 @@ test('Undermap dashboards omit Needs you and Working, and empty sections stay em
   assert.equal(below.pipelines[0].total, 6); assert.equal(below.pipelines[0].groups.reduce((sum, group) => sum + group.yours, 0), 0);
   assert.ok(below.pipelines[0].cells.every(cell => !cell.needsYou));
   const quiet = projectDashboard('q', [{ id: 'q', title: 'Quiet', position: { x: 0, y: 0 } }], { pipelineOf, tallyOf });
-  assert.deepEqual(quiet, { id: 'q', title: 'Quiet', items: 0, needs: 0, counts: { asking: 0, turn: 0, finished: 0, needsMe: 0 }, needsYou: [], waiting: [], working: [], pipelines: [], pipelineIds: [], tallies: [], todos: { open: [], done: 0 }, plots: [], lastActivityAt: undefined });
+  assert.deepEqual(quiet, { id: 'q', title: 'Quiet', items: 0, needs: 0, counts: { asking: 0, turn: 0, finished: 0, needsMe: 0, outcomes: {} }, needsYou: [], waiting: [], working: [], pipelines: [], pipelineIds: [], tallies: [], todos: { open: [], done: 0 }, plots: [], lastActivityAt: undefined });
 });
 
 test('layout picks full or compact from the on-screen size and truncates long lists with +N more', () => {
@@ -348,8 +348,34 @@ test('Needs me rows carry their tier and wait; the counted number leaves Finishe
   const plots = [{ id: 'plot', projectId: 'p', name: 'Thumbnail', memberIds: ['ask', 'done', 'review'], source: 'local' as const, hidden: false, color: 'rose' as const, pinnedMemberIds: [] }];
   const board = projectDashboard('p', members, { plots });
   assert.deepEqual(board.needsYou.map(row => [row.id, row.tier, row.detail, row.since]), [['ask', 'asking', 'Needs permission to push', '2026-10-06T10:00:00.000Z'], ['review', 'turn', 'Ready for your review', '2026-10-06T09:00:00.000Z'], ['checks', 'turn', 'Checks failing', '2026-10-06T08:00:00.000Z'], ['done', 'finished', 'Finished · ready to view', '2026-10-06T07:00:00.000Z']]);
-  assert.deepEqual(board.counts, { asking: 1, turn: 2, finished: 1, needsMe: 3, top: 'asking' });
+  assert.deepEqual(board.counts, { asking: 1, turn: 2, finished: 1, needsMe: 3, top: 'asking', outcomes: { asking: 'neutral', turn: 'bad', finished: 'good' } });
   assert.equal(projectDashboard('p', members, { counting: { countFinished: true } }).counts.needsMe, 4);
-  assert.deepEqual(board.plots.map(plot => plot.tiers), [{ asking: 1, turn: 1, finished: 1 }]);
-  assert.deepEqual(projectDashboard('p', members, { paused: true, plots }).counts, { asking: 0, turn: 0, finished: 0, needsMe: 0 });
+  assert.deepEqual(board.plots.map(plot => plot.tiers), [{ asking: 1, turn: 1, finished: 1, outcomes: { asking: 'neutral', turn: 'neutral', finished: 'good' } }]);
+  assert.deepEqual(projectDashboard('p', members, { paused: true, plots }).counts, { asking: 0, turn: 0, finished: 0, needsMe: 0, outcomes: {} });
+});
+
+test('Needs me rows, waiting rows and the preview carry the outcome of the mark and of each reason, as Needs me says them', () => {
+  const marked = [...nodes,
+    item('done', { title: 'Rollout', attentionSources: { rollout: 'finished' }, attentionNotes: { rollout: 'Rollout finished' } }),
+    item('cancelled', { title: 'Cancelled', attentionSources: { rollout: 'finished' }, attentionNotes: { rollout: 'Rollout cancelled' }, attentionOutcomes: { rollout: 'neutral' } }),
+    item('waits', { title: 'Gate', attentionSources: { gate: 'error' }, attentionNotes: { gate: 'Gate failed' }, attentionVersion: 2, attentionSeenVersion: 2 })] as Node[];
+  const board = projectDashboard('p', marked), row = (id: string) => board.needsYou.find(entry => entry.id === id)!;
+  assert.deepEqual([row('pr-b').outcome, row('pr-b').detailOutcome], ['bad', 'bad']);
+  assert.deepEqual([row('pr-d').outcome, row('pr-d').detailOutcome], ['neutral', 'neutral']);
+  assert.deepEqual([row('done').outcome, row('done').detailOutcome, row('done').detail], ['good', 'good', 'Rollout finished']);
+  assert.deepEqual([row('cancelled').outcome, row('cancelled').detailOutcome], ['neutral', 'neutral'], 'a source that sends its own outcome keeps it');
+  const waiting = board.waiting.find(entry => entry.id === 'waits')!;
+  assert.deepEqual([waiting.detail, waiting.tier, waiting.outcome, waiting.detailOutcome], ['Gate failed', 'asking', 'bad', 'bad'], 'seen but still waiting');
+  const preview = dashboardPreview('done', marked, [], () => undefined)!;
+  assert.deepEqual([preview.attention, preview.attentionOutcomes, preview.outcome], [['Rollout finished'], ['good'], 'good']);
+});
+
+test('the dashboard, each plot and each block count their tiers with the worst outcome of each tier', () => {
+  const plots = [{ id: 'one', name: 'One', projectId: 'p', memberIds: ['ok', 'ko'] }, { id: 'two', name: 'Two', projectId: 'p', memberIds: ['ask'] }] as unknown as PlotView[];
+  const marked = [{ id: 'p', title: 'P', position: { x: 0, y: 0 } },
+    item('ok', { attentionSources: { rollout: 'finished' } }), item('ko', { attentionSources: { checks: 'checks-failing' } }), item('ask', { attention: 'input' })] as Node[];
+  const board = projectDashboard('p', marked, { plots });
+  assert.deepEqual(board.counts.outcomes, { asking: 'neutral', turn: 'bad', finished: 'good' });
+  assert.deepEqual(Object.fromEntries(board.plots.map(plot => [plot.id, plot.tiers.outcomes])), { one: { turn: 'bad', finished: 'good' }, two: { asking: 'neutral' } });
+  assert.deepEqual(Object.fromEntries(board.blocks!.map(block => [block.id, block.tiers.outcomes])), { one: { turn: 'bad', finished: 'good' }, two: { asking: 'neutral' } });
 });

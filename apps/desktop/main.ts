@@ -27,6 +27,7 @@ import { standupRequestSchema } from '../../packages/core/standup.ts';
 import { app, BrowserWindow, ipcMain, nativeImage, net, protocol, session, shell, dialog, screen, clipboard, Notification, Menu, MenuItem, nativeTheme, powerMonitor, powerSaveBlocker } from 'electron';
 import { join, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { existsSync } from 'node:fs';
 import { readFile, realpath, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { isPluginRequest, pluginRequestSchemas } from '../../packages/core/plugin-requests.ts';
@@ -52,6 +53,7 @@ import { managedSessionsSchema, sessionPageSchema, manageSessionSchema, inputSch
 import { installLifecycle } from './lifecycle.ts';
 import { createQuitQuestion } from './quit-question.ts';
 import { clearUpdateFailure, readUpdateFailure, resolveLauncher, startUpdateRestart, updateCheckout } from './update-restart.ts';
+import { installedByHomebrew } from '../../packages/core/updates.ts';
 import type { UpdateStatus } from '../../packages/core/updates.ts';
 import { closeHidesWindow, createWindowPresence } from './window-presence.ts';
 import { readWindowState, resolveWindowState, trackWindowState } from './window-state.ts';
@@ -191,7 +193,8 @@ async function main() {
   ipcMain.handle('app:info', async event => {
     assertCaller(event);
     const [checkout, updateFailure] = await Promise.all([updateCheckout(app.getPath('exe'), app.isPackaged), readUpdateFailure(app.getPath('userData'))]);
-    return { name: 'Agentic Crafting Table', version: app.getVersion(), packaged: app.isPackaged, updateRestart: Boolean(checkout), updateFailure };
+    const homebrew = app.isPackaged && !checkout && installedByHomebrew(app.getPath('exe'), process.platform, existsSync);
+    return { name: 'Agentic Crafting Table', version: app.getVersion(), packaged: app.isPackaged, updateRestart: Boolean(checkout), homebrew, updateFailure };
   });
   ipcMain.handle('app:badge', (event, input: unknown) => {
     assertCaller(event);

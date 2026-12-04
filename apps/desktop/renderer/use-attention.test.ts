@@ -32,3 +32,9 @@ test('a provider change that did not go through announces once; other errors sta
   assert.deepEqual(completionNotices(before, after), [{ key: 'r-pr:action:github.pull-request:request-1', nodeId: 'pr', title: 'pr', note: 'Merge of #42 didn’t go through', failed: true }]);
   assert.deepEqual(completionNotices(after, state([project('loud'), item('pr', 'loud', declined)], [], 3)), [], 'the same refusal never announces twice');
 });
+
+test('a finish raised already seen announces nothing', () => {
+  const before = state([project('loud'), item('review', 'loud')]);
+  const after = state([project('loud'), item('review', 'loud', { ...finished, attentionSeenVersion: 1 })], [], 2);
+  assert.deepEqual(completionNotices(before, after), []);
+});

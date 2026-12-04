@@ -6,19 +6,21 @@ import { join } from 'node:path';
 import { SqliteStore } from './sqlite-store.ts';
 import { WorkspaceControl } from '../core/control.ts';
 import type { WorkspaceCommand } from '../core/control.ts';
-import { AutoReviews } from './auto-review.ts';
+import { AutoReviews, automaticReviewRequestId } from './auto-review.ts';
+import { attentionItems, attentionReceipt } from '../../src/graph/attention.ts';
 
 type Pull = { state: 'open' | 'closed'; merged?: boolean; draft?: boolean };
 function fixture(directory = mkdtempSync(join(tmpdir(), 'craft-auto-review-'))) {
   const store = new SqliteStore(join(directory, 'workspace.sqlite')), control = new WorkspaceControl(store);
   const pulls = new Map<string, Pull>(), started: [string, string, string][] = [];
   const apply = async (...commands: WorkspaceCommand[]) => { await control.dispatch({ commandId: crypto.randomUUID(), expectedRevision: (await control.read()).revision, actor: { kind: 'user', id: 'test' }, commands }); };
-  const create = () => new AutoReviews({ storage: store.pluginStorage('code.review'), store, control, changed: async () => {},
+  const adopted = new Set<string>();
+  const create = () => new AutoReviews({ storage: store.pluginStorage('code.review'), store, control, changed: async () => {}, adoptedReport: resourceId => adopted.has(resourceId),
     resources: { async cached(nodeId) { const pull = pulls.get(nodeId); return pull ? { detail: { pull } } : null; } },
     reviews: { start(nodeId, provider, input) { started.push([nodeId, provider, String(input.requestId)]); } } });
   const settings = (enabled: boolean, agents: string[] = ['claude']) => { const saved = store.readSettings(); store.writeSettings({ expectedRevision: saved.revision, value: { ...saved.value, autoReview: { enabled, agents } } as never }); };
   const pr = (id: string, number: number, pull: Pull = { state: 'open' }): WorkspaceCommand => { pulls.set(id, pull); return { type: 'item.add', id, resourceId: `${id}-r`, pluginId: 'github.pull-request', title: `PR ${number}`, data: { owner: 'acme', repo: 'app', number }, position: { x: number * 300, y: 0 } }; };
-  return { directory, store, control, pulls, started, apply, create, settings, pr, close() { store.close(); rmSync(directory, { recursive: true, force: true }); } };
+  return { directory, store, control, pulls, started, apply, create, settings, pr, adopted, close() { store.close(); rmSync(directory, { recursive: true, force: true }); } };
 }
 const providers = (started: [string, string, string][]) => started.map(([node, provider]) => `${node}:${provider}`);
 
@@ -118,5 +120,42 @@ test('R4: a box agent linking the person\'s own pull request does not hold back 
     assert.ok((await f.control.read()).links.some(link => link.addedFromBox), 'the box linked the person\'s pull request');
     f.pulls.set('mine', { state: 'open' }); await reviews.reconcile();
     assert.deepEqual(providers(f.started), ['mine:claude'], 'the person\'s own pull request is reviewed as before');
+  } finally { f.close(); }
+});
+
+test('with Keep automatic reviews out of Needs me, what an automatic review raises goes to Earlier; manual reviews are unchanged', async () => {
+  const f = fixture();
+  try {
+    const reviews = f.create();
+    const outOfNeedsMe = (on: boolean) => { const saved = f.store.readSettings(); f.store.writeSettings({ expectedRevision: saved.revision, value: { ...saved.value, autoReview: { ...saved.value.autoReview, outOfNeedsMe: on } } }); };
+    const review = (id: string, requestId: string): WorkspaceCommand => {
+      const job = f.store.enqueueJob(`review:${requestId}`, { action: 'review.prepare', nodeId: 'pr', arguments: { requestId, sourceResourceId: 'pr-r', provider: 'claude' } });
+      return { type: 'item.create', id, position: { x: 0, y: 300 }, resource: { id: `${id}-r`, pluginId: 'code.review', schemaVersion: 1, title: 'Claude review · #1', data: { provider: 'claude', model: 'opus', sessionId: requestId, sourcePrId: 'pr', baseSha: 'b'.repeat(40), headSha: 'a'.repeat(40), launchMode: 'review', reviewJobId: job.id } } };
+    };
+    await f.apply(f.pr('pr', 1), review('automatic', automaticReviewRequestId('pr-r', 'claude')), review('manual', crypto.randomUUID()),
+      { type: 'item.create', id: 'workflow', position: { x: 300, y: 300 }, resource: { id: 'workflow-r', pluginId: 'github.review-run', schemaVersion: 1, title: 'Workflow review · #1', data: { requestId: crypto.randomUUID(), sourcePrId: 'pr', repository: 'acme/app' } } });
+    f.adopted.add('workflow-r');
+    const ready = (id: string, eventId: string): WorkspaceCommand => ({ type: 'attention.set', id, source: 'completion', reason: 'finished', note: 'Review ready', eventId });
+    const listed = async () => attentionItems((await f.control.read()).nodes).map(item => item.node.id).sort();
+    await f.apply(ready('automatic', 'run-1'));
+    assert.deepEqual(await listed(), ['automatic'], 'off by default: an automatic review is in Needs me');
+    await f.apply({ type: 'attention.acknowledge', ...attentionReceipt((await f.control.read()).nodes, 'automatic') });
+    outOfNeedsMe(true);
+    await f.apply(ready('automatic', 'run-2'), ready('manual', 'run-1'), ready('workflow', 'run-1'),
+      { type: 'attention.set', id: 'automatic', source: 'findings', reason: 'review', note: 'Review found urgent issues', eventId: 'findings:run-2' });
+    assert.deepEqual(await listed(), ['manual'], 'automatic and adopted reviews raise nothing; a manual one does');
+    assert.deepEqual(f.store.attentionHistory().entries.map(entry => [entry.nodeId, entry.notes]).sort(), [['automatic', ['Review found urgent issues', 'Review ready']], ['workflow', ['Review ready']]], 'they are listed under Earlier');
+    await f.apply({ type: 'node.update', id: 'automatic', attention: 'input', attentionNote: 'Agent needs permission' });
+    assert.deepEqual(await listed(), ['automatic', 'manual'], 'an automatic review that is stopped until the person acts still asks');
+    await f.apply({ type: 'node.update', id: 'automatic', attention: 'error', attentionNote: 'Review failed' }, { type: 'attention.set', id: 'workflow', source: 'workflow', reason: 'error', note: 'Workflow review failed' });
+    assert.deepEqual(await listed(), ['automatic', 'manual', 'workflow']);
+    const acknowledgeAll = async () => { for (const id of await listed()) await f.apply({ type: 'attention.acknowledge', ...attentionReceipt((await f.control.read()).nodes, id) }); };
+    await acknowledgeAll(); await reviews.close();
+    await f.apply(ready('automatic', 'run-3'));
+    assert.deepEqual(await listed(), ['automatic'], 'closed, it rewrites nothing');
+    await acknowledgeAll(); reviews.start(); await reviews.close(); reviews.start();
+    await f.apply(ready('automatic', 'run-4'));
+    assert.deepEqual(await listed(), [], 'started again, it keeps automatic reviews out once more');
+    await reviews.close();
   } finally { f.close(); }
 });

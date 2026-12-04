@@ -393,7 +393,7 @@ export class SessionCoordinator {
       // session was lost, which every item shows alike. It travels with the status and never causes a write of its own.
       const pose = lost ? 'ended' : node.acceptsContext && session.state !== 'running' ? broke ? 'fallen' : 'ended' : undefined;
       if (node.activity !== activity || node.attention !== attention || node.attentionNote !== attentionNote || (session.state !== 'running' && node.summary !== summary)) commands.push({ type: 'node.update', id: node.id, activity, attention, ...(attentionNote ? { attentionNote } : {}), summary, pose: pose ?? 'none' });
-      if (!node.acceptsContext && session.state === 'exited' && !failed && !session.stopRequestedAt) commands.push(...completionAttention(node, `session:${session.id}`, review ? 'Review ready' : 'Terminal finished'));
+      if (!node.acceptsContext && session.state === 'exited' && !failed && !session.stopRequestedAt) commands.push(...completionAttention(node, `session:${session.id}`, review ? 'Review ready' : 'Terminal finished', review ? 'neutral' : undefined));
     }
     const applied = () => { if (nativeKey) this.nativeApplied.set(session.id, nativeKey); else this.nativeApplied.delete(session.id); };
     if (!commands.length) { applied(); return false; }

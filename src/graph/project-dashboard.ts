@@ -1,6 +1,6 @@
 import { isArchived, isDrawn } from './archive.ts';
 import { attentionCounts, attentionDetails, attentionItems, attentionTier, memberAttentionCounts, nodeAttentionReasons, nodeWaitingAttention } from './attention.ts';
-import type { AttentionCounting, AttentionCounts, AttentionTier } from './attention.ts';
+import type { AttentionCounting, AttentionCounts, AttentionOutcome, AttentionTier } from './attention.ts';
 import { intersects } from './label-placement.ts';
 import type { ScreenRect } from './label-placement.ts';
 import type { GraphLink, GraphNode } from './graph.ts';
@@ -13,10 +13,11 @@ import type { PlotColor, PlotView } from './plots.ts';
 
 type DashboardNode = GraphNode & { activity?: string; attention?: string; summary?: string; recap?: { text: string } };
 /** A Needs me row carries its `tier`, when recorded `since` when it was raised, its attention `version` when above 0, and its agent's `recap` when it has one; a Working row `at`. */
-export interface DashboardRow { id: string; title: string; detail: string; at?: string; tier?: AttentionTier; since?: string; version?: number; recap?: string }
+/** `outcome` is the outcome of the row's tier mark, `detailOutcome` that of its reason (STATE-02); both are on Needs me rows only. */
+export interface DashboardRow { id: string; title: string; detail: string; at?: string; tier?: AttentionTier; outcome?: AttentionOutcome; detailOutcome?: AttentionOutcome; since?: string; version?: number; recap?: string }
 /** How many entries each Needs me tier has. */
-export type DashboardTiers = Pick<AttentionCounts, AttentionTier>;
-const NO_TIERS: DashboardTiers = { asking: 0, turn: 0, finished: 0 };
+export type DashboardTiers = Pick<AttentionCounts, AttentionTier | 'outcomes'>;
+const NO_TIERS: DashboardTiers = { asking: 0, turn: 0, finished: 0, outcomes: {} };
 export interface DashboardGroup { label: string; tone: ResourceIndicator['tone']; icon: string; stage?: ResourceIndicator['stage']; count: number; yours: number }
 export interface DashboardCell { id: string; title: string; label: string; tone: ResourceIndicator['tone']; stage?: ResourceIndicator['stage']; blocked?: boolean; needsYou?: boolean }
 export interface DashboardSection { name: PipelineName; total: number; groups: DashboardGroup[]; cells: DashboardCell[] }
@@ -93,13 +94,13 @@ export function projectDashboard(projectId: string, nodes: readonly DashboardNod
   board.needsYou = entries.map(item => {
     const version = Math.max(0, ...item.aliases.map(alias => alias.attentionVersion ?? 0));
     const recap = (item.node as DashboardNode).recap?.text;
-    return { id: item.node.id, title: item.node.title, detail: item.details[0], tier: item.tier, ...(item.since ? { since: item.since } : {}), ...(version ? { version } : {}), ...(recap ? { recap } : {}) };
+    return { id: item.node.id, title: item.node.title, detail: item.details[0], tier: item.tier, outcome: item.outcome, detailOutcome: item.outcomes[0], ...(item.since ? { since: item.since } : {}), ...(version ? { version } : {}), ...(recap ? { recap } : {}) };
   });
   board.counts = attentionCounts(entries, sources.counting);
   const alerted = new Set(entries.map(item => item.identity));
   board.waiting = sources.paused ? [] : nodes.filter(node => node.projectId === projectId && !alerted.has(node.resourceId ?? node.id) && isDrawn(node, nodes)).flatMap(node => {
     const waiting = nodeWaitingAttention(node);
-    return waiting ? [{ id: node.id, title: node.title, detail: waiting.detail, tier: waiting.tier, ...(waiting.since ? { since: waiting.since } : {}) }] : [];
+    return waiting ? [{ id: node.id, title: node.title, detail: waiting.detail, tier: waiting.tier, outcome: waiting.outcome, detailOutcome: waiting.detailOutcome, ...(waiting.since ? { since: waiting.since } : {}) }] : [];
   });
   board.working = [...working.values()].sort((a, b) => (b.activityAt ?? '').localeCompare(a.activityAt ?? '') || a.title.localeCompare(b.title) || a.id.localeCompare(b.id))
     .map(node => ({ id: node.id, title: node.title, detail: node.summary?.trim() ?? '', ...(node.activityAt ? { at: node.activityAt } : {}) }));
@@ -120,7 +121,7 @@ export function projectDashboard(projectId: string, nodes: readonly DashboardNod
   return board;
 }
 
-const tiersOf = ({ asking, turn, finished }: DashboardTiers): DashboardTiers => ({ asking, turn, finished });
+const tiersOf = ({ asking, turn, finished, outcomes }: DashboardTiers): DashboardTiers => ({ asking, turn, finished, outcomes });
 /** Empties the sections that are off, in the board and its blocks. */
 function omit(board: ProjectDashboard, shown: DashboardSections) {
   if (!shown.needsYou) board.needsYou = [];
@@ -145,10 +146,11 @@ function splitByPlot(board: ProjectDashboard, counted: readonly DashboardNode[],
   for (const plot of plots) if (shown.has(plot.id)) for (const id of plot.memberIds) if (!blockOf.has(id)) blockOf.set(id, plot.id);
   const of = (id: string) => blockOf.get(id) ?? LOOSE_BLOCK;
   const blocks = new Map<string, DashboardBlock>([...board.plots.map(plot => plot.id), LOOSE_BLOCK].map(id => [id,
-    { id, plot: id !== LOOSE_BLOCK, name: shown.get(id)?.name ?? 'Loose', ...(shown.has(id) ? { color: shown.get(id)!.color } : {}), items: 0, needs: 0, active: 0, tiers: { ...NO_TIERS }, needsYou: [], waiting: [], working: [], todos: [], pipelines: [] }]));
+    { id, plot: id !== LOOSE_BLOCK, name: shown.get(id)?.name ?? 'Loose', ...(shown.has(id) ? { color: shown.get(id)!.color } : {}), items: 0, needs: 0, active: 0, tiers: NO_TIERS, needsYou: [], waiting: [], working: [], todos: [], pipelines: [] }]));
   const members = new Map<string, DashboardNode[]>();
   for (const node of counted) { const id = of(node.id); blocks.get(id)!.items++; members.set(id, [...members.get(id) ?? [], node]); }
-  for (const row of board.needsYou) { const block = blocks.get(of(row.id))!; block.needsYou.push(row); block.needs++; if (row.tier) block.tiers[row.tier]++; }
+  for (const row of board.needsYou) { const block = blocks.get(of(row.id))!; block.needsYou.push(row); block.needs++; }
+  for (const block of blocks.values()) block.tiers = tiersOf(attentionCounts(block.needsYou.flatMap(row => row.tier ? [{ tier: row.tier, outcome: row.outcome }] : [])));
   for (const row of board.waiting) blocks.get(of(row.id))?.waiting.push(row);
   for (const row of board.working) { const block = blocks.get(of(row.id))!; block.working.push(row); block.active++; }
   board.otherTodos = [];
@@ -349,9 +351,14 @@ export function dashboardArea(bounds: ScreenRect, canvas: { width: number; heigh
   return area;
 }
 
-export interface DashboardPreview { id: string; title: string; typeName?: string; subtitle?: string; status?: ResourceIndicator; cues: ResourceIndicator[]; attention: string[]; tier?: AttentionTier; activityAt?: string; linked: { id: string; title: string; typeName: string }[]; linkedMore: number; blockedBy: string[] }
+export interface DashboardPreview { id: string; title: string; typeName?: string; subtitle?: string; status?: ResourceIndicator; cues: ResourceIndicator[]; attention: string[]; attentionOutcomes: AttentionOutcome[]; tier?: AttentionTier; outcome?: AttentionOutcome; activityAt?: string; linked: { id: string; title: string; typeName: string }[]; linkedMore: number; blockedBy: string[] }
 /** What a hover preview of a dashboard cell or row says: the item's own state, its
  * unread reasons and its connected items. Only saved workspace state; no provider reads. */
+/** The unread reasons with their outcomes, leaving out one the status already says, and the outcome of the mark. */
+const said = ({ details, outcomes, outcome }: ReturnType<typeof attentionDetails>, status: string | undefined) => {
+  const kept = details.flatMap((text, index) => text === status ? [] : [index]);
+  return { attention: kept.map(index => details[index]), attentionOutcomes: kept.map(index => outcomes[index]), ...(outcome ? { outcome } : {}) };
+};
 export function dashboardPreview(id: string, nodes: readonly DashboardNode[], links: readonly GraphLink[], describe: (node: DashboardNode) => { typeName: string; subtitle?: string; reference?: string } | undefined): DashboardPreview | undefined {
   const node = nodes.find(node => node.id === id);
   if (!node || isArchived(node, nodes)) return undefined;
@@ -360,7 +367,7 @@ export function dashboardPreview(id: string, nodes: readonly DashboardNode[], li
     .filter((other): other is DashboardNode => Boolean(other?.resourceId && !isArchived(other, nodes))).map(other => [other.id, { id: other.id, title: other.title, typeName: describe(other)?.typeName ?? '' }])).values()]
     .sort((a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
   return { id, title: node.title, ...(about?.typeName ? { typeName: about.typeName } : {}), ...(about?.subtitle ? { subtitle: about.subtitle } : {}), ...(status ? { status } : {}), cues,
-    attention: attentionDetails([node]).details.filter(text => text !== status?.label), ...(attentionTier(nodeAttentionReasons(node)) ? { tier: attentionTier(nodeAttentionReasons(node)) } : {}), ...(node.activityAt ? { activityAt: node.activityAt } : {}), linked: linked.slice(0, 3), linkedMore: Math.max(0, linked.length - 3),
+    ...said(attentionDetails([node]), status?.label), ...(attentionTier(nodeAttentionReasons(node)) ? { tier: attentionTier(nodeAttentionReasons(node)) } : {}), ...(node.activityAt ? { activityAt: node.activityAt } : {}), linked: linked.slice(0, 3), linkedMore: Math.max(0, linked.length - 3),
     blockedBy: blockedBy(id, nodes, links).map(blocker => blockerName(blocker.title, describe(blocker)?.reference)) };
 }
 

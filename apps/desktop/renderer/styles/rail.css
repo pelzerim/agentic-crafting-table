@@ -90,7 +90,7 @@
   visibility: visible;
 }
 
-/* Slot badges: what waits behind a closed tool. Only Needs me is amber. */
+/* Slot badges: what waits behind a closed tool. Only Needs me takes a tier colour: amber, or green or red by its outcome. */
 .github-inbox-count,
 .needs-me-count,
 .todo-triage-count,
@@ -299,6 +299,45 @@
 
 .live-workspace .rail-panel-toggle.needs-me-button:hover {
   border-color: var(--act-attention);
+}
+
+/* The slot's mark is good or bad: the worst outcome among the items of the tier it shows. */
+.live-workspace .rail-panel-toggle.needs-me-button.needs-me-good {
+  color: var(--act-outcome-good);
+  background: var(--act-needs-me-fill-good);
+  border-color: var(--act-needs-me-edge-good);
+}
+
+.live-workspace .rail-panel-toggle.needs-me-button.needs-me-bad {
+  color: var(--act-outcome-bad);
+  background: var(--act-needs-me-fill-bad);
+  border-color: var(--act-needs-me-edge-bad);
+}
+
+.live-workspace .rail-panel-toggle.needs-me-button.needs-me-good:hover {
+  border-color: var(--act-outcome-good);
+}
+
+.live-workspace .rail-panel-toggle.needs-me-button.needs-me-bad:hover {
+  border-color: var(--act-outcome-bad);
+}
+
+.live-workspace .rail-panel-toggle.needs-me-quiet.needs-me-tier-finished.needs-me-good {
+  border-color: var(--act-needs-me-edge-good);
+}
+
+.live-workspace .rail-panel-toggle.needs-me-quiet.needs-me-tier-finished.needs-me-bad {
+  border-color: var(--act-needs-me-edge-bad);
+}
+
+.needs-me-good .needs-me-count {
+  color: var(--act-ink-on-outcome);
+  background: var(--act-outcome-good);
+}
+
+.needs-me-bad .needs-me-count {
+  color: var(--act-ink-on-outcome);
+  background: var(--act-outcome-bad);
 }
 
 .live-workspace .needs-me-tool[data-open=true] .needs-me-button {

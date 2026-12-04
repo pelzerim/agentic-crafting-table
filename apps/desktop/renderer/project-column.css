@@ -10,6 +10,7 @@
 .project-icon-mark .tier-mark{width:7px;height:7px;flex:none}
 .project-icon-mark[data-mark=asking] .tier-mark{color:var(--act-attention-asking)}
 .project-icon-mark[data-mark=turn] .tier-mark{color:var(--act-attention)}
+.project-icon-mark .tier-mark[data-outcome=good]{color:var(--act-outcome-good)}.project-icon-mark .tier-mark[data-outcome=bad]{color:var(--act-outcome-bad)}
 .project-column :is(.project-column-more,.project-column-toggle){flex:none;border-radius:0;width:32px;padding:0;border:0;background:transparent;color:var(--act-ink-soft);font:inherit;cursor:pointer}
 .project-column .project-column-more{height:20px;font-weight:700}
 .project-column .project-column-toggle{height:20px;display:grid;place-items:center}
@@ -73,6 +74,7 @@
 .project-column-counts .tier-count{display:inline-flex;align-items:center;gap:3px}
 .project-column-counts .tier-mark{width:9px;height:9px}
 .project-column-counts .tier-count[data-tier=asking]{color:var(--act-attention-asking)}.project-column-counts .tier-count[data-tier=turn]{color:var(--act-attention)}.project-column-counts .tier-count[data-tier=finished]{color:var(--act-attention-finished)}
+.project-column-counts .tier-count[data-outcome=good]{color:var(--act-outcome-good)}.project-column-counts .tier-count[data-outcome=bad]{color:var(--act-outcome-bad)}
 .project-column-refused{margin:6px 0 0;color:var(--act-ink-dim)}
 .project-column-counts .tier-count-words,.project-column-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .project-column-counts .tier-count-gap{display:none}
@@ -90,6 +92,7 @@
 .project-column-entry-main .tier-mark{flex:none;width:9px;height:9px;color:var(--act-attention)}
 .project-column-entry[data-tier=asking] .tier-mark{color:var(--act-attention-asking)}.project-column-entry[data-tier=finished] .tier-mark{color:var(--act-attention-finished)}
 .project-column-entry[data-seen] .tier-mark{color:var(--act-ink-faint)}
+.project-column-entry-main .tier-mark[data-outcome=good]{color:var(--act-outcome-good)}.project-column-entry-main .tier-mark[data-outcome=bad]{color:var(--act-outcome-bad)}
 .map-area .project-column-panel .project-column-entry-main:hover .project-column-entry-title{text-decoration:underline}
 .project-column-reason{color:var(--act-ink-dim);font-size:var(--act-fs-meta)}
 .map-area .project-column-panel .project-column-seen{flex:none;visibility:hidden;color:var(--act-ink-faint);font-size:var(--act-fs-meta)}

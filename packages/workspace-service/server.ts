@@ -277,9 +277,10 @@ export async function startWorkspaceService(directory: string, registry?: Resour
   const loops = new ReviewLoops({ storage: store.pluginStorage('code.review'), store, control, resources, sessions: terminals, changed: broadcast, allowed: () => !closing && lifecycle.allowsBackgroundWork,
     ...(reviews && findings ? { reviews: { start: (prNodeId, provider, input) => reviews.start(prNodeId, provider, input, work => lifecycle.execute(work)), status: (prNodeId, requestId) => reviews.status(prNodeId, requestId), options: () => reviews.options() },
       findings: { run: (nodeId, input) => findings.run(nodeId, input) } } : {}) });
-  const autoReviews = new AutoReviews({ storage: store.pluginStorage('code.review'), store, control, resources, changed: broadcast, allowed: () => !closing && lifecycle.allowsBackgroundWork,
-    ...(reviews ? { reviews: { start: (prNodeId, provider, input) => reviews.start(prNodeId, provider, input, work => lifecycle.execute(work)) } } : {}) });
   const workflows = new WorkflowReviewCoordinator(store, control, providers ? providers.workflows ?? {} : nativeWorkflowSources(connections, repository => workflowReviewContract(control.registry.pluginSettings(store.readSettings().value.plugins)['github.review-run'], repository)), broadcast, () => !closing && lifecycle.allowsBackgroundWork);
+  const autoReviews = new AutoReviews({ storage: store.pluginStorage('code.review'), store, control, resources, changed: broadcast, allowed: () => !closing && lifecycle.allowsBackgroundWork,
+    adoptedReport: resourceId => workflows.adoptedReport(resourceId),
+    ...(reviews ? { reviews: { start: (prNodeId, provider, input) => reviews.start(prNodeId, provider, input, work => lifecycle.execute(work)) } } : {}) });
   const reportAdoption = new WorkflowReportAdoption({ storage: store.pluginStorage('github.review-run'), control, changed: broadcast, allowed: () => !closing && lifecycle.allowsBackgroundWork,
     enabled: () => adoptsWorkflowReports(control.registry.pluginSettings(store.readSettings().value.plugins)['github.review-run']),
     resources: { cached: nodeId => resources.cached(nodeId), checkedAt: resourceId => store.resourceCacheCheckedAt(resourceId, 'snapshot') },

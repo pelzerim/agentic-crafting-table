@@ -28,7 +28,7 @@ test('authenticated clients share committed snapshots, reject bad writes, and re
     assert.equal(snapshots.at(-1)!.state.nodes[0].title, 'Project 🪴');
     assert.equal(snapshots.at(-1)!.cursor, 1);
     await a.call('apply', envelope);
-    await assert.rejects(a.call('apply', { ...envelope, commandId: 'stale' }), (error: any) => error.code === 'REVISION_CONFLICT' && error.currentRevision === 1);
+    await assert.rejects(a.call('apply', { ...envelope, commandId: 'stale', commands: [{ type: 'node.update', id: 'p', title: 'Renamed' }] }), (error: any) => error.code === 'REVISION_CONFLICT' && error.currentRevision === 1);
     await assert.rejects(a.call('shell.execute', {}), /Unknown workspace method/);
     await assert.rejects(startWorkspaceService(directory), /already running/);
     a.close(); b.close(); await service.close();

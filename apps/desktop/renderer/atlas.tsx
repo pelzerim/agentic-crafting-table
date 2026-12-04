@@ -2,23 +2,24 @@ import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { Viewport } from '@xyflow/react';
 import { ATLAS_MAP, ATLAS_OVERVIEW_MAP, atlasBounds, atlasGlyphs, atlasProjectAt, atlasStep, atlasTransform } from '../../../src/graph/atlas.ts';
-import type { AtlasDirection, AtlasGlyph, AtlasItem, AtlasProject, AtlasTransform } from '../../../src/graph/atlas.ts';
+import type { AtlasDirection, AtlasGlyph, AtlasItem, AtlasNeed, AtlasProject, AtlasTransform } from '../../../src/graph/atlas.ts';
 import { NEIGHBORHOOD_SHADES, neighborhoodFill } from '../../../src/graph/neighborhood-fill.ts';
 import { outlineDistance } from '../../../src/graph/neighborhood.ts';
 import { PIXEL_GLYPHS, glyphPath } from '../../../src/resource-plugins/pixel-glyphs.ts';
-import { NEEDS_ME, attentionCountText, attentionLabel, attentionTierInfo, attentionTiers } from '../../../src/graph/attention.ts';
-import type { AttentionTier } from '../../../src/graph/attention.ts';
+import { NEEDS_ME, attentionCountText, attentionOutcomes, attentionTierInfo, attentionTiers } from '../../../src/graph/attention.ts';
+import type { AttentionCounts, AttentionOutcome, AttentionTier } from '../../../src/graph/attention.ts';
 import { PixelGlyph } from './ui/pixel-glyph.tsx';
 import { TierCounts, TierMark } from './ui/tier-mark.tsx';
+import { AttentionPhrases } from './ui/attention-phrases.tsx';
 import './atlas.css';
 
 /** A `muted` project (MAP-25) is drawn dim with a moon and carries no item marks or counts. */
 /** `needsMe` is the counted number (Asking me + My turn); the tiers are shown beside it. */
-export type AtlasProjectEntry = AtlasProject & { title: string; color: string; working: number; needsMe: number; asking: number; turn: number; finished: number; muted?: boolean };
-export type AtlasItemEntry = AtlasItem & { title: string; reason?: string };
+export type AtlasProjectEntry = AtlasProject & { title: string; color: string; working: number; needsMe: number; asking: number; turn: number; finished: number; outcomes: AttentionCounts['outcomes']; muted?: boolean };
+export type AtlasItemEntry = AtlasItem & { title: string; reason?: string; reasonOutcome?: AttentionOutcome };
 export interface AtlasActions { fitProject(id: string): void; locate(id: string): void; centre(point: { x: number; y: number }): void; pan(viewport: Viewport): void; travel?(to: 'map' | 'below'): void }
 export interface AtlasProps {
-  projects: readonly AtlasProjectEntry[]; items: readonly AtlasItemEntry[]; needsMe: ReadonlyMap<string, AttentionTier>;
+  projects: readonly AtlasProjectEntry[]; items: readonly AtlasItemEntry[]; needsMe: ReadonlyMap<string, AtlasNeed>;
   viewport: Viewport; screen: { width: number; height: number }; layer: 'map' | 'below'; highlighted?: readonly string[];
   overview: boolean; setOverview(open: boolean): void; undermapCount?: number; actions: AtlasActions;
 }
@@ -30,7 +31,7 @@ type Hover = { project: AtlasProjectEntry } | { glyph: AtlasGlyph };
 const DIRECTIONS: Record<string, AtlasDirection> = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' };
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
-function atlasModel(projects: readonly AtlasProjectEntry[], items: readonly AtlasItemEntry[], needsMe: ReadonlyMap<string, AttentionTier>, size: Size): Model {
+function atlasModel(projects: readonly AtlasProjectEntry[], items: readonly AtlasItemEntry[], needsMe: ReadonlyMap<string, AtlasNeed>, size: Size): Model {
   const bounds = atlasBounds(projects, items), lookup = new Map(items.map(item => [item.id, item]));
   if (!bounds) return { size, glyphs: [], blobs: [], projects, items: lookup };
   const transform = atlasTransform(bounds, size), cell = Math.max(24, Math.ceil(2 / transform.scale));
@@ -76,9 +77,9 @@ const AtlasLayer = memo(function AtlasLayer({ model, highlighted, labels }: { mo
     {labels && <AtlasLabels model={model} />}
     <path className="atlas-idle" d={path('idle')} />
     <path className="atlas-working" d={path('working')} />
-    {attentionTiers.map(tier => { const marks = badges.filter(glyph => glyph.tier === tier && !(pixels && tier === 'finished'));
-      return marks.length > 0 && <path key={tier} className={pixels ? 'atlas-pixel' : 'atlas-badge'} data-tier={tier} d={marks.map(glyph => pixels ? shapes.pixel(at(glyph)) : tierShape(tier, at(glyph))).join('')} />; })}
-    {!pixels && badges.filter(glyph => glyph.count > 1).map(glyph => <text key={glyph.ids[0]} className="atlas-count" data-tier={glyph.tier} x={at(glyph).x + 6} y={at(glyph).y + 3}>{glyph.count}</text>)}
+    {attentionTiers.flatMap(tier => attentionOutcomes.map(outcome => { const marks = badges.filter(glyph => glyph.tier === tier && (glyph.outcome ?? 'neutral') === outcome && !(pixels && tier === 'finished'));
+      return marks.length > 0 && <path key={`${tier}-${outcome}`} className={pixels ? 'atlas-pixel' : 'atlas-badge'} data-tier={tier} data-outcome={outcome} d={marks.map(glyph => pixels ? shapes.pixel(at(glyph)) : tierShape(tier, at(glyph))).join('')} />; }))}
+    {!pixels && badges.filter(glyph => glyph.count > 1).map(glyph => <text key={glyph.ids[0]} className="atlas-count" data-tier={glyph.tier} data-outcome={glyph.outcome} x={at(glyph).x + 6} y={at(glyph).y + 3}>{glyph.count}</text>)}
     {badges.map(glyph => <rect key={glyph.ids.join()} className="atlas-badge-target" data-atlas-badge={model.glyphs.indexOf(glyph)} data-locator-id={glyph.ids.length === 1 ? glyph.ids[0] : undefined}
       data-locator-ids={glyph.ids.join(' ')} data-highlighted={glyph.ids.some(id => marked.has(id)) || undefined} x={at(glyph).x - 8} y={at(glyph).y - 8} width={glyph.count > 1 && !pixels ? 22 : 16} height="16" />)}
     {brackets.length > 0 && <path className="locator-highlight" d={brackets.join('')} />}
@@ -195,7 +196,7 @@ function tooltip(hover: Hover | undefined, model: Model) {
   }
   const glyph = hover.glyph, item = model.items.get(glyph.ids[0]), project = model.projects.find(project => project.id === glyph.projectId);
   if (glyph.ids.length > 1) return <><strong>{project?.title}</strong><span data-tone="needs" data-tier={glyph.tier}>{NEEDS_ME} · {glyph.count}</span><small>Click to fly there</small></>;
-  return <><strong>{item?.title}</strong>{item?.reason && <span data-tone="needs" data-tier={glyph.tier}>{glyph.tier ? attentionLabel(glyph.tier, item.reason) : item.reason}</span>}<small>{project ? `${project.title} · ` : ''}click to go there</small></>;
+  return <><strong>{item?.title}</strong>{item?.reason && <span data-tone="needs" data-tier={glyph.tier}>{glyph.tier && `${attentionTierInfo[glyph.tier].name}: `}<AttentionPhrases details={[item.reason]} outcomes={[item.reasonOutcome]} /></span>}<small>{project ? `${project.title} · ` : ''}click to go there</small></>;
 }
 
 export function Atlas(props: AtlasProps) {
@@ -257,7 +258,7 @@ export function Atlas(props: AtlasProps) {
             data-muted={project.muted || undefined} aria-label={project.muted ? `${project.title}: muted` : `${project.title}: ${project.working} working, ${attentionCountText(project, ', ') || 'nothing needs me'}`} title={project.title}
             onClick={() => { actions.fitProject(project.id); close(); }}>
             <i style={{ background: project.color }} aria-hidden="true" /><span>{project.title}</span><b aria-hidden="true">{project.working || ''}</b>
-            <b aria-hidden="true" data-kind={project.muted ? 'muted' : 'needs'}>{project.muted ? <PixelGlyph name="moon" /> : topTier(project) ? <span className="atlas-count-chip" data-kind="needs" data-tier={topTier(project)}><TierMark tier={topTier(project)!} />{project.needsMe || ''}</span> : ''}</b></button></li>)}</ul>
+            <b aria-hidden="true" data-kind={project.muted ? 'muted' : 'needs'}>{project.muted ? <PixelGlyph name="moon" /> : topTier(project) ? <span className="atlas-count-chip" data-kind="needs" data-tier={topTier(project)} data-outcome={project.outcomes[topTier(project)!]}><TierMark tier={topTier(project)!} outcome={project.outcomes[topTier(project)!]} />{project.needsMe || ''}</span> : ''}</b></button></li>)}</ul>
           {!projects.length && <p className="atlas-empty">No projects {below ? 'below' : 'yet'}</p>}
         </div>
       </div>

@@ -48,13 +48,15 @@ const MAXIMUM_PRESENTATION_BATCHES = 50;
 
 /** The attention.set a provider reading needs on its node, or nothing. An event the node already records with no reason left was
  * spent without an alert (its alert was quieted); sending it again on every poll would only write a refused replay. */
-export function providerAttentionCommand(target: Pick<WorkspaceState['nodes'][number], 'attentionSources' | 'attentionEvents' | 'attentionNotes'> | undefined, nodeId: string, source: string,
-  snapshot: Pick<ResourceSnapshot, 'attentionReason' | 'attentionNote' | 'attentionEventId'>): WorkspaceCommand | undefined {
+export function providerAttentionCommand(target: Pick<WorkspaceState['nodes'][number], 'attentionSources' | 'attentionEvents' | 'attentionNotes' | 'attentionOutcomes'> | undefined, nodeId: string, source: string,
+  snapshot: Pick<ResourceSnapshot, 'attentionReason' | 'attentionNote' | 'attentionOutcome' | 'attentionEventId'>): WorkspaceCommand | undefined {
   if (snapshot.attentionReason === undefined) return undefined;
   const current = target?.attentionSources?.[source] ?? null, note = snapshot.attentionReason ? attentionNote(snapshot.attentionNote) : undefined;
+  const outcome = snapshot.attentionReason ? snapshot.attentionOutcome : undefined;
   if (snapshot.attentionReason && current === null && snapshot.attentionEventId && target?.attentionEvents?.[source] === snapshot.attentionEventId) return undefined;
-  if (current === snapshot.attentionReason && (!snapshot.attentionEventId || target?.attentionEvents?.[source] === snapshot.attentionEventId) && target?.attentionNotes?.[source] === note) return undefined;
-  return { type: 'attention.set', id: nodeId, source, reason: snapshot.attentionReason, ...(note ? { note } : {}), eventId: snapshot.attentionEventId };
+  if (current === snapshot.attentionReason && (!snapshot.attentionEventId || target?.attentionEvents?.[source] === snapshot.attentionEventId) && target?.attentionNotes?.[source] === note
+    && target?.attentionOutcomes?.[source] === outcome) return undefined;
+  return { type: 'attention.set', id: nodeId, source, reason: snapshot.attentionReason, ...(note ? { note } : {}), ...(outcome ? { outcome } : {}), eventId: snapshot.attentionEventId };
 }
 
 export class ResourceCoordinator {

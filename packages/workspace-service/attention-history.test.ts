@@ -128,3 +128,24 @@ test('earlier shows one entry per item and nothing for an item that needs you ag
   clock.now = 5_000; await acknowledge(control, 'agent');
   assert.deepEqual(store.attentionHistory().entries.map(entry => [entry.nodeId, entry.key]), [['agent', 'agent-r:2'], ['pr', 'pr-r:1']], 'only the latest cycle of each item');
 }));
+
+test('a cycle raised as seen goes straight to Earlier, once, with its reasons and notes', () => fixture(async (store, control, clock) => {
+  const pull = (id: string, x: number): WorkspaceCommand => ({ type: 'item.add', id, resourceId: 'review-r', pluginId: 'github.pull-request', title: 'Claude review · #48', data: { owner: 'fixture', repo: 'repo', number: 48 }, projectId: 'billing', position: { x, y: 100 } });
+  await run(control, pull('review', 100));
+  clock.now = 2_000; await run(control, { type: 'attention.set', id: 'review', source: 'completion', reason: 'finished', note: 'Review ready', eventId: 'run-1', seen: true });
+  assert.deepEqual(store.attentionHistory().entries, [{ key: 'review-r:1', nodeId: 'review', resourceId: 'review-r', title: 'Claude review · #48', reasons: ['finished'], notes: ['Review ready'], project: 'Billing', raisedAt: 2_000, seenAt: 2_000, outcome: 'seen' }]);
+  clock.now = 3_000; await run(control, { type: 'attention.set', id: 'review', source: 'completion', reason: 'finished', note: 'Review ready', eventId: 'run-1', seen: true });
+  await run(control, { type: 'node.update', id: 'review', summary: 'unrelated' });
+  assert.equal(store.attentionHistory().entries.length, 1, 'a replay and an unrelated change add nothing');
+  clock.now = 4_000; await run(control, { type: 'node.update', id: 'review', attention: 'error', attentionNote: 'Review failed', attentionSeen: true });
+  assert.deepEqual(store.attentionHistory().entries.map(entry => [entry.key, entry.notes, entry.seenAt]), [['review-r:2', ['Review failed', 'Review ready'], 4_000]]);
+  await run(control, pull('copy', 400));
+  assert.equal(store.attentionHistory().entries.length, 1, 'a new node that copies a seen cycle is not a new entry');
+}));
+
+test('a raise as seen on an item already in Needs me joins its cycle and ends nothing', () => fixture(async (store, control, clock) => {
+  await run(control, note('review', 'Claude review · #48'));
+  clock.now = 2_000; await run(control, { type: 'attention.set', id: 'review', source: 'completion', reason: 'finished', note: 'Review ready', eventId: 'e1' });
+  clock.now = 3_000; await run(control, { type: 'attention.set', id: 'review', source: 'findings', reason: 'review', note: 'Urgent', eventId: 'f1', seen: true });
+  assert.deepEqual(store.attentionHistory().entries, []);
+}));

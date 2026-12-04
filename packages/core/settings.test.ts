@@ -162,8 +162,10 @@ test('Delete in item menus is off by default and only accepts a boolean', () => 
 });
 
 test('automatic reviews of new pull requests are off by default, with Claude chosen, and accept only known review agents', () => {
-  assert.deepEqual(settingsSchema.parse({}).autoReview, { enabled: false, agents: ['claude'] });
-  assert.deepEqual(settingsSchema.parse({ autoReview: { enabled: true, agents: ['claude', 'codex'] } }).autoReview, { enabled: true, agents: ['claude', 'codex'] });
+  assert.deepEqual(settingsSchema.parse({}).autoReview, { enabled: false, agents: ['claude'], outOfNeedsMe: false });
+  assert.deepEqual(settingsSchema.parse({ autoReview: { enabled: true, agents: ['claude', 'codex'] } }).autoReview, { enabled: true, agents: ['claude', 'codex'], outOfNeedsMe: false }, 'older settings keep automatic reviews in Needs me');
+  assert.equal(settingsSchema.parse({ autoReview: { enabled: false, agents: [], outOfNeedsMe: true } }).autoReview.outOfNeedsMe, true);
+  assert.equal(settingsSchema.safeParse({ autoReview: { enabled: false, agents: [], outOfNeedsMe: 'yes' } }).success, false);
   assert.deepEqual(settingsSchema.parse({ autoReview: { enabled: true, agents: [] } }).autoReview.agents, []);
   for (const agents of [['gemini'], ['claude', 'claude'], 'claude']) assert.equal(settingsSchema.safeParse({ autoReview: { enabled: true, agents } }).success, false, JSON.stringify(agents));
 });

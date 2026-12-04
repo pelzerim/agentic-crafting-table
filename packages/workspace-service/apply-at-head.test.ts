@@ -26,9 +26,10 @@ async function racing(control: WorkspaceControl, bumps: number) {
   return { reads: () => reads };
 }
 
-for (const [name, open] of [
-  ['memory', async () => ({ control: new WorkspaceControl(), close: async () => {} })],
-  ['sqlite', async () => {
+/** `rebases`: the store applies a stale revision when nothing the command acts on changed since, so a write that only adds never retries. */
+for (const [name, rebases, open] of [
+  ['memory', false, async () => ({ control: new WorkspaceControl(), close: async () => {} })],
+  ['sqlite', true, async () => {
     const directory = await mkdtemp(join(tmpdir(), 'act-apply-at-head-')), store = new SqliteStore(join(directory, 'workspace.sqlite'));
     return { control: new WorkspaceControl(store), close: async () => { store.close(); await rm(directory, { recursive: true, force: true }); } };
   }],
@@ -39,11 +40,11 @@ for (const [name, open] of [
       const race = await racing(control, 2);
       const result = await applyAtHead(control, { commandId: 'register-pr', actor: agent, commands: [pullRequest] }, revisionGuard);
       assert.equal(result.replayed, false);
-      assert.equal(race.reads(), 3, 'two stale reads, then one that held');
-      assert.equal(result.state.revision, 4, 'seed, two bumps, the item');
+      assert.equal(race.reads(), rebases ? 1 : 3, rebases ? 'the stale read is applied to the newest map' : 'two stale reads, then one that held');
+      assert.equal(result.state.revision, rebases ? 3 : 4, rebases ? 'seed, one bump, the item' : 'seed, two bumps, the item');
       assert.equal(result.state.nodes.filter(node => node.id === 'pr').length, 1);
       assert.deepEqual(result.state.links.map(link => [link.sourceId, link.targetId, link.kind]), [['pr', 'agent', 'reference']]);
-      assert.equal(result.state.nodes.filter(node => node.id.startsWith('bump-')).length, 2, 'the concurrent writes are kept');
+      assert.equal(result.state.nodes.filter(node => node.id.startsWith('bump-')).length, rebases ? 1 : 2, 'the concurrent writes are kept');
     } finally { await close(); }
   });
 
@@ -76,11 +77,13 @@ for (const [name, open] of [
     } finally { await close(); }
   });
 
-  test(`${name}: gives up with the conflict after ${HEAD_ATTEMPTS} attempts`, async () => {
+  test(`${name}: ${rebases ? 'a write that only adds lands on the first attempt while the map keeps moving' : `gives up with the conflict after ${HEAD_ATTEMPTS} attempts`}`, async () => {
     const { control, close } = await open();
     try {
       const race = await racing(control, 100);
-      await assert.rejects(applyAtHead(control, { commandId: 'register-pr', actor: agent, commands: [pullRequest] }, revisionGuard), { code: 'REVISION_CONFLICT' });
+      const attempt = applyAtHead(control, { commandId: 'register-pr', actor: agent, commands: [pullRequest] }, revisionGuard);
+      if (rebases) { assert.equal((await attempt).rebased?.onto, 2); assert.equal(race.reads(), 1); return; }
+      await assert.rejects(attempt, { code: 'REVISION_CONFLICT' });
       assert.equal(race.reads(), HEAD_ATTEMPTS);
       assert.ok(!(await control.store.read()).nodes.some(node => node.id === 'pr'));
     } finally { await close(); }

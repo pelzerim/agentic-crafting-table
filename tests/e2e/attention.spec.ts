@@ -224,7 +224,7 @@ test('completion notices stack, expire without marking read, open items, and nev
   await expect(first).toBeVisible(); await expect(second).toBeVisible();
   await expect(first).toContainText('Agent finished'); await expect(second).toContainText('Finished · ready to view');
   // Finished work is listed in Needs me without being counted.
-  await expect(page.getByRole('button', { name: 'Needs me', exact: true })).toHaveAttribute('title', 'Needs me · 2 finished · Right-click to hold open');
+  await expect(page.getByRole('button', { name: 'Needs me', exact: true })).toHaveAttribute('title', 'Needs me · 2 finished (all went well) · Right-click to hold open');
   const a = (await first.boundingBox())!, b = (await second.boundingBox())!;
   expect(a.x).toBeLessThan(50); expect(a.y + a.height).toBeLessThan(b.y);
   await capture(page, 'completion-notices.png');
@@ -234,7 +234,7 @@ test('completion notices stack, expire without marking read, open items, and nev
   await page.getByRole('button', { name: 'Needs me', exact: true }).click();
   await page.getByRole('button', { name: 'Dismiss Claude · implementation from Needs me', exact: true }).click();
   await page.getByRole('button', { name: 'Close needs me', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Needs me', exact: true })).toHaveAttribute('title', 'Needs me · 1 finished · Right-click to hold open');
+  await expect(page.getByRole('button', { name: 'Needs me', exact: true })).toHaveAttribute('title', 'Needs me · 1 finished (went well) · Right-click to hold open');
   await expect(second).toHaveCount(0, { timeout: 7000 });
   await expect(page.getByRole('button', { name: 'Needs me', exact: true })).toBeVisible();
   await page.reload();
@@ -244,7 +244,7 @@ test('completion notices stack, expire without marking read, open items, and nev
   await expect(page.locator('.act-toast')).toHaveCount(0);
   await apply(page, [finish('agent', 'turn-two')]);
   await expect(first).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Needs me', exact: true })).toHaveAttribute('title', 'Needs me · 2 finished · Right-click to hold open');
+  await expect(page.getByRole('button', { name: 'Needs me', exact: true })).toHaveAttribute('title', 'Needs me · 2 finished (all went well) · Right-click to hold open');
 });
 
 

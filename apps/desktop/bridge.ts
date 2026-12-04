@@ -4,6 +4,8 @@ export interface AppInfo {
   packaged: boolean;
   /** Installed from its own checkout, so Settings can offer Update and restart. */
   updateRestart?: boolean;
+  /** Installed by the Homebrew cask, so Settings names the brew upgrade command. */
+  homebrew?: boolean;
   updateFailure?: import('../../packages/core/updates.ts').UpdateFailure;
 }
 

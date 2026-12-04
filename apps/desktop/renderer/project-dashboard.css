@@ -15,7 +15,9 @@
 .project-dashboard .dashboard-row:hover,.project-dashboard .dashboard-row:focus-visible,.project-dashboard .dashboard-row[data-highlighted]{box-shadow:none;background:var(--act-hover);border-color:var(--act-accent)}
 .project-dashboard .dashboard-row:focus-visible{outline:var(--act-focus-ring);outline-offset:-2px}
 .project-dashboard .dashboard-row[data-kind=needs]:hover,.project-dashboard .dashboard-row[data-kind=needs]:focus-visible,.project-dashboard .dashboard-row[data-kind=needs][data-highlighted]{background:var(--act-pending-bg);border-color:var(--act-attention)}
+.project-dashboard .dashboard-row[data-kind=needs][data-outcome=good]{border-color:var(--act-needs-me-edge-good)}.project-dashboard .dashboard-row[data-kind=needs][data-outcome=bad]{border-color:var(--act-needs-me-edge-bad)}
 .project-dashboard .dashboard-row[data-kind=needs][data-tier=finished]{background:transparent;border-color:var(--act-line)}
+.project-dashboard .dashboard-row[data-kind=needs][data-outcome=good]:is(:hover,:focus-visible,[data-highlighted]){border-color:var(--act-outcome-good)}.project-dashboard .dashboard-row[data-kind=needs][data-outcome=bad]:is(:hover,:focus-visible,[data-highlighted]){border-color:var(--act-outcome-bad)}
 .dashboard-row .dashboard-icon{width:13px;height:13px;flex:none;color:var(--act-ink-soft)}
 .dashboard-row .status-glyph{width:9px;height:9px}
 .dashboard-row-title{min-width:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -48,6 +50,7 @@
 .dashboard-chip:hover,.dashboard-chip:focus-visible{color:var(--act-ink)}.dashboard-chip:focus-visible{outline:var(--act-focus-ring)}
 .dashboard-chip .dashboard-plot-glyph{width:8px;height:8px;color:var(--act-plot-tone)}
 .dashboard-chip b[data-tone=needs]{color:var(--act-attention);font-weight:600}.dashboard-chip b[data-tier=asking]{color:var(--act-attention-asking)}.dashboard-chip b[data-tier=finished]{color:var(--act-attention-finished)}.dashboard-chip b .tier-mark{width:9px;height:9px}.dashboard-chip b[data-tone=working]{color:var(--act-working-ink);font-weight:600}
+.dashboard-chip b[data-outcome=good]{color:var(--act-outcome-good)}.dashboard-chip b[data-outcome=bad]{color:var(--act-outcome-bad)}
 .project-dashboard .dashboard-more{padding:0 6px;font-size:var(--act-fs-meta);line-height:24px;color:var(--act-ink-faint)}
 .dashboard-strip{display:flex;width:fit-content;max-width:100%;gap:2px;height:14px;margin-top:2px;padding:2px;background:var(--act-deep)}
 .dashboard-strip button{width:40px;flex:0 1 auto;min-width:3px;height:100%;padding:0;border:0;background:var(--act-strip-neutral);cursor:pointer}

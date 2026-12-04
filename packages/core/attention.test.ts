@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { MemoryStore, WorkspaceControl, stateSchema, emptyState } from './control.ts';
-import { attentionItems, attentionReceipt } from '../../src/graph/attention.ts';
+import { attentionItems, attentionReceipt, nodeAttention } from '../../src/graph/attention.ts';
 import { completionAttention } from './completion-attention.ts';
 
 test('view receipts persist independently of input, alias placement and user completion; stale receipts preserve newer attention', async () => {
@@ -135,4 +135,68 @@ test('attention.restore puts the cycle an open acknowledged back into Needs me; 
   state = await apply({ type: 'attention.acknowledge', ...attentionReceipt(state.nodes, 'a') });
   state = await apply({ type: 'attention.restore', ...receipt });
   assert.equal(attentionItems(state.nodes).length, 0, 'a receipt from an older cycle restores nothing');
+});
+
+test('attention outcomes follow their source like notes: set, restated, replaced, cleared, inherited and kept across a restart', async () => {
+  const control = new WorkspaceControl(new MemoryStore());
+  const apply = async (command: unknown) => control.apply(command, (await control.read()).revision);
+  const add = (id: string) => ({ type: 'item.add', id, resourceId: `resource-${id}`, pluginId: 'github.pull-request', title: id, position: { x: 0, y: 0 }, data: { owner: 'fixture', repo: 'repo', number: 1 } });
+  await apply(add('a'));
+  let state = await apply({ type: 'attention.set', id: 'a', source: 'rollout', reason: 'finished', note: 'Rollout cancelled', outcome: 'neutral', eventId: 'run-1' });
+  assert.deepEqual([state.nodes[0].attentionOutcomes, attentionItems(state.nodes)[0].outcome], [{ rollout: 'neutral' }, 'neutral']);
+  const version = state.nodes[0].attentionVersion;
+  state = await apply({ type: 'attention.set', id: 'a', source: 'rollout', reason: 'finished', note: 'Rollout skipped', outcome: 'neutral', eventId: 'run-1' });
+  assert.equal(state.nodes[0].attentionVersion, version, 'a restated outcome never re-alerts');
+  state = await apply({ type: 'attention.set', id: 'a', source: 'rollout', reason: 'finished', note: 'Rollout finished', eventId: 'run-2' });
+  assert.deepEqual([state.nodes[0].attentionOutcomes, attentionItems(state.nodes)[0].outcome], [undefined, 'good'], 'a signal without an outcome reads its reason default');
+  state = await apply({ type: 'attention.set', id: 'a', source: 'rollout', reason: 'finished', note: 'Rollout cancelled', outcome: 'neutral', eventId: 'run-3' });
+  state = await apply(add('alias'));
+  assert.deepEqual(state.nodes[1].attentionOutcomes, { rollout: 'neutral' }, 'an alias inherits the observed outcome');
+  state = await apply({ type: 'attention.set', id: 'a', source: 'rollout', reason: null, outcome: 'bad' });
+  assert.deepEqual(state.nodes.map(node => node.attentionOutcomes), [undefined, undefined], 'a cleared source drops its outcome');
+
+  state = await apply({ type: 'node.update', id: 'a', attention: 'review', attentionNote: 'No findings', attentionOutcome: 'good' });
+  assert.equal(nodeAttention(state.nodes[0])?.outcome, 'good');
+  state = await apply({ type: 'node.update', id: 'a', attention: 'review' });
+  assert.equal(state.nodes[0].attentionOutcome, 'good', 'restating the same attention keeps its outcome');
+  state = await apply({ type: 'node.update', id: 'a', attention: 'error', attentionNote: 'Review failed' });
+  assert.equal(state.nodes[0].attentionOutcome, undefined, 'changed attention without an outcome has none');
+  state = await apply({ type: 'node.update', id: 'a', attention: 'none', attentionOutcome: 'bad' });
+  assert.equal(state.nodes[0].attentionOutcome, undefined);
+  state = await apply({ type: 'attention.set', id: 'a', source: 'other', reason: 'finished', note: 'Rollout cancelled', outcome: 'neutral' });
+  assert.deepEqual(stateSchema.parse(JSON.parse(JSON.stringify(state))).nodes[0].attentionOutcomes, { other: 'neutral' });
+  const legacy = stateSchema.parse(JSON.parse(JSON.stringify({ ...state, nodes: state.nodes.map(node => Object.fromEntries(Object.entries(node).filter(([key]) => key !== 'attentionOutcomes'))) })));
+  assert.equal(attentionItems(legacy.nodes)[0].outcome, 'good', 'data saved before outcomes existed reads the reason default');
+  await assert.rejects(apply({ type: 'attention.set', id: 'a', source: 'other', reason: 'finished', outcome: 'great' }));
+});
+
+test('attention raised as seen starts a new cycle that is not in Needs me; a restated one leaves the read state alone', async () => {
+  const control = new WorkspaceControl(new MemoryStore());
+  const apply = async (command: unknown) => control.apply(command, (await control.read()).revision);
+  const add = (id: string) => ({ type: 'item.add', id, resourceId: 'resource', pluginId: 'github.pull-request', title: id, position: { x: 0, y: 0 }, data: { owner: 'fixture', repo: 'repo', number: 1 } });
+  await apply(add('a')); await apply(add('alias'));
+  let state = await apply({ type: 'attention.set', id: 'a', source: 'completion', reason: 'finished', note: 'Review ready', eventId: 'run-1', seen: true });
+  assert.deepEqual(state.nodes.map(node => [node.attentionVersion, node.attentionSeenVersion]), [[1, 1], [1, 1]]);
+  assert.equal(attentionItems(state.nodes).length, 0);
+  state = await apply({ type: 'attention.set', id: 'a', source: 'findings', reason: 'review', note: 'Review found urgent issues', eventId: 'run-1' });
+  assert.equal(attentionItems(state.nodes).length, 1, 'a raise without seen still enters Needs me');
+  state = await apply({ type: 'attention.set', id: 'a', source: 'completion', reason: 'finished', note: 'Review ready', eventId: 'run-1', seen: true });
+  assert.equal(attentionItems(state.nodes).length, 1, 'a replayed raise as seen does not acknowledge what is unread');
+  state = await apply({ type: 'attention.acknowledge', ...attentionReceipt(state.nodes, 'a') });
+  state = await apply({ type: 'node.update', id: 'a', attention: 'error', attentionNote: 'Review failed', attentionSeen: true });
+  assert.equal(attentionItems(state.nodes).length, 0);
+  assert.equal(state.nodes[0].attentionSeenVersion, state.nodes[0].attentionVersion);
+  state = await apply({ type: 'node.update', id: 'a', attention: 'input', attentionNote: 'Agent waiting' });
+  assert.equal(attentionItems(state.nodes).length, 1);
+});
+
+test('a raise as seen never marks attention that was already unread as read', async () => {
+  const control = new WorkspaceControl(new MemoryStore());
+  const apply = async (command: unknown) => control.apply(command, (await control.read()).revision);
+  await apply({ type: 'item.add', id: 'a', resourceId: 'resource', pluginId: 'github.pull-request', title: 'a', position: { x: 0, y: 0 }, data: { owner: 'fixture', repo: 'repo', number: 1 } });
+  await apply({ type: 'attention.set', id: 'a', source: 'completion', reason: 'finished', note: 'Review ready', eventId: 'e1' });
+  let state = await apply({ type: 'attention.set', id: 'a', source: 'findings', reason: 'review', note: 'Urgent', eventId: 'f1', seen: true });
+  assert.deepEqual(attentionItems(state.nodes)[0]?.reasons, ['review', 'finished']);
+  state = await apply({ type: 'node.update', id: 'a', attention: 'error', attentionNote: 'Review failed', attentionSeen: true });
+  assert.deepEqual(attentionItems(state.nodes)[0]?.reasons, ['error', 'review', 'finished']);
 });

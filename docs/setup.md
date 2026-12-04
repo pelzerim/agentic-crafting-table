@@ -5,8 +5,9 @@ commands. Written so a person or an agent can follow it top to bottom; every ste
 ends with a check. If you would rather hand the whole thing to an agent, give it
 [the setup prompt](setup-prompt.md).
 
-The steps are for a Mac; [On Linux](#on-linux) and [On Windows](#on-windows) list what differs. On a Mac nothing
-needs `sudo`. Sign-ins are interactive (a browser or a prompt) and
+The steps are for a Mac; [On Linux](#on-linux) and [On Windows](#on-windows) list what differs. On a Mac
+the app itself installs with Homebrew; building it from a checkout is the way on Linux and
+Windows and for working on the app. On a Mac nothing needs `sudo`. Sign-ins are interactive (a browser or a prompt) and
 cannot be scripted; an agent should run them and hand control to the person when
 the tool asks.
 
@@ -15,8 +16,8 @@ the tool asks.
 | Tool | Needed for | Install | Sign in / check |
 | --- | --- | --- | --- |
 | macOS on Apple silicon | the packaged app (`arm64` only) | — | `uname -m` → `arm64` |
-| Xcode Command Line Tools | building `node-pty` and other native modules | `xcode-select --install` | `xcode-select -p` prints a path |
-| Homebrew | the installs below | [brew.sh](https://brew.sh) | `brew --version` |
+| Homebrew | the app and the installs below | [brew.sh](https://brew.sh) | `brew --version` |
+| Xcode Command Line Tools | building from a checkout: `node-pty` and other native modules | `xcode-select --install` | `xcode-select -p` prints a path |
 | Git | cloning, the app's own git calls | `brew install git` | `git --version` |
 | Node 26.8.2 + npm 11 | building and running from source | `brew install nvm` then `nvm install` in the repo (reads `.nvmrc`) | `node --version` → `v26.8.2` |
 | Claude Code CLI | Claude agent sessions | `npm install -g @anthropic-ai/claude-code` | `claude --version`; `claude` once to sign in |
@@ -33,7 +34,18 @@ If a tool works in Terminal, it works in the app.
 
 ## Step by step
 
-### 1. Build tools and Node
+### 1. The app
+
+```sh
+brew install --cask pelzerim/act/agentic-crafting-table
+```
+
+Check: **Agentic Crafting Table** is in Applications; open it and it shows **Create your
+first project**. The cask installs the released build and clears the download quarantine
+itself. Steps 2 and 3 are only for building from a checkout (Linux, Windows, or working
+on the app); on a Mac with the cask, go on with [Claude Code](#4-claude-code-and-codex).
+
+### 2. Build tools and Node
 
 ```sh
 xcode-select --install          # skip if `xcode-select -p` already prints a path
@@ -49,7 +61,7 @@ node --version                  # v26.8.2
 npm --version                   # 11.x
 ```
 
-### 2. The app
+### 3. Building from a checkout
 
 ```sh
 git clone https://github.com/pelzerim/agentic-crafting-table.git agent-crafting-table
@@ -69,23 +81,31 @@ npm run install:local           # verifies it and installs release/mac-arm64/Age
 ```
 
 Check: `npm run install:local` prints `Installed …` (or `Already up to date`). Launch
-and pin `release/mac-arm64/Agentic Crafting Table.app`, not the staged copy.
+and pin `release/mac-arm64/Agentic Crafting Table.app`, not the staged copy. To put a
+local build where the cask installed the app instead, run `npm run install:local -- --applications`;
+a later `brew upgrade --cask agentic-crafting-table` puts the release back.
 
 ### Updating
 
 Releases are tags of the repository. The app looks up the newest tag once a day
 (Settings → General → Check for updates daily) and shows a notice when there is a newer
-one; Settings → General → About shows the running and newest versions. To update:
+one; Settings → General → About shows the running and newest versions and how this
+install updates. Quit the app first, then for a Homebrew install:
 
 ```sh
-# quit the app first
+brew upgrade --cask agentic-crafting-table
+```
+
+and for an install from a checkout:
+
+```sh
 npm run update                  # fetches tags, checks out the newest release, npm ci, package, install:local
 ```
 
-It refuses while the app runs or the checkout has local changes. Installed plugin packs
+`npm run update` refuses while the app runs or the checkout has local changes. Installed plugin packs
 are checked the same way; their notice opens Settings → Plugins with the new tag to review.
 
-### 3. Claude Code (and Codex)
+### 4. Claude Code (and Codex)
 
 ```sh
 npm install -g @anthropic-ai/claude-code
@@ -102,7 +122,7 @@ codex --version
 codex                           # first run: sign in, then exit
 ```
 
-### 4. GitHub
+### 5. GitHub
 
 ```sh
 brew install gh
@@ -115,7 +135,7 @@ Connections → Connect GitHub** lists that account; pick it. The app reads thro
 the CLI's credential store and never copies the token anywhere. Only github.com is
 supported; GitHub Enterprise is not.
 
-### 5. Linear (optional)
+### 6. Linear (optional)
 
 Create a personal API key in Linear (Settings → API) with read access to the issues
 you want on the map (and update access if you want to change status from the app).
@@ -130,7 +150,7 @@ Check: `security find-generic-password -s dev.agentcraftingtable.linear -a defau
 prints the entry (without `-w` it does not print the key). In the app, **Settings →
 Connections → Connect Linear** and pick the account.
 
-### 6. Slack (optional)
+### 7. Slack (optional)
 
 Create a bot or user token with the history/read scopes for the conversations you
 want to attach (`users:read` adds display names). Store it the same way:
@@ -142,7 +162,7 @@ security add-generic-password -U -s dev.agentcraftingtable.slack -a default -w
 Check as for Linear, with `dev.agentcraftingtable.slack`. The app only reads; it
 never posts, joins or marks anything read.
 
-### 7. Notion (optional)
+### 8. Notion (optional)
 
 ```sh
 brew install 4ier/tap/notion-cli   # github.com/4ier/notion-cli, the CLI whose profiles the app reads
@@ -157,8 +177,8 @@ it copies nothing out of them.
 ## Verify the whole thing
 
 ```sh
-uname -m && xcode-select -p && git --version && node --version && npm --version
-claude --version && gh auth status
+uname -m && git --version && claude --version && gh auth status
+xcode-select -p && node --version && npm --version   # building from a checkout only
 codex --version 2>/dev/null; notion auth status 2>/dev/null
 security find-generic-password -s dev.agentcraftingtable.linear -a default >/dev/null 2>&1 && echo linear ok
 security find-generic-password -s dev.agentcraftingtable.slack -a default >/dev/null 2>&1 && echo slack ok
@@ -170,7 +190,8 @@ session** (Claude), and open **Settings → Connections** to connect what you se
 ## On Linux
 
 x64 and arm64 builds run from the same checkout; tested on Ubuntu 26.04 (GNOME on
-Wayland). Everything above applies, with these differences:
+Wayland). There is no Homebrew cask for Linux: skip step 1 and build from a checkout.
+Everything else above applies, with these differences:
 
 | Instead of | On Linux |
 | --- | --- |
@@ -212,9 +233,9 @@ the redirect keeps the key off the screen.
 
 ## On Windows
 
-Windows 10 1809 or later on x64, built from a checkout. This support is early: the
+Windows 10 1809 or later on x64, built from a checkout (skip step 1). This support is early: the
 Windows code has unit tests and a cross-built bundle, but no one has run the whole app
-on Windows yet. Everything above applies, with these differences:
+on Windows yet. Everything else above applies, with these differences:
 
 | Instead of | On Windows |
 | --- | --- |

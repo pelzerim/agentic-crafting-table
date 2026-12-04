@@ -573,8 +573,14 @@ Commands use an envelope with `commandId`, `expectedRevision`, actor, and a
 validated payload. Existing command semantics remain authoritative. Apply command,
 invariants, revision increment, result and outgoing event in one transaction.
 Publish only after commit. Repeating the same command ID returns its saved result;
-reusing it with a different payload is rejected. A stale revision returns a typed
-conflict with the current revision and does not partially mutate state.
+reusing it with a different payload is rejected. Each commit also records, in its
+transaction, what it changed apart from session status (`revision_changes`), read from
+the rows it wrote. A stale revision is decided in the transaction that would commit it,
+on the filtered commands (`staleRevisionRefusal`, `staleConflicts`; what each command
+acts on comes from the shared `reach` supersets of its reducer branch): applied to the newest workspace when nothing the command acts on
+changed since, otherwise, or when a revision in between has no record, a typed
+conflict with the current revision and the changed subjects, without partially
+mutating state.
 
 External I/O never runs while holding a SQLite transaction. Create a durable job,
 commit, then invoke the connector/runtime. Persist the external identity before

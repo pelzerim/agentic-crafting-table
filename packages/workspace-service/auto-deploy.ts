@@ -22,6 +22,7 @@ import { armRecord, AUTO_DEPLOY_SETTINGS_VIEW, autoDeployEvents, CATCH_UP_LABEL,
 import type { AutoDeployDecision, AutoDeployFacts, AutoDeployRecord, AutoDeploySettings, CatchUp, FindingSendFacts, LinkedReviewFacts, PullFacts, RolloutFacts } from '../../src/resource-plugins/items/github-rollout/auto-deploy.ts';
 import { speedChoices, speedOf, storedSpeed, thoroughest } from '../../src/resource-plugins/items/github-rollout/validation-speed.ts';
 import type { ValidationSpeed } from '../../src/resource-plugins/items/github-rollout/validation-speed.ts';
+import { instructionsOf, INSTRUCTIONS_TOO_LONG, pullInstructions, storedInstructions, VALIDATION_INSTRUCTIONS_MAX } from '../../src/resource-plugins/items/github-rollout/validation-instructions.ts';
 import type { ResourceChoices } from '../../src/resource-plugins/types.ts';
 import type { FindingStatus, ReviewFindings } from '../../src/pull-requests/review-findings.ts';
 import { rolloutFactsOf } from '../../src/resource-plugins/items/github-rollout/rollout-facts.ts';
@@ -76,11 +77,12 @@ export const autoDeployInput = z.discriminatedUnion('operation', [
   z.object({ operation: z.literal('set'), value: z.enum(['arm', 'stop']), sourceResourceId: z.string().min(1), requestId: z.string().uuid(), from: z.literal('here').optional(), catchUp: z.enum(['validate', 'accept']).optional() }).strict(),
   z.object({ operation: z.literal('settings') }).strict(),
   z.object({ operation: z.literal('speed'), speed: z.enum(['quick', 'normal', 'critical']), sourceResourceId: z.string().min(1), requestId: z.string().uuid() }).strict(),
+  z.object({ operation: z.literal('instructions'), instructions: z.string().max(VALIDATION_INSTRUCTIONS_MAX * 2), sourceResourceId: z.string().min(1), requestId: z.string().uuid() }).strict(),
 ]);
 const ATTENTION = 'auto-deploy';
 const STOP = { id: 'stop', label: 'Stop auto deploy', description: 'Nothing further is tagged, merged or approved. A write already sent is not undone.' };
-const SETTINGS = { id: 'settings', label: 'Auto deploy settings…', description: 'The speed of the validations it asks for from now on', view: AUTO_DEPLOY_SETTINGS_VIEW };
-const SPEEDLESS = 'This rollout belongs to no pull request on the map, so its validations are Normal.';
+const SETTINGS = { id: 'settings', label: 'Auto deploy settings…', description: 'The speed of the validations it asks for from now on, and what every validation is told', view: AUTO_DEPLOY_SETTINGS_VIEW };
+const SPEEDLESS = 'This rollout belongs to no pull request on the map, so its validations are Normal and are told nothing more.';
 /** The menu's options: arming opens the settings window instead of confirming in the menu. */
 const menu = (offer: ResourceChoices): ResourceChoices => ({ ...offer, options: offer.options.map(({ confirm, ...option }) => confirm ? { ...option, view: AUTO_DEPLOY_SETTINGS_VIEW } : option) });
 const TAKEOVER_STEPS = 'Validates every phase of this rollout and approves the next one only after a pass. Any doubt halts.';
@@ -148,7 +150,9 @@ export class AutoDeploys {
   }
 
   async run(nodeId: string, input: unknown): Promise<unknown> {
-    const args = autoDeployInput.parse(input), state = await this.options.control.read(), node = findById(state.nodes, nodeId);
+    const parsed = autoDeployInput.safeParse(input);
+    if (!parsed.success) throw parsed.error.issues.some(issue => issue.code === 'too_big' && issue.path[0] === 'instructions') ? new Error(INSTRUCTIONS_TOO_LONG) : parsed.error;
+    const args = parsed.data, state = await this.options.control.read(), node = findById(state.nodes, nodeId);
     const resource = findById(state.resources, node?.resourceId);
     if (!node || !resource || isOffMap(node, state.nodes)) throw new Error('Open a pull request or a rollout on the map to deploy it automatically.');
     if (resource.pluginId === 'github.rollout') return this.runRollout(state, node, resource, args);
@@ -159,6 +163,7 @@ export class AutoDeploys {
     if (args.operation === 'settings') return this.window(state, await this.choices(state, node, resource, record), record, node);
     if (args.sourceResourceId !== resource.id) throw new Error('This auto deploy belongs to another item. Reopen the menu.');
     if (args.operation === 'speed') return this.setSpeed(state, node, args.speed, args.requestId);
+    if (args.operation === 'instructions') return this.setInstructions(state, node, args.instructions, args.requestId);
     if (args.value === 'stop') return this.view(await this.stop(record));
     if (record?.state === 'armed') return this.view(record);
     if (args.from === 'here') {
@@ -176,10 +181,10 @@ export class AutoDeploys {
     if (args.operation === 'options') return menu(await this.rolloutChoices(state, node, resource, record));
     if (args.operation === 'settings') return this.window(state, await this.rolloutChoices(state, node, resource, record), record, this.speedOwner(state, node, record));
     if (args.sourceResourceId !== resource.id) throw new Error('This auto deploy belongs to another item. Reopen the menu.');
-    if (args.operation === 'speed') {
+    if (args.operation === 'speed' || args.operation === 'instructions') {
       const pull = this.speedOwner(state, node, record);
       if (!pull) throw new Error(SPEEDLESS);
-      return this.setSpeed(state, pull, args.speed, args.requestId);
+      return args.operation === 'speed' ? this.setSpeed(state, pull, args.speed, args.requestId) : this.setInstructions(state, pull, args.instructions, args.requestId);
     }
     if (args.value === 'stop') return this.rolloutStatus(state, node, await this.stop(record));
     if (record?.state === 'armed') return this.rolloutStatus(state, node, record);
@@ -259,7 +264,8 @@ export class AutoDeploys {
   /** The Auto deploy settings window: from the arming offer, or while armed what was chosen; and the speed of `pull`, the pull request whose
    * validations it is (VALIDATION-SPEED). */
   private window(state: WorkspaceState, offer: ResourceChoices, record: AutoDeployRecord | undefined, pull: Node | undefined): AutoDeploySettings {
-    const speed = pull ? { speed: { ...this.speedOfPull(state, pull), options: speedChoices() } } : { speedless: SPEEDLESS };
+    const speed = pull ? { speed: { ...this.speedOfPull(state, pull), options: speedChoices() },
+      instructions: this.instructionsOfPull(state, pull) } : { speedless: SPEEDLESS };
     if (record?.state === 'armed') {
       return { title: 'Auto deploy settings', armed: true, prompt: offer.prompt ?? '', context: offer.context, action: 'Save',
         ...(record.takeover ? { chosen: { label: CATCH_UP_LABEL, value: CATCH_UP_LABELS[record.takeover.catchUp] } } : {}), ...speed };
@@ -279,6 +285,14 @@ export class AutoDeploys {
     const speeds = rollouts(state, { pullResourceId: resourceId }).flatMap(rollout => discoveringPulls(state, rollout.id, armed).filter(entry => entry.pull.id !== resourceId).map(entry => speedOf(entry.pull.data)));
     return { current: speedOf(findById(state.resources, resourceId)?.data), ...(speeds.length ? { others: thoroughest(speeds) } : {}) };
   }
+  /** What a pull request tells every validation of its rollouts, and `others`: by number, the other pull requests of those rollouts (an
+   * off-map one while its auto deploy is armed) whose texts their validations are told too (VALIDATION-INSTRUCTIONS). */
+  private instructionsOfPull(state: WorkspaceState, pull: Node) {
+    const resourceId = pull.resourceId ?? '', armed = (other: { id: string }) => autoDeployArmed(this.options.storage, other.id);
+    const others = [...new Set(rollouts(state, { pullResourceId: resourceId }).flatMap(rollout => discoveringPulls(state, rollout.id, armed)
+      .filter(entry => entry.pull.id !== resourceId).flatMap(entry => pullInstructions(entry.pull.data)?.pull || [])))];
+    return { current: instructionsOf(findById(state.resources, resourceId)?.data) ?? '', max: VALIDATION_INSTRUCTIONS_MAX, ...(others.length ? { others } : {}) };
+  }
   /** Saves the pull request's validation speed, Normal as nothing. Validations asked from now on use it; one already asked keeps its own. */
   private async setSpeed(state: WorkspaceState, pull: Node, speed: ValidationSpeed, requestId: string) {
     const resource = findById(state.resources, pull.resourceId);
@@ -290,6 +304,20 @@ export class AutoDeploys {
       await this.options.changed();
     }
     return { speed };
+  }
+  /** Saves what every validation of the pull request's rollouts is told, trimmed, empty as nothing (VALIDATION-INSTRUCTIONS). Validations
+   * asked from now on are told it; one already asked keeps what it was told. */
+  private async setInstructions(state: WorkspaceState, pull: Node, text: string, requestId: string) {
+    const resource = findById(state.resources, pull.resourceId);
+    if (!resource) throw new Error('The pull request is no longer on the map.');
+    const stored = storedInstructions(text);
+    if ((instructionsOf(resource.data) ?? null) !== stored) {
+      const data: JsonObject = { ...resource.data };
+      if (stored) data.validationInstructions = stored; else delete data.validationInstructions;
+      await this.options.control.dispatch({ commandId: requestId, expectedRevision: state.revision, actor: { kind: 'user', id: 'auto-deploy' }, commands: [{ type: 'item.update', id: pull.id, data }] });
+      await this.options.changed();
+    }
+    return { instructions: stored ?? '' };
   }
   private async rolloutChoices(state: WorkspaceState, node: Node, resource: WorkspaceState['resources'][number], record: AutoDeployRecord | undefined): Promise<ResourceChoices> {
     const context = { sourceResourceId: resource.id, from: 'here' };

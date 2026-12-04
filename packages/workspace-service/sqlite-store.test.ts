@@ -73,12 +73,12 @@ test('a refused stale command is recorded with the commits that landed after the
   try {
     await control.dispatch({ commandId: 'add', expectedRevision: 0, actor, commands: [{ type: 'item.add', id: 'one', resourceId: 'one-r', pluginId: 'workspace.note', title: 'one', data: { text: 'one' }, position: { x: 100, y: 100 } }] });
     const seen = (await control.read()).revision;
-    await control.dispatch({ commandId: 'quiet', expectedRevision: seen, actor: { kind: 'system', id: 'agent-quiet' }, commands: [{ type: 'node.update', id: 'one', summary: 'idle' }] });
+    await control.dispatch({ commandId: 'quiet', expectedRevision: seen, actor: { kind: 'system', id: 'agent-quiet' }, commands: [{ type: 'node.update', id: 'one', title: 'renamed' }] });
     await assert.rejects(control.dispatch({ commandId: 'stale', expectedRevision: seen, actor: { kind: 'user', id: 'desktop' }, commands: [{ type: 'node.archive', id: 'one' }] }), RevisionConflict);
     const [conflict, ...rest] = store.revisionConflicts();
     assert.equal(rest.length, 0);
     assert.deepEqual({ ...conflict, at: undefined }, { at: undefined, actor: 'user:desktop', commands: [{ type: 'node.archive', id: 'one' }], expected: seen, current: seen + 1,
-      landed: [{ revision: seen + 1, actor: 'system:agent-quiet', commands: [{ type: 'node.update', id: 'one' }] }] });
+      landed: [{ revision: seen + 1, actor: 'system:agent-quiet', commands: [{ type: 'node.update', id: 'one' }] }], outcome: 'refused' });
     store.close(); store = new SqliteStore(file);
     assert.equal(store.revisionConflicts().length, 1, 'conflicts survive a restart');
   } finally { store.close(); }
@@ -173,7 +173,7 @@ test('SQLite persists graph, command receipts, views and event cursor across res
     assert.equal((await store.events(0)).events.length, 1);
     assert.deepEqual((await store.readView('main')).camera, { x: 40, y: 50, zoom: .7 });
     await assert.rejects(control.dispatch(create('create', 0, 'other')), CommandIdConflict);
-    await assert.rejects(control.dispatch(create('stale', 0, 'other')), RevisionConflict);
+    await assert.rejects(control.dispatch({ commandId: 'stale', expectedRevision: 0, actor, commands: [{ type: 'node.update', id: 'project', title: 'Renamed' }] }), RevisionConflict);
     assert.equal((await store.events(0)).events.length, 1);
   } finally { store.close(); }
 }));
@@ -205,7 +205,7 @@ test('settings cannot retarget an existing provider binding to another account',
   } finally { store.close(); }
 }));
 
-test('failed batch rolls back graph, receipt and event; independent writers reject stale revisions', () => fixture(async directory => {
+test('failed batch rolls back graph, receipt and event; independent writers of the same item reject stale revisions', () => fixture(async directory => {
   const file = join(directory, 'workspace.sqlite');
   const a = new SqliteStore(file), b = new SqliteStore(file);
   try {
@@ -214,10 +214,12 @@ test('failed batch rolls back graph, receipt and event; independent writers reje
     await assert.rejects(ca.dispatch(bad), /Node not found/);
     assert.deepEqual(await a.read(), emptyState());
     assert.equal((await a.snapshot()).cursor, 0);
-    const results = await Promise.allSettled([ca.dispatch(create()), cb.dispatch(create('other', 0, 'other'))]);
+    await ca.dispatch(create());
+    const rename = (commandId: string, title: string) => ({ commandId, expectedRevision: 1, actor, commands: [{ type: 'node.update', id: 'project', title }] });
+    const results = await Promise.allSettled([ca.dispatch(rename('a', 'A')), cb.dispatch(rename('b', 'B'))]);
     assert.equal(results.filter(result => result.status === 'fulfilled').length, 1);
     assert.deepEqual(await a.read(), await b.read());
-    assert.equal((await a.events(0)).events.length, 1);
+    assert.equal((await a.events(0)).events.length, 2);
   } finally { a.close(); b.close(); }
 }));
 
@@ -377,19 +379,19 @@ test('failed schema migration rolls back version changes and retains a backup of
 
 test('separate processes contend on the same revision without lost updates', () => fixture(async directory => {
   const file = join(directory, 'workspace.sqlite');
-  const store = new SqliteStore(file); store.close();
+  const store = new SqliteStore(file); await new WorkspaceControl(store).dispatch(create()); store.close();
   const moduleUrl = new URL('./sqlite-store.ts', import.meta.url).href;
   const coreUrl = new URL('../core/control.ts', import.meta.url).href;
   const code = `import { SqliteStore } from ${JSON.stringify(moduleUrl)}; import { WorkspaceControl } from ${JSON.stringify(coreUrl)}; const store = new SqliteStore(process.argv[1]); try { await new WorkspaceControl(store).dispatch(JSON.parse(process.argv[2])); console.log('committed'); } catch(error) { console.log(error.code); } finally { store.close(); }`;
   const writer = (id: string) => new Promise<string>((resolve, reject) => {
-    const child = spawn(process.execPath, ['--input-type=module', '-e', code, file, JSON.stringify(create(id, 0, id))]);
+    const child = spawn(process.execPath, ['--input-type=module', '-e', code, file, JSON.stringify({ commandId: id, expectedRevision: 1, actor, commands: [{ type: 'node.update', id: 'project', title: id }] })]);
     let output = '', errors = '';
     child.stdout.on('data', data => { output += data; }); child.stderr.on('data', data => { errors += data; });
     child.on('error', reject); child.on('exit', code => code === 0 ? resolve(output.trim()) : reject(new Error(errors)));
   });
   assert.deepEqual((await Promise.all([writer('a'), writer('b')])).sort(), ['REVISION_CONFLICT', 'committed']);
   const final = new SqliteStore(file);
-  try { assert.equal((await final.read()).nodes.length, 1); assert.equal((await final.snapshot()).cursor, 1); }
+  try { assert.equal((await final.read()).revision, 2); assert.equal((await final.snapshot()).cursor, 2); }
   finally { final.close(); }
 }));
 
@@ -1055,6 +1057,24 @@ test('the time a cached resource read was stored is answered without its fingerp
     store.cacheResource('pull-r', 'snapshot', 'second', { detail: {} }, 2000);
     assert.equal(store.resourceCacheCheckedAt('pull-r', 'snapshot'), 2000);
   } finally { store.close(); }
+}));
+
+test('validation instructions upgrade: a validation stores what the person told it, and rows from before read as told nothing', () => fixture(async directory => {
+  const file = join(directory, 'validation-instructions.sqlite'), step = migrations.findIndex(migration => migration.includes('rollout_validations.instructions'));
+  assert.ok(step > 0);
+  const scope = { runId: 1, attempt: 1, headSha: 'a'.repeat(40) }, told = [{ pull: '#42', text: 'Watch the queue depth.' }];
+  let store = new SqliteStore(file);
+  store.createRolloutValidation({ id: 'old', rolloutResourceId: 'rollout-r', agentNodeId: 'agent', agent: { title: 'Agent' }, requestId: 'request-old', scope, requestedAt: 1 }); store.close();
+  const old = new DatabaseSync(file); old.exec(`ALTER TABLE rollout_validations DROP COLUMN instructions; PRAGMA user_version = ${step};`); old.close();
+  store = new SqliteStore(file);
+  try {
+    assert.equal(store.rolloutValidations()[0].instructions, undefined);
+    const asked = store.createRolloutValidation({ id: 'told', rolloutResourceId: 'rollout-r', agentNodeId: 'agent', agent: { title: 'Agent' }, requestId: 'request-told', scope, requestedAt: 2, instructions: told });
+    store.updateRolloutValidation(asked.id, asked.sequence, { state: 'final', verdict: 'passed', sequence: 1 }, 3);
+  } finally { store.close(); }
+  store = new SqliteStore(file);
+  try { assert.deepEqual(store.rolloutValidations().map(entry => [entry.id, entry.instructions]), [['old', undefined], ['told', told]]); }
+  finally { store.close(); }
 }));
 
 test('validation speed upgrade: a validation stores the speed it was requested with, and rows from before read as Normal', () => fixture(async directory => {

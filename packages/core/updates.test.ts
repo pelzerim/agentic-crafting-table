@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { appUpdateRow, appReleaseUrl, checkoutOfExecutable, compareVersions, newestTag, parseVersionTag, updateOffers } from './updates.ts';
+import { appUpdateDescription, appUpdateRow, appReleaseUrl, checkoutOfExecutable, compareVersions, installedByHomebrew, newestTag, parseVersionTag, updateOffers } from './updates.ts';
 import { bundleLayout } from './bundle-layout.ts';
 
 test('release tags are v-prefixed dotted numbers; anything else is not a release', () => {
@@ -56,4 +56,30 @@ test('Update and restart is offered only for an app installed in its own checkou
 
 test('a release downloads from its GitHub release page', () => {
   assert.equal(appReleaseUrl('v0.17.0'), 'https://github.com/pelzerim/agentic-crafting-table/releases/tag/v0.17.0');
+});
+
+const applicationsExecutable = '/Applications/Agentic Crafting Table.app/Contents/MacOS/Agentic Crafting Table';
+test('a Homebrew install is the app in Applications on macOS with a Caskroom entry for its cask', () => {
+  const caskroom = (path: string) => (existing: string) => existing === path;
+  assert.equal(installedByHomebrew(applicationsExecutable, 'darwin', caskroom('/opt/homebrew/Caskroom/agentic-crafting-table')), true);
+  assert.equal(installedByHomebrew(applicationsExecutable, 'darwin', caskroom('/usr/local/Caskroom/agentic-crafting-table')), true, 'Homebrew on Intel Macs');
+  assert.equal(installedByHomebrew(applicationsExecutable, 'darwin', () => false), false, 'copied into Applications by hand');
+  assert.equal(installedByHomebrew(applicationsExecutable, 'darwin', caskroom('/opt/homebrew/Caskroom/another-app')), false);
+  for (const path of ['/Users/me/act/release/mac-arm64/Agentic Crafting Table.app/Contents/MacOS/Agentic Crafting Table', '/Users/me/Applications/Agentic Crafting Table.app/Contents/MacOS/Agentic Crafting Table',
+    '/Applications/Agentic Crafting Table.app/Contents/MacOS/Agentic Crafting Table Helper']) assert.equal(installedByHomebrew(path, 'darwin', () => true), false, path);
+  assert.equal(installedByHomebrew(applicationsExecutable, 'linux', () => true), false);
+});
+
+test('a Homebrew install is told to upgrade with brew; a checkout keeps npm run update; a downloaded build points at the releases page', () => {
+  const newer = { current: '0.28.0', latest: 'v0.29.0', available: true, checkedAt: 100 }, current = { ...newer, available: false };
+  assert.equal(appUpdateRow({ app: newer, checkout: false, packaged: true, homebrew: true }).action, 'homebrew');
+  assert.equal(appUpdateRow({ app: newer, checkout: true, packaged: true, homebrew: true }).action, 'restart', 'a checkout install still updates from its checkout');
+  assert.equal(appUpdateDescription({ app: newer, checkout: false, packaged: true, homebrew: true }), 'v0.29.0 is available. Quit the app and run brew upgrade --cask agentic-crafting-table: Homebrew replaces the app in Applications with the new release.');
+  assert.equal(appUpdateDescription({ app: current, checkout: false, packaged: true, homebrew: true }), 'Releases are tags of the public repository. To update, quit the app and run brew upgrade --cask agentic-crafting-table.');
+  assert.equal(appUpdateDescription({ app: newer, checkout: true, packaged: true }), 'v0.29.0 is available. Update and restart quits the app, checks out the newest release in your checkout, builds and installs it, then reopens the app. Sessions come back as after any quit.');
+  assert.equal(appUpdateDescription({ app: current, checkout: true, packaged: true }), 'Releases are tags of the public repository. To update, quit the app and run npm run update in your checkout.');
+  assert.equal(appUpdateDescription({ app: newer, checkout: false }), 'v0.29.0 is available. In your checkout, quit the app and run npm run update: it checks out the newest release, builds it and installs it in place.');
+  assert.equal(appUpdateDescription({ app: undefined, checkout: false }), 'Releases are tags of the public repository. To update, quit the app and run npm run update in your checkout.');
+  assert.equal(appUpdateDescription({ app: newer, checkout: false, packaged: true }), 'v0.29.0 is available. Download opens its release page: quit the app and replace it with the new build.');
+  assert.equal(appUpdateDescription({ app: current, checkout: false, packaged: true }), 'Releases are tags of the public repository. Newer builds are on https://github.com/pelzerim/agentic-crafting-table/releases.');
 });

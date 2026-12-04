@@ -14,7 +14,7 @@ type NoticeState = WorkspaceSnapshot['state'];
 /** Needs me sources of a person's provider change that was taken back (`action:<item type>`). */
 const ACTION_SOURCE = 'action:';
 /** What became finished or unblocked between two states, and changes that did not go through.
- * Items off the map or in a muted project (MAP-25) announce nothing, then or later. */
+ * Items off the map or in a muted project (MAP-25) announce nothing, then or later, and neither does a cycle raised already seen. */
 export function completionNotices(before: NoticeState, after: NoticeState): CompletionNotice[] {
   const seen = new Set(before.nodes.flatMap(node => Object.entries(node.attentionEvents ?? {}).map(([source, event]) => `${node.resourceId ?? node.id}:${source}:${event}`)));
   const fresh = new Map<string, CompletionNotice>(), quiet = mutedProjectIds(after.nodes);
@@ -23,7 +23,8 @@ export function completionNotices(before: NoticeState, after: NoticeState): Comp
     for (const [source, event] of Object.entries(node.attentionEvents ?? {})) {
       const key = `${node.resourceId ?? node.id}:${source}:${event}`;
       const failed = source.startsWith(ACTION_SOURCE) && node.attentionSources?.[source] === 'error';
-      if (!seen.has(key) && (failed || node.attentionSources?.[source] === 'finished') && !silent(node))
+      const raisedSeen = node.attentionSeenVersion === (node.attentionVersion ?? 0);
+      if (!seen.has(key) && !raisedSeen && (failed || node.attentionSources?.[source] === 'finished') && !silent(node))
         fresh.set(key, { key, nodeId: node.id, title: node.title, ...(node.attentionNotes?.[source] ? { note: node.attentionNotes[source] } : {}), ...(failed ? { failed } : {}) });
     }
   }

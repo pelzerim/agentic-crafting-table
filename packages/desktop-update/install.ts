@@ -12,6 +12,9 @@ type InstallOptions = {
   verify?: (source: string, destination?: string) => Promise<void>;
   onPhase?: (phase: InstallPhase) => void | Promise<void>;
   capacity?: (parent: string) => Promise<Capacity>;
+  /** Holds the journal, the private staging copy and `bundle-backups`; the folder that holds the app by default.
+   * It must be on the app's volume: the swap renames between the two. */
+  installerDirectory?: string;
 };
 async function directory(path: string): Promise<FileIdentity | undefined> {
   const stat = await lstat(path).catch(error => { if (error.code !== 'ENOENT') throw error; });
@@ -20,25 +23,26 @@ async function directory(path: string): Promise<FileIdentity | undefined> {
   return { dev: stat.dev, ino: stat.ino };
 }
 function same(a?: FileIdentity, b?: FileIdentity) { return !!a && !!b && a.dev === b.dev && a.ino === b.ino; }
-function paths(intent: InstallIntent) {
-  const parent = dirname(intent.destination);
-  return { prepared: join(parent, '.app-update-' + intent.id), backup: join(parent, 'bundle-backups', 'previous-' + intent.id) };
+function paths(intent: InstallIntent, installerDirectory: string) {
+  return { prepared: join(installerDirectory, '.app-update-' + intent.id), backup: join(installerDirectory, 'bundle-backups', 'previous-' + intent.id) };
 }
-async function context(destination: string) {
+async function context(destination: string, installerDirectory?: string) {
   destination = resolve(destination);
   await mkdir(dirname(destination), { recursive: true });
   const parent = await realpath(dirname(destination));
   destination = join(parent, basename(destination));
-  return { destination, journal: new InstallJournal(parent, destination) };
+  if (installerDirectory) await mkdir(installerDirectory, { recursive: true });
+  const directory = installerDirectory ? await realpath(installerDirectory) : parent;
+  return { destination, directory, journal: new InstallJournal(directory, destination) };
 }
 
 /** Recovery only trusts identities captured before the swap. Unknown contents are
  * preserved for manual investigation, never replaced by a guessed backup. */
-async function recover(journal: InstallJournal, assertStopped: () => Promise<void>): Promise<Recovery | undefined> {
+async function recover({ journal, directory: installerDirectory }: { journal: InstallJournal; directory: string }, assertStopped: () => Promise<void>): Promise<Recovery | undefined> {
   const intent = journal.read();
   if (!intent) return;
   await assertStopped();
-  const { destination, original, prepared: staged } = intent, { prepared, backup } = paths(intent);
+  const { destination, original, prepared: staged } = intent, { prepared, backup } = paths(intent, installerDirectory);
   const app = await directory(destination), current = app && await directory(join(destination, 'Contents'));
   const staging = await directory(prepared), stagedContents = staging && await directory(join(prepared, 'Contents'));
   // Check the parent too: a substituted backup directory must not redirect a rename.
@@ -71,10 +75,10 @@ async function recover(journal: InstallJournal, assertStopped: () => Promise<voi
 }
 
 /** Recover without requiring a staged build (for example after a cancelled build). */
-export async function recoverBundle(destination: string, assertStopped: () => Promise<void>) {
+export async function recoverBundle(destination: string, assertStopped: () => Promise<void>, { installerDirectory }: Pick<InstallOptions, 'installerDirectory'> = {}) {
   await assertStopped();
-  const ctx = await context(destination);
-  try { return { destination: ctx.destination, recovery: await recover(ctx.journal, assertStopped) }; }
+  const ctx = await context(destination, installerDirectory);
+  try { return { destination: ctx.destination, recovery: await recover(ctx, assertStopped) }; }
   finally { ctx.journal.close(); }
 }
 
@@ -84,10 +88,10 @@ export async function installBundle(source: string, destination: string, assertS
   source = resolve(source); destination = resolve(destination);
   if (source === destination || source.startsWith(destination + sep) || destination.startsWith(source + sep)) throw new Error('Build and installed app must use separate directories');
   await assertStopped();
-  const ctx = await context(destination), journal = ctx.journal;
+  const ctx = await context(destination, options.installerDirectory), journal = ctx.journal;
   destination = ctx.destination;
   try {
-    const recovery = await recover(journal, assertStopped);
+    const recovery = await recover(ctx, assertStopped);
     if (!await directory(source) || !await directory(join(source, 'Contents'))) throw new Error('Staged app has no Contents directory');
     source = await realpath(source);
     if (source === destination || source.startsWith(destination + sep) || destination.startsWith(source + sep)) throw new Error('Build and installed app must use separate directories');
@@ -104,11 +108,11 @@ export async function installBundle(source: string, destination: string, assertS
       if (!same(await directory(destination), existing) || !same(await directory(join(destination, 'Contents')), contents)) throw new Error('Installed app changed during verification');
       return { destination, backup: undefined, recovery, unchanged: true };
     }
-    requireCopyCapacity(stagedBundle, await (options.capacity ?? volumeCapacity)(dirname(destination)));
-    const id = randomUUID(), prepared = join(dirname(destination), '.app-update-' + id);
+    requireCopyCapacity(stagedBundle, await (options.capacity ?? volumeCapacity)(ctx.directory));
+    const id = randomUUID(), prepared = join(ctx.directory, '.app-update-' + id);
     await mkdir(prepared, { mode: 0o700 });
     const intent: InstallIntent = { version: 1, id, destination, phase: 'copying', staging: (await directory(prepared))!, ...(existing && contents ? { original: { app: existing, contents } } : {}) };
-    const { backup } = paths(intent);
+    const { backup } = paths(intent, ctx.directory);
     // A crash before this commit leaves only an empty private staging directory;
     // no copy or installed-file change has started. Never infer ownership later.
     try { journal.write(intent); }
@@ -136,11 +140,11 @@ export async function installBundle(source: string, destination: string, assertS
         await rename(prepared, destination);
       }
       await options.onPhase?.('activated');
-      await recover(journal, assertStopped); // Finalize using the same crash-recovery rules.
+      await recover(ctx, assertStopped); // Finalize using the same crash-recovery rules.
       return { destination, backup: existing ? backup : undefined, recovery, unchanged: false };
     } catch (error) {
       // Refusal to recover a live/changed app leaves intent and both copies intact.
-      try { await recover(journal, assertStopped); }
+      try { await recover(ctx, assertStopped); }
       catch (recoveryError) { throw new AggregateError([error, recoveryError], 'Install interrupted; recovery is pending. Quit the app and run install:local -- --recover-only.'); }
       throw error;
     }

@@ -3,9 +3,20 @@
 Releases are Git tags (`vX.Y.Z`); `npm run update` moves a checkout to the newest one. Entries contributed by others name
 their pull request and author.
 
-## Unreleased
+## 0.29.0 — 2026-12-04
 
+### Install and updates
+- **Homebrew on macOS**: `brew install --cask pelzerim/act/agentic-crafting-table` installs the app in Applications, with no `xattr` step; `brew upgrade --cask agentic-crafting-table` updates it. Building from a checkout stays the way on Linux and Windows and for working on the app; `npm run install:local -- --applications` puts such a build where the cask installed the app.
+- **Update notice**: an app installed with Homebrew now says in Settings → General to quit it and run `brew upgrade --cask agentic-crafting-table` instead of `npm run update`. A downloaded app with no newer release known names the releases page.
+
+### Needs me
+- **Outcome colours**: wherever Needs me shows a reason in words beside its mark, the mark and the words now say how things went: green when it went well (Rollout finished, PR approved, Agent finished), red when it went badly (Rollout failed, Validation failed, Checks failing, an error), amber as before for everything else. This covers the Needs me rows, the corner mark and reason words on map cards, the project column's rows and their tooltip, a dashboard's Needs me rows and hover preview, the open item's frame bar and the reason in an Atlas item's tooltip. Each reason has its own colour; the mark takes the worst one of the item's tier. A row's edge follows its mark (a Needs me row on hover, a dashboard's Needs me row at rest and on hover). A mark that stands for several items takes the worst outcome among the items of its tier: the rail's Needs me slot (shape, fill, edge and number), the sheet's group marks and title counts, and the counts and marks in the project column, dashboards, the Atlas and on project plates. A neutral Asking me item keeps the Asking me mark amber even when My turn holds a failure. Card frames, Earlier, muted and seen rows, the rail at zero and the Dock badge stay as they were, and the tier's shape and words are unchanged. The rail's title and the counts' names say a green or red tier in words too (“2 asking (some went wrong)”, “1 finished (went well)”), and a pinned green or red slot stays unfilled on hover like an amber one.
+- **Keep automatic reviews out of Needs me**: a new switch in Settings → Items → GitHub pull request → Automatic reviews (off by default). When on, reviews started by Review new pull requests, and reports a review workflow posts on its own, add their finished and to-review entries to Earlier instead of Needs me, its count, banners or notices. A failed automatic review still asks. Reviews you start yourself are unchanged.
+
+### Agents and the map
+- **Fewer refused writes**: an agent's change to the map (archiving, surfacing, editing an item, moving a to-do, …) is no longer refused because something else changed after its last read. It is applied to the current map when nothing it acts on changed since, apart from status such as summaries, activity and Needs me; changes that do not touch each other stack. When the same item, link or to-do did change, the refusal now names it and what changed it. An archive or delete read before a session started working or asking is refused, so it never stops that session. The same holds for the app's own actions.
 ### Rollouts
+- **Tell every validation**: the Auto deploy settings window has a field under Speed for what every validation of the pull request's rollouts should know, up to 2,000 characters. Validations asked afterwards get it in their prompt as information from you, named by the pull request's number; it never changes what counts as a pass, the report format or what the agent may do. When other pull requests of the same rollouts tell their validations something too, the window names them. Only you can set it. A validation that was told something shows “with instructions”, with the full text in its tooltip.
 - **Rollout view**: the project and plot row above the title is no longer cut off at the top of the frame, and has the same blue band as the title. (#51, @pmallol)
 
 ## 0.28.0 — 2026-12-02

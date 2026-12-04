@@ -56,8 +56,8 @@ test('a muted project in Undermap or Archive adds no muted rows', () => {
 });
 
 test('the plate header of a muted project counts nothing', () => {
-  assert.deepEqual(projectActivity('quiet', nodes), { working: 0, needsMe: 0, asking: 0, turn: 0, finished: 0, muted: true });
-  assert.deepEqual(projectActivity('loud', nodes), { working: 1, needsMe: 2, asking: 1, turn: 1, finished: 0 });
+  assert.deepEqual(projectActivity('quiet', nodes), { working: 0, needsMe: 0, asking: 0, turn: 0, finished: 0, outcomes: {}, muted: true });
+  assert.deepEqual(projectActivity('loud', nodes), { working: 1, needsMe: 2, asking: 1, turn: 1, finished: 0, outcomes: { asking: 'neutral', turn: 'neutral' } });
 });
 
 test('a muted dashboard keeps name and item count and lists nothing else', () => {

@@ -15,9 +15,9 @@ export function validationHeader(resource: Pick<ResourceRecord, 'data'>, others?
   const speed = speedOf(resource.data), raised = othersSpeedLine(speed, others);
   return { autoValidate: autoValidates(resource), speed, speedTitle: raised ? `${VALIDATION_SPEEDS[speed].note}\n${raised}` : VALIDATION_SPEEDS[speed].note };
 }
-/** What remounts the open view. Auto validate and the validation speed are settings of the view itself, so changing them does not. */
+/** What remounts the open view. Auto validate, the validation speed and what every validation is told are settings of the view itself, so changing them does not. */
 export function pullViewIdentity(resource: Pick<ResourceRecord, 'connectionId' | 'data'>) {
-  const data = { ...resource.data }; delete data.autoValidate; delete data.validationSpeed; delete data.labels;
+  const data = { ...resource.data }; delete data.autoValidate; delete data.validationSpeed; delete data.validationInstructions; delete data.labels;
   return JSON.stringify([resource.connectionId, data]);
 }
 /** The pull request's GitHub labels as `{ name, color }` for the item data; null removes them when it has none. */

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { autoValidates, labelPatch, pullHeader, pullViewIdentity, validationHeader } from './header.ts';
+import { githubPullRequest } from './definition.ts';
 import { patchedData } from '../../views.ts';
 
 const now = new Date(2026, 8, 30, 14, 0).getTime();
@@ -36,6 +37,8 @@ test('Auto validate is on unless the pull request stores autoValidate: false, an
   assert.equal(autoValidates(record({ autoValidate: true })), true);
   assert.equal(autoValidates(record({ autoValidate: false })), false);
   assert.equal(pullViewIdentity(record({ autoValidate: false })), pullViewIdentity(record()));
+  assert.equal(pullViewIdentity(record({ validationInstructions: 'EU first.' })), pullViewIdentity(record()), 'what every validation is told is a setting of the view too');
+  assert.ok(githubPullRequest.settingsData?.includes('validationInstructions'));
   assert.notEqual(pullViewIdentity(record({ number: 43 })), pullViewIdentity(record()));
   assert.notEqual(pullViewIdentity({ ...record(), connectionId: 'other' }), pullViewIdentity(record()));
 });

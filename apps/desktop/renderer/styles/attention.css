@@ -155,6 +155,15 @@
   border-color: var(--act-attention);
 }
 
+/* The edge of a hovered or focused row takes the outcome of its mark. */
+.attention-row[data-outcome=good]:is(:hover, :focus-within) .attention-entry {
+  border-color: var(--act-outcome-good);
+}
+
+.attention-row[data-outcome=bad]:is(:hover, :focus-within) .attention-entry {
+  border-color: var(--act-outcome-bad);
+}
+
 /* STATE-02: Needs me tiers. One silhouette per tier on the amber ramp; the shape carries the tier,
    brightness repeats it, and every mark sits next to the tier or reason in words. */
 .tier-mark {
@@ -170,6 +179,15 @@
 
 .tier-mark[data-tier=finished] {
   color: var(--act-attention-finished);
+}
+
+/* The outcome of a row's or card's mark: green went well, red went badly, neutral keeps its tier's amber. */
+.tier-mark[data-outcome=good] {
+  color: var(--act-outcome-good);
+}
+
+.tier-mark[data-outcome=bad] {
+  color: var(--act-outcome-bad);
 }
 
 .tier-counts {
@@ -198,6 +216,15 @@
   color: var(--act-working-ink);
 }
 
+/* A count stands for several items: its mark and number take the worst outcome of its tier. */
+.tier-count[data-outcome=good] {
+  color: var(--act-outcome-good);
+}
+
+.tier-count[data-outcome=bad] {
+  color: var(--act-outcome-bad);
+}
+
 .tier-count .tier-mark,
 .tier-count .status-glyph {
   width: 10px;
@@ -208,6 +235,7 @@
   color: var(--act-ink-faint);
 }
 
+.tier-count-outcome,
 .tier-counts[data-compact] .tier-count-words {
   position: absolute;
   width: 1px;
@@ -306,6 +334,30 @@
 
 .attention-entry .attention-reason[data-tier=finished] {
   color: var(--act-attention-finished);
+}
+
+.attention-phrase,
+.attention-entry .attention-phrase {
+  display: inline;
+  color: inherit;
+}
+
+.attention-phrase-gap,
+.attention-entry .attention-phrase-gap {
+  display: inline;
+  color: inherit;
+  white-space: pre;
+}
+
+/* A reason's words wherever Needs me lists them: green went well, red went badly, neutral keeps the ink around it. */
+.attention-phrase[data-outcome=good],
+.attention-entry .attention-phrase[data-outcome=good] {
+  color: var(--act-outcome-good);
+}
+
+.attention-phrase[data-outcome=bad],
+.attention-entry .attention-phrase[data-outcome=bad] {
+  color: var(--act-outcome-bad);
 }
 
 .attention-entry .attention-age {

@@ -1,4 +1,5 @@
 import type { CardPips, ResourceIndicator } from '../resource-plugins/indicators.ts';
+import type { AttentionOutcome } from './attention.ts';
 import { assertNoBlockingCycle } from './blocking.ts';
 export const ITEM_SIZES = ['small', 'medium', 'large'] as const;
 export type ItemSize = typeof ITEM_SIZES[number];
@@ -54,6 +55,10 @@ export interface GraphNode {
   attentionNotes?: Record<string, string>;
   /** Short trigger-supplied reason for the item's own `attention`. */
   attentionNote?: string;
+  /** Whether what raised an attention source went well, when its source said so; absent reads the reason's default. */
+  attentionOutcomes?: Record<string, AttentionOutcome>;
+  /** The same for the item's own `attention`. */
+  attentionOutcome?: AttentionOutcome;
   /** Durable unread cycle, separate from the underlying attention/status. */
   attentionVersion?: number;
   attentionSeenVersion?: number;

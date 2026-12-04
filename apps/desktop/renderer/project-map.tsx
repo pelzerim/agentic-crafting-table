@@ -26,6 +26,7 @@ import { crackLabel, crackLevel, crackPaths } from './session-cracks.ts';
 import { cardReference } from '../../../src/graph/reference.ts';
 import type { AttentionCounting, AttentionCounts, AttentionTier } from '../../../src/graph/attention.ts';
 import { TierCounts, TierMark } from './ui/tier-mark.tsx';
+import { AttentionPhrases } from './ui/attention-phrases.tsx';
 import { performanceMetrics, observeMapPerformance } from './performance.ts';
 import { createResourcePluginRegistry } from '../../../src/resource-plugins/builtins.ts';
 import { itemFootprint } from '../../../src/graph/footprints.ts';
@@ -297,7 +298,7 @@ type MapCount = { tone: string; count: number };
 const dataAt = (path: string, data: Record<string, unknown>) => path.split('.').reduce<unknown>((value, key) => (value as Record<string, unknown> | undefined)?.[key], data);
 /** Paper tiles keep their size at mid zoom and become a paper square only when far. */
 const PAPER_FAR_ZOOM = .35;
-type HeaderData = { needsMe: number; working: number; muted?: true } & Pick<AttentionCounts, AttentionTier>;
+type HeaderData = { needsMe: number; working: number; muted?: true } & Pick<AttentionCounts, AttentionTier | 'outcomes'>;
 /** The quiet mark of an agent that runs on a box, beside its type or title (BOX-MAP-01). */
 /** The clouds of every box agent on the map, on one layer under every card, so a cloud that reaches a neighbour slips under
  * it; drawn from each card's cached cells, so a pan or a drag only moves them. Decoration only: it takes no pointer. */
@@ -396,9 +397,9 @@ function CardFace({ data }: { data: CardData }) {
   const cueIcons = compact || data.height < 48 || data.height < 65 && !(item.indicators?.length ? item.indicators.some(cue => cue.showLabel) : true);
   const ticket = !expanded && !cueIcons && !data.editableTitle && data.paper === undefined ? cardReference(item.title, item.indicators?.length ? data.reference : undefined) : undefined;
   // A card that needs me says why in words on its second line, with how long as text; small cards and icons keep the shape alone.
-  const reason = need && !compact && !expanded ? <span className="card-reason" data-tier={need.tier}>{need.details[0]}{age && <span className="card-age"> · {age}</span>}</span> : undefined;
+  const reason = need && !compact && !expanded ? <span className="card-reason" data-tier={need.tier} data-outcome={need.outcomes[0]}>{need.details[0]}{age && <span className="card-age"> · {age}</span>}</span> : undefined;
   // The tier shape in the corner slot; its name says the tier and the reason, so neither rests on colour or shape alone.
-  const mark = need && !expanded && <span className="attention-indicator" data-tier={need.tier} role="img" aria-label={attentionLabel(need.tier, need.detail)} title={attentionLabel(need.tier, need.detail)} style={{ width: data.attentionSize, height: data.attentionSize }}><TierMark tier={need.tier} /></span>;
+  const mark = need && !expanded && <span className="attention-indicator" data-tier={need.tier} role="img" aria-label={attentionLabel(need.tier, need.detail)} title={attentionLabel(need.tier, need.detail)} style={{ width: data.attentionSize, height: data.attentionSize }}><TierMark tier={need.tier} outcome={need.outcome} /></span>;
   // A card with two or more summary lines quotes its agent's recap, or the line it ended the turn on, in place of the summary.
   const said = data.mapSize && data.mapSize.summaryLines >= 2 ? agentSaid(item) : undefined, line = data.status || said || item.summary;
   const cue = item.indicators?.[0], badge = data.far && compact && !expanded && (cue ?? (working ? { id: 'working', label: 'Working', icon: 'working', tone: 'mint' } : undefined));
@@ -461,7 +462,7 @@ function CardFace({ data }: { data: CardData }) {
       {data.onBox && data.cloudMark && data.far && compact && !expanded && <span className="card-box-cloud" role="img" aria-label="Runs on a box" title="Runs on a box"><ItemIcon icon="box-cloud" size={8} /></span>}
       <div className="item-frame-slot" hidden={!expanded} />
       <div className="session-toolbar-slot" hidden={!expanded} />
-      {expanded && data.needsMe && need && <span className="item-needs" data-tier={need.tier} title={attentionLabel(need.tier, need.detail)}><TierMark tier={need.tier} /><b>{attentionTierInfo[need.tier].name}</b><span> · {need.details[0]}</span></span>}
+      {expanded && data.needsMe && need && <span className="item-needs" data-tier={need.tier} title={attentionLabel(need.tier, need.detail)}><TierMark tier={need.tier} outcome={need.outcome} /><b>{attentionTierInfo[need.tier].name}</b><span> · <AttentionPhrases details={need.details.slice(0, 1)} outcomes={need.outcomes} /></span></span>}
       {expanded && <button type="button" className="nodrag item-locate" aria-label="Show on map" title="Show on map" onClick={event => { event.stopPropagation(); reveal(item.id); }}>
         <PixelGlyph name="crosshair" className="" />
       </button>}
@@ -1014,7 +1015,7 @@ function MapCanvas(props: ProjectMapProps) {
   const needsMe = useMemo(() => needsMeIds(props.nodes), [props.nodes]);
   // MAP-32 follows the Needs me number: Finished only when counted, nothing from muted projects or below, where Needs me pauses.
   const waiting = useMemo<WaitingBox[]>(() => props.layer === 'below' ? [] : allBoxes.flatMap(({ item, x, y, width, height }) => {
-    const tier = needsMe.get(item.id);
+    const tier = needsMe.get(item.id)?.tier;
     if (!tier || !item.resourceId || !countsAsNeedsMe(tier, props.attentionCounting) || item.projectId && mutedProjects.has(item.projectId)) return [];
     return [{ id: item.id, resourceId: item.resourceId, x, y, width, height, title: item.title, tier, label: attentionLabel(tier, attentionDetails([item]).details[0]) }];
   }), [allBoxes, needsMe, mutedProjects, props.layer, props.attentionCounting]);
@@ -1104,9 +1105,9 @@ function MapCanvas(props: ProjectMapProps) {
     // Undermap fields are near-black at map scale; the Atlas keeps them dark but legible.
     const tint = props.layer === 'below' ? (color: string) => undermapColor(color, .62) : props.neighborhoodColor ?? ((color: string) => color);
     return settledAtlas.current = {
-      projects: projects.map(project => ({ ...project, title: byId.get(project.id)?.title ?? '', color: tint(projectColor(byId.get(project.id))), working: rollups.get(project.id)?.working ?? 0, needsMe: rollups.get(project.id)?.needsMe ?? 0, asking: rollups.get(project.id)?.asking ?? 0, turn: rollups.get(project.id)?.turn ?? 0, finished: rollups.get(project.id)?.finished ?? 0, ...(mutedProjects.has(project.id) ? { muted: true } : {}) })),
+      projects: projects.map(project => ({ ...project, title: byId.get(project.id)?.title ?? '', color: tint(projectColor(byId.get(project.id))), working: rollups.get(project.id)?.working ?? 0, needsMe: rollups.get(project.id)?.needsMe ?? 0, asking: rollups.get(project.id)?.asking ?? 0, turn: rollups.get(project.id)?.turn ?? 0, finished: rollups.get(project.id)?.finished ?? 0, outcomes: rollups.get(project.id)?.outcomes ?? {}, ...(mutedProjects.has(project.id) ? { muted: true } : {}) })),
       items: allBoxes.filter(box => box.item.resourceId).map(box => ({ id: box.item.id, x: box.x, y: box.y, width: box.width, height: box.height, projectId: box.item.projectId, resourceId: box.item.resourceId,
-        activity: box.item.activity, completedAt: box.item.completedAt, title: box.item.title, reason: attentionDetails([box.item]).details[0] })),
+        activity: box.item.activity, completedAt: box.item.completedAt, title: box.item.title, ...(said => ({ reason: said.details[0], reasonOutcome: said.outcomes[0] }))(attentionDetails([box.item])) })),
     };
   }, [projects, allBoxes, rollups, props.nodes, props.neighborhoodColor, props.layer, drag, itemResize.preview, mutedProjects]);
   // Keyed by project ids, not geometry, so a dragged project keeps its board.

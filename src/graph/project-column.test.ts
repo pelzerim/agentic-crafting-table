@@ -47,7 +47,7 @@ test('an icon carries a badge only for a tier that waits on the person: Asking m
   assert.deepEqual([byId.get('infra')!.mark, byId.get('infra')!.count], ['idle', 0], 'working agents do not need the person');
   assert.deepEqual([byId.get('deploy')!.mark, byId.get('deploy')!.count], ['idle', 0], 'a seen gate and a finished item do not badge');
   assert.deepEqual([byId.get('recent')!.mark, byId.get('recent')!.count], ['idle', 0]);
-  assert.deepEqual(byId.get('billing')!.tiers, { asking: 1, turn: 1, finished: 0 });
+  assert.deepEqual(byId.get('billing')!.tiers, { asking: 1, turn: 1, finished: 0, outcomes: { asking: 'neutral', turn: 'neutral' } });
   assert.equal(byId.get('billing')!.working, 1);
 });
 
@@ -206,8 +206,24 @@ test('the meta line counts what a person still acts on: open to-dos (the first o
 test('an item still waiting on the person after its alert was seen is a thing to do: listed as seen, not counted', () => {
   const deploy = projectColumn(sources(), NOW).active.find(row => row.id === 'deploy')!;
   assert.deepEqual(deploy.needs.map(need => [need.title, need.tier, need.reason, need.seen]), [['Rollout: Browser Runners', 'asking', 'Browser Runners needs approval', true]]);
-  assert.deepEqual(deploy.tiers, { asking: 0, turn: 0, finished: 0 }, 'seen alerts do not count');
+  assert.deepEqual(deploy.tiers, { asking: 0, turn: 0, finished: 0, outcomes: {} }, 'seen alerts do not count');
   assert.deepEqual(deploy.groups.map(group => group.entries.map(entry => entry.id)), [['gate']], 'the finished item is not a row; its alert was seen');
   const billing = projectColumn(sources(), NOW).active[0];
   assert.ok(billing.needs.every(need => !need.seen), 'unseen rows stay as they are');
+});
+
+test('a Needs me row carries the outcome of its mark and of its reason from the dashboard row; a seen row too', () => {
+  const marked = [project('ops'), item('ok', 'ops', { title: 'Rollout', attentionSources: { rollout: 'finished' }, attentionNotes: { rollout: 'Rollout finished' } }),
+    item('ko', 'ops', { title: 'Checks', attentionSources: { checks: 'checks-failing' } }), item('ask', 'ops', { title: 'Ask', attention: 'input' }),
+    item('held', 'ops', { title: 'Held', attentionSources: { gate: 'error' }, attentionNotes: { gate: 'Gate failed' }, attentionVersion: 1, attentionSeenVersion: 1 })];
+  const row = projectColumn([{ id: 'ops', title: 'Ops', color: '--ops', board: projectDashboard('ops', marked) }], NOW).active[0];
+  assert.deepEqual(row.needs.map(need => [need.id, need.outcome, need.reasonOutcome, need.seen ?? false]),
+    [['ask', 'neutral', 'neutral', false], ['ko', 'bad', 'bad', false], ['ok', 'good', 'good', false], ['held', 'bad', 'bad', true]]);
+});
+
+test('a project row and its plot groups carry the worst outcome of each tier for their marks', () => {
+  const marked = [project('ops'), item('ok', 'ops', { attentionSources: { rollout: 'finished' } }), item('ko', 'ops', { attentionSources: { checks: 'checks-failing' } }), item('ask', 'ops', { attention: 'input' })];
+  const row = projectColumn([{ id: 'ops', title: 'Ops', color: '--ops', board: projectDashboard('ops', marked) }], NOW).active[0];
+  assert.deepEqual([row.mark, row.tiers.outcomes], ['asking', { asking: 'neutral', turn: 'bad', finished: 'good' }]);
+  assert.deepEqual(row.groups.map(group => group.tiers.outcomes), [{ asking: 'neutral', turn: 'bad', finished: 'good' }]);
 });

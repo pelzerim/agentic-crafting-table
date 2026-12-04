@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { commandSchema, emptyState } from './control.ts';
 import type { WorkspaceCommand, WorkspaceState } from './control.ts';
-import { applyToLatest, changedSubjects, LATEST_RETRIES, COMMAND_REVISION_RULES, REQUEST_REVISION_RULES, revisionRefusal } from './revision-policy.ts';
+import { applyToLatest, changedSubjects, LATEST_RETRIES, COMMAND_REVISION_RULES, REQUEST_REVISION_RULES, revisionRefusal, staleConflicts, workspaceChanges } from './revision-policy.ts';
 
 const commandTypes = commandSchema.options.map(option => option.shape.type.value).sort();
 const agent = { kind: 'agent' as const, id: 'agent' };
@@ -98,8 +98,10 @@ test('a stale command may move to the newest revision only while what it names i
   const seen: WorkspaceState = { ...state, revision: 4, resources: [{ id: 'other-resource', pluginId: 'workspace.note', schemaVersion: 1, title: 'Other', data: { text: 'a' } }],
     links: [{ id: 'link', sourceId: 'agent', targetId: 'other', kind: 'reference', label: '' }] };
   const archive: WorkspaceCommand[] = [{ type: 'node.archive', id: 'other' }];
-  const status = { ...seen, revision: 9, nodes: seen.nodes.map(node => node.id === 'other' ? { ...node, pose: 'gate' as const, summary: 'busy', activity: 'working' as const, attention: 'input' as const, indicators: [] } : node) };
-  assert.deepEqual(changedSubjects(seen, status, archive), [], 'pose, summary, activity, attention and indicators are not what the user acted on');
+  const status = { ...seen, revision: 9, nodes: seen.nodes.map(node => node.id === 'other' ? { ...node, pose: 'gate' as const, summary: 'busy', indicators: [] } : node) };
+  assert.deepEqual(changedSubjects(seen, status, archive), [], 'pose, summary and indicators are not what the user acted on');
+  const started = { ...seen, revision: 9, nodes: seen.nodes.map(node => node.id === 'other' ? { ...node, activity: 'working' as const, attention: 'input' as const } : node) };
+  assert.deepEqual(changedSubjects(seen, started, archive), ['other'], 'a session that started working or asking is not archived unseen');
   const elsewhere = { ...seen, revision: 9, nodes: seen.nodes.map(node => node.id === 'loose' ? { ...node, title: 'Renamed' } : node) };
   assert.deepEqual(changedSubjects(seen, elsewhere, archive), []);
   const renamed = { ...seen, revision: 9, nodes: seen.nodes.map(node => node.id === 'other' ? { ...node, title: 'Renamed' } : node) };
@@ -127,4 +129,54 @@ test('a stale user action lands on the newest workspace when only session status
   await assert.rejects(applyToLatest(state, archive, moving, async () => ({ ...state, revision })), /Revision conflict/);
   assert.equal(revision, 10 + LATEST_RETRIES + 1, 'gives up after a bounded number of attempts');
   await assert.rejects(applyToLatest(state, archive, async () => { throw new Error('offline'); }, async () => head), /offline/);
+});
+
+test('commands that act on more than the ids they name say what else they act on', () => {
+  assert.deepEqual(Object.entries(COMMAND_REVISION_RULES).filter(([, rule]) => 'actsOn' in rule).map(([type]) => type).sort(),
+    ['attention.set', 'item.bind', 'item.convert', 'item.resolve', 'item.update', 'layout.repair', 'node.archive', 'node.below', 'node.delete', 'node.restore', 'node.surface', 'node.update',
+      'nodes.action', 'nodes.send', 'project.merge', 'todo.move', 'todo.place', 'todo.send', 'todos.reorder', 'view.set']);
+  const changes = (subjects: string[], extra: Partial<{ placed: string[]; retitled: string[]; todoOrder: boolean; view: boolean; status: string[]; started: string[] }> = {}) => ({ subjects, placed: [] as string[], retitled: [] as string[], todoOrder: false, view: false, status: [] as string[], started: [] as string[], ...extra });
+  const stale = (commands: Record<string, unknown>[], changed: ReturnType<typeof changes>, actor: { kind: 'agent' | 'user'; id: string } = agent) =>
+    staleConflicts(changed, commands.map(command => commandSchema.parse(command)), { state, actor });
+  assert.deepEqual(stale([{ type: 'node.archive', id: 'project' }], changes(['other'])), ['other'], 'a project acts with its members');
+  assert.deepEqual(stale([{ type: 'node.archive', id: 'other' }], changes(['agent'])), [], 'an item acts on itself only');
+  assert.deepEqual(stale([{ type: 'node.archive', id: 'other' }], changes([], { status: ['other'] })), [], 'a recap does not hold an archive back');
+  assert.deepEqual(stale([{ type: 'node.archive', id: 'other' }], changes([], { status: ['other'], started: ['other'] })), ['other'], 'a session that started working or asking is not stopped');
+  assert.deepEqual(stale([{ type: 'node.delete', id: 'agent' }], changes(['saved-link'])), ['saved-link'], 'deleting removes the links it holds');
+  assert.deepEqual(stale([{ type: 'layout.repair' }], changes(['loose'])), ['the map']);
+  assert.deepEqual(stale([{ type: 'layout.repair' }], changes([])), []);
+  assert.deepEqual(stale([{ type: 'todo.move', id: 'saved-todo', horizon: 'later', index: 0 }], changes([], { todoOrder: true })), ['the to-do order']);
+  assert.deepEqual(stale([{ type: 'todo.move', id: 'saved-todo', horizon: 'done' }], changes([], { todoOrder: true })), [], 'ticking it renumbers nothing');
+  assert.deepEqual(stale([{ type: 'view.set', view: { mode: 'workspace', todosOpen: false, archive: false } }], changes(['loose'], { view: true })), ['the view']);
+  assert.deepEqual(stale([{ type: 'item.add', id: 'new', resourceId: 'new-r', pluginId: 'workspace.note', title: 'New', data: { text: 'n' }, links: [{ otherId: 'other', kind: 'reference' }] }], changes(['other'])), [], 'a free command never conflicts');
+  assert.deepEqual(stale([{ type: 'node.update', id: 'agent', summary: 'Busy' }], changes(['agent'])), [], 'an agent reporting its own status is free');
+  assert.deepEqual(stale([{ type: 'node.update', id: 'other', title: 'Renamed' }], changes(['other'])), ['other']);
+  assert.deepEqual(stale([{ type: 'node.update', id: 'other', title: 'Renamed' }], changes([], { status: ['other'] })), [], 'a title is not status');
+  assert.deepEqual(stale([{ type: 'attention.set', id: 'other', source: 'review', reason: null }], changes([], { status: ['other'] })), ['other'], 'attention on another node acts on its status');
+  assert.deepEqual(stale([{ type: 'attention.set', id: 'agent', source: 'review', reason: null }], changes([], { status: ['agent'] })), [], 'a session clearing its own attention');
+  assert.deepEqual(stale([{ type: 'todo.save', todo: { id: 'saved-todo', title: 'Back', completed: false, nodeIds: [] } }], changes(['saved-todo'])), ['saved-todo'], 'a conditional rule checks what it names');
+});
+
+test('what changed between two workspaces leaves out session status and counts the item behind a node', () => {
+  const seen: WorkspaceState = { ...state, resources: [{ id: 'other-resource', pluginId: 'workspace.note', schemaVersion: 1, title: 'Other', data: { text: 'a' } }] };
+  const status = { ...seen, nodes: seen.nodes.map(node => node.id === 'other' ? { ...node, summary: 'busy', activity: 'working' as const, attention: 'input' as const, attentionVersion: 3, recap: { text: 'r', at: '2026-12-03T00:00:00.000Z' } } : node) };
+  assert.deepEqual(workspaceChanges(seen, status), { subjects: [], placed: [], retitled: [], todoOrder: false, view: false, status: ['other'], started: ['other'] });
+  const recapped = { ...seen, nodes: seen.nodes.map(node => node.id === 'other' ? { ...node, summary: 'idle', recap: { text: 'r', at: '2026-12-03T00:00:00.000Z' } } : node) };
+  assert.deepEqual(workspaceChanges(seen, recapped).started, [], 'a summary or recap is not a session starting');
+  const scene = { ...seen, nodes: seen.nodes.map(node => node.id === 'other' ? { ...node, pose: 'gate' as const } : node) };
+  assert.deepEqual(workspaceChanges(seen, scene).status, [], 'the scene is not recorded');
+  const edited = { ...seen, resources: [{ ...seen.resources[0], data: { text: 'b' } }] };
+  assert.deepEqual(workspaceChanges(seen, edited).subjects, ['other', 'other-resource']);
+  const added = { ...seen, todos: [...seen.todos, { id: 'new-todo', title: 'New', completed: false, nodeIds: [] }] };
+  assert.deepEqual(workspaceChanges(seen, added), { subjects: ['new-todo'], placed: [], retitled: [], todoOrder: true, view: false, status: [], started: [] });
+});
+
+test('what changed is read from the rows a commit wrote: a status-only commit on a large map reads one node', () => {
+  const untouched = (id: string) => new Proxy({ id, title: id, position: { x: 0, y: 0 } }, { get: (target, name) => { if (name !== 'id') throw new Error(`read ${id}.${String(name)}`); return target.id; },
+    ownKeys: () => { throw new Error(`listed ${id}`); } });
+  const nodes = Array.from({ length: 3000 }, (_, index) => index === 5 ? { id: 'n5', title: 'n5', position: { x: 0, y: 0 }, summary: 'before' } : untouched(`n${index}`));
+  const before = { ...emptyState(), revision: 1, nodes } as unknown as WorkspaceState;
+  const after = { ...before, revision: 2, nodes: nodes.map(node => node.id === 'n5' ? { ...node, summary: 'after' } : node) } as unknown as WorkspaceState;
+  const written = { nodes: new Set(['n5']), resources: new Set<string>(), links: new Set<string>(), todos: new Set<string>() };
+  assert.deepEqual(workspaceChanges(before, after, written), { subjects: [], placed: [], retitled: [], todoOrder: false, view: false, status: ['n5'], started: [] });
 });

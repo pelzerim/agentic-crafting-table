@@ -11,7 +11,7 @@ export function githubRolloutConnector(clientFor: (resource: ResourceRecord) => 
     async load(resource, signal) {
       const observation = await clientFor(resource).observe(resource.data, signal), status = rolloutStatus(observation);
       return { title: observation.workflow, activity: status.activity, attention: 'none', connection: 'connected',
-        label: status.label, indicators: [status.indicator], attentionReason: status.reason, ...(status.note ? { attentionNote: status.note } : {}), attentionEventId: createHash('sha256').update(status.eventId).digest('hex'),
+        label: status.label, indicators: [status.indicator], attentionReason: status.reason, ...(status.note ? { attentionNote: status.note } : {}), ...(status.outcome ? { attentionOutcome: status.outcome } : {}), attentionEventId: createHash('sha256').update(status.eventId).digest('hex'),
         observedAt: new Date().toISOString(), detail: { ...observation, state: status.state, approvable: approvableGates(observation).length > 0 } as unknown as JsonObject };
     },
     actions: () => [

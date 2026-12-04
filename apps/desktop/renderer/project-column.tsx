@@ -9,6 +9,7 @@ import { PIXEL_GLYPHS, glyphPath } from '../../../src/resource-plugins/pixel-gly
 import { plotStyle } from './plot-style.ts';
 import { PixelGlyph } from './ui/pixel-glyph.tsx';
 import { TierCounts, TierMark } from './ui/tier-mark.tsx';
+import { AttentionPhrases } from './ui/attention-phrases.tsx';
 import './project-column.css';
 
 /** `markSeen` acknowledges as the Needs me sheet's Seen does; `showTodo` opens the to-do list at that to-do; `openItem` opens an item, closing one already open; `showNeed` locates it, or opens it in place of an open item. */
@@ -42,11 +43,10 @@ export function projectColumnHeight(model: ProjectColumnModel) {
 }
 
 const describe = (row: ProjectColumnRow) => [attentionCountText(row.tiers, ', ') || 'nothing needs me', row.working ? `${row.working} working` : ''].filter(Boolean).join(', ');
-const needText = (need: ProjectColumnNeed) => `${need.title} — ${need.reason}`;
 
 function Mark({ row }: { row: ProjectColumnRow }) {
   if (row.mark === 'idle') return null;
-  return <span className="project-icon-mark" data-mark={row.mark}><TierMark tier={row.mark} /><b>{row.count}</b></span>;
+  return <span className="project-icon-mark" data-mark={row.mark}><TierMark tier={row.mark} outcome={row.tiers.outcomes[row.mark]} /><b>{row.count}</b></span>;
 }
 
 /** A line the summary model wrote: the pen says so, the title spells it out. */
@@ -116,10 +116,14 @@ function nudgeRow(event: React.KeyboardEvent<HTMLElement>, kind: RowKind, id: st
   reorder.say(`${name} moved to place ${index + (up ? 0 : 2)} of ${ids.length}`, kind === 'project' ? `[data-project-row="${CSS.escape(id)}"] .project-column-name` : `[data-plot-header="${CSS.escape(id)}"]`);
 }
 
+/** A seen row keeps its dimmed look, so its mark and reason draw no outcome. */
+const NeedMark = ({ need }: { need: ProjectColumnNeed }) => <TierMark tier={need.tier} outcome={need.seen ? undefined : need.outcome} />;
+const NeedReason = ({ need }: { need: ProjectColumnNeed }) => <AttentionPhrases details={[need.reason]} outcomes={[need.seen ? undefined : need.reasonOutcome]} />;
+
 function Need({ need, actions }: { need: ProjectColumnNeed; actions: ProjectColumnActions }) {
   return <li className="project-column-entry" data-need-row={need.id} data-tier={need.tier} data-seen={need.seen || undefined}>
     <button type="button" className="project-column-entry-main" data-column-row="" data-need={need.id} aria-label={`${need.title}: ${attentionTierInfo[need.tier].name}, ${need.reason}${need.age ? `, ${need.age}` : ''}. Go to item on map`} onClick={() => actions.showNeed ? actions.showNeed(need.id) : actions.locate(need.id)}>
-      <TierMark tier={need.tier} /><span className="project-column-entry-text"><span className="project-column-entry-title">{need.title}</span><span className="project-column-reason"> — {need.reason}</span></span>
+      <NeedMark need={need} /><span className="project-column-entry-text"><span className="project-column-entry-title">{need.title}</span><span className="project-column-reason"> — <NeedReason need={need} /></span></span>
     </button>
     {actions.markSeen && !need.seen && <button type="button" className="project-column-seen" aria-label={`Mark ${need.title} seen`} title="Mark seen (remove from Needs me)" onClick={() => actions.markSeen!(need.id)}>Seen</button>}
     <small>{need.age}</small>
@@ -316,7 +320,7 @@ export const ProjectColumn = memo(function ProjectColumn({ model, open, setOpen,
     </div>
     {tip && !open && <div className="project-column-tooltip" role="tooltip" style={{ bottom: COLUMN.inset + height - COLUMN.pad - index * (COLUMN.icon + COLUMN.gap) - COLUMN.icon }}>
       <p className="project-column-tip-head"><strong>{tip.title}</strong><TierCounts counts={tip.tiers} className="project-column-counts" /><small>{tip.age}</small></p>
-      {tip.needs.slice(0, TIP_ROWS).map(need => <p key={need.id} className="project-column-tip-row" data-seen={need.seen || undefined}><TierMark tier={need.tier} />{needText(need)}</p>)}
+      {tip.needs.slice(0, TIP_ROWS).map(need => <p key={need.id} className="project-column-tip-row" data-seen={need.seen || undefined}><NeedMark need={need} /><span>{need.title} — <NeedReason need={need} /></span></p>)}
       {tip.needs.length > TIP_ROWS && <p className="project-column-tip-more">+{tip.needs.length - TIP_ROWS} more</p>}
       {tip.next && <Written text={tip.next} className="project-column-tip-next" pen />}
       {tipMeta && <p className="project-column-tip-meta">{tipMeta}</p>}

@@ -1,4 +1,4 @@
-import type { AttentionReason } from '../graph/attention.ts';
+import type { AttentionOutcome, AttentionReason } from '../graph/attention.ts';
 import type { ResourceIndicator } from './indicators.ts';
 import type { ViewContribution } from '../../packages/plugin-sdk/host.ts';
 export type JsonValue = string | number | boolean | null | JsonValue[] | JsonObject;
@@ -242,6 +242,8 @@ export interface ResourceSnapshot {
   attentionReason?: AttentionReason | null;
   /** Short plain-text reason for a raised `attentionReason`, shown in Needs me (e.g. "Job needs approval"). */
   attentionNote?: string;
+  /** Whether what raised `attentionReason` went well, when the reason alone cannot say (a cancelled rollout is finished but not good). */
+  attentionOutcome?: AttentionOutcome;
   /** Stable provider event, so a new run can alert even if its state matches the last. */
   attentionEventId?: string;
   /** Provider items this observation found (e.g. a merged PR's rollouts). The host

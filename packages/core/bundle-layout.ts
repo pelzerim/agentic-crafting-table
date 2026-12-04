@@ -13,3 +13,15 @@ export function bundleLayout(platform: string, arch: string): BundleLayout {
   if (platform === 'win32') return { staged: `release/staged/win-${arch}/${PRODUCT_NAME}`, installed: `release/win-${arch}/${PRODUCT_NAME}`, executable: `Contents/${LINUX_EXECUTABLE}.exe` };
   throw new Error(`Local builds support macOS, Linux and Windows, not ${platform}`);
 }
+
+/** Where the Homebrew cask installs the app on macOS. */
+export const APPLICATIONS_BUNDLE = `/Applications/${PRODUCT_NAME}.app`;
+export type LocalInstallTarget = { destination: string; installerDirectory: string } | { refusal: string };
+/** Where `npm run install:local` installs: the checkout's layout, or with `--applications` the cask's place on macOS.
+ * The installer's journal, staging copy and backups stay in the checkout either way. */
+export function localInstallTarget(platform: string, arch: string, applications: boolean): LocalInstallTarget {
+  const installed = bundleLayout(platform, arch).installed, installerDirectory = installed.slice(0, installed.lastIndexOf('/'));
+  if (!applications) return { destination: installed, installerDirectory };
+  if (platform !== 'darwin') return { refusal: '--applications installs into /Applications and is for macOS only. On this system run npm run install:local without it.' };
+  return { destination: APPLICATIONS_BUNDLE, installerDirectory };
+}

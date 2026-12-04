@@ -16,8 +16,9 @@ import type { ChoiceConfirm, JsonObject } from '../../types.ts';
  * phase and approves the next gate only after a passing validation.
  * Every write is sent once; any doubt halts, and nothing is ever rolled back. */
 export const AUTO_DEPLOY_OPERATION = 'github.rollout.autoDeploy';
-/** Operations of auto deploy only the person runs, from the window: setting the pull request's validation speed (VALIDATION-SPEED). */
-export const AUTO_DEPLOY_PERSON_ONLY = ['speed'] as const;
+/** Operations of auto deploy only the person runs, from the window: setting the pull request's validation speed (VALIDATION-SPEED) and
+ * what every validation is told (VALIDATION-INSTRUCTIONS). */
+export const AUTO_DEPLOY_PERSON_ONLY = ['speed', 'instructions'] as const;
 /** The view request that opens the Auto deploy settings window on a pull request or a rollout. */
 export const AUTO_DEPLOY_SETTINGS_VIEW = 'auto-deploy-settings';
 /** What the Auto deploy settings window shows. Before arming: the question, what auto deploy will do (`note`), the catch-up choice when
@@ -27,6 +28,9 @@ export interface AutoDeploySettings {
   title: string; armed: boolean; prompt: string; context: JsonObject; action: 'Start auto deploy' | 'Save';
   note?: string; refusal?: string; pick?: NonNullable<ChoiceConfirm['pick']>; chosen?: { label: string; value: string };
   speed?: { current: ValidationSpeed; others?: ValidationSpeed; options: { id: ValidationSpeed; label: string; note: string }[] }; speedless?: string;
+  /** What every validation of the pull request's rollouts is told (VALIDATION-INSTRUCTIONS), '' for nothing, its cap, and `others`: the
+   * numbers of the other pull requests of those rollouts whose texts their validations are told too. */
+  instructions?: { current: string; max: number; others?: string[] };
 }
 export const FIX_ATTEMPTS = 2;
 /** A Normal validation without a final verdict this long after it was requested halts; each speed has its own (VALIDATION-SPEED). */

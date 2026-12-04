@@ -131,6 +131,10 @@ export class WorkflowReviewCoordinator {
     const outcome = await reservation; if (outcome === 'adopted') this.schedule(0);
     return outcome;
   }
+  /** Whether a workflow review item shows a report the workflow posted on its own (PR-03-ADOPT), not one a /review request asked for. */
+  adoptedReport(resourceId: string) {
+    return this.store.listJobs().some(job => job.input.action === ACTION && Boolean(this.journal(job).adoptedReport) && this.journal(job).resourceId === resourceId);
+  }
   async status(nodeId: string, requestId?: string) {
     const state = await this.control.read(), resourceId = findById(state.nodes, nodeId)?.resourceId;
     return this.withoutReplaced(this.store.listJobs()).filter(job => job.input.action === ACTION && (this.journal(job).nodeId === nodeId ? !this.journal(job).aliasOf : job.input.nodeId === nodeId || (!!resourceId && this.journal(job).sourceResourceId === resourceId)) && (!requestId || job.input.arguments.requestId === requestId)).slice(-50).map(job => {
@@ -259,12 +263,13 @@ export class WorkflowReviewCoordinator {
       const attention = ['failed', 'outcome-unknown'].includes(job.state) ? 'error' : undefined;
       const activity = job.state === 'succeeded' ? 'complete' : terminal(job) || job.state === 'outcome-unknown' ? 'idle' : 'working';
       const summary = job.state === 'outcome-unknown' ? 'Confirm the /review trigger' : job.state === 'failed' ? job.error ?? 'Workflow review failed' : job.state === 'cancelled' ? 'Stopped watching' : journal.progress?.status === 'complete' ? 'Review ready' : journal.triggerId ? 'Watching /review' : journal.adoptedReport ? 'Watching review' : 'Preparing /review';
-      const finished = job.state === 'succeeded' ? completionAttention(node, `workflow:${job.id}`, 'Workflow review ready') : [];
+      const finished = job.state === 'succeeded' ? completionAttention(node, `workflow:${job.id}`, 'Workflow review ready', 'neutral') : [];
       const note = job.state === 'outcome-unknown' ? 'Confirm the /review trigger' : attention ? 'Workflow review failed' : undefined;
+      const outcome = job.state === 'outcome-unknown' ? 'neutral' as const : undefined;
       const replacedReport: WorkspaceCommand[] = journal.adoptedReport && !terminal(job) && node.attentionSources?.completion ? [{ type: 'attention.set', id: node.id, source: 'completion', reason: null }] : [];
-      if (node.summary === summary && node.activity === activity && node.attentionSources?.workflow === attention && node.attentionNotes?.workflow === note && !finished.length && !replacedReport.length) return;
+      if (node.summary === summary && node.activity === activity && node.attentionSources?.workflow === attention && node.attentionNotes?.workflow === note && node.attentionOutcomes?.workflow === outcome && !finished.length && !replacedReport.length) return;
       try { await this.control.dispatch({ commandId: randomUUID(), expectedRevision: state.revision, actor: { kind: 'provider', id: 'workflow-review' }, commands: [
-        { type: 'node.update', id: node.id, activity, summary: summary.slice(0, 4000) }, { type: 'attention.set', id: node.id, source: 'workflow', reason: attention ?? null, ...(note ? { note } : {}) },
+        { type: 'node.update', id: node.id, activity, summary: summary.slice(0, 4000) }, { type: 'attention.set', id: node.id, source: 'workflow', reason: attention ?? null, ...(note ? { note } : {}), ...(outcome ? { outcome } : {}) },
         ...finished, ...replacedReport,
       ] }); return; } catch (error) { if ((error as { code?: string }).code !== 'REVISION_CONFLICT') throw error; }
     }

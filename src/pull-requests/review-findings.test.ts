@@ -123,6 +123,8 @@ test('long text is clamped at a word boundary; titles and verification notes kee
   assert.equal(clip('short', 10), 'short');
   assert.equal(clip('stops the whole service from booting in any environment', 40), 'stops the whole service from booting in…');
   assert.equal(clip('x'.repeat(30), 10), `${'x'.repeat(9)}…`);
+  assert.equal(clip(`${'x'.repeat(8)}\u{1F600}${'x'.repeat(20)}`, 10), `${'x'.repeat(8)}…`, 'a character is not cut in half');
+  assert.equal(clip(`${'x'.repeat(7)}\u{1F600}${'x'.repeat(20)}`, 10), `${'x'.repeat(7)}\u{1F600}…`);
   const parsed = parseReviewOutput(JSON.stringify(questionReview));
   assert.equal(parsed.kind, 'findings');
   if (parsed.kind === 'findings') { assert.equal(parsed.review.findings[0].title, questionReview.findings[0].title); assert.equal(parsed.review.findings[0].verification.note, questionReview.findings[0].verification.note); }

@@ -44,6 +44,8 @@ test('durable workflow creates one linked item, deduplicates aliases/retries and
     const finished = await f.control.read();
     assert.deepEqual(attentionItems(finished.nodes).find(entry => entry.node.id === item.id)?.reasons, ['finished']);
     assert.deepEqual(attentionItems(finished.nodes).find(entry => entry.node.id === item.id)?.notes, ['Workflow review ready']);
+    assert.equal(attentionItems(finished.nodes).find(entry => entry.node.id === item.id)?.outcome, 'neutral', 'a report may hold findings, so it is not good');
+    assert.equal(reviews.adoptedReport(finished.nodes.find(node => node.id === item.id)!.resourceId!), false, 'a requested review is not a report the workflow posted on its own');
     await f.control.apply({ type: 'attention.acknowledge', ...attentionReceipt(finished.nodes, item.id) }, finished.revision);
     await reviews.pause(); reviews = f.coordinator(); f.advance(); await reviews.tick();
     assert.equal(attentionItems((await f.control.read()).nodes).length, 0, 'restart and completed polling do not revive a viewed report');
@@ -86,7 +88,7 @@ test('read failures after an uncertain POST preserve uncertainty and explicit no
     await reviews.start('pr', { requestId }); await reviews.tick(); f.provider.status = 401; f.advance(); await reviews.tick();
     assert.equal((await reviews.status('pr', requestId))[0].state, 'outcome-unknown');
     const watchedId = (await reviews.status('pr', requestId))[0].nodeId, watched = (await f.control.read()).nodes.find(node => node.id === watchedId)!;
-    assert.deepEqual([watched.attentionSources?.workflow, watched.attentionNotes?.workflow], ['error', 'Confirm the /review trigger']);
+    assert.deepEqual([watched.attentionSources?.workflow, watched.attentionNotes?.workflow, watched.attentionOutcomes?.workflow], ['error', 'Confirm the /review trigger', 'neutral']);
     await reviews.reconcile('pr', { requestId, triggerId: null }); await reviews.tick();
     assert.equal((await reviews.status('pr', requestId))[0].state, 'cancelled'); assert.equal(f.provider.posts, 1);
   } finally { await reviews.pause(); f.close(); }
@@ -230,7 +232,7 @@ test('a review the workflow posted on its own becomes one linked item, is never 
     assert.equal((await reviewItems(f)).length, 1); assert.equal(item.projectId, 'project'); assert.equal(item.activity, 'working'); assert.equal(item.summary, 'Watching review');
     assert.deepEqual(state.links.map(link => [link.sourceId, link.targetId, link.label]), [['pr', item.id, 'Workflow review']]);
     const watching = (await reviews.status(item.id))[0];
-    assert.equal(watching.adopted, true); assert.equal(watching.status, 'running'); assert.equal(watching.triggerId, undefined); assert.equal(watching.runUrl, 'https://github.com/fixture/billing/actions/runs/500');
+    assert.equal(watching.adopted, true); assert.equal(reviews.adoptedReport(item.resourceId!), true); assert.equal(watching.status, 'running'); assert.equal(watching.triggerId, undefined); assert.equal(watching.runUrl, 'https://github.com/fixture/billing/actions/runs/500');
     assert.equal(await reviews.adopt('pr', report), 'tracked'); assert.equal(await reviews.adopt('pr', { ...report, commentId: 999 }), 'tracked');
     f.provider.report(); f.advance(); await reviews.tick();
     const result = (await reviews.status(item.id))[0];

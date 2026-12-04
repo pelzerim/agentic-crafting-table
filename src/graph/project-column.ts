@@ -1,5 +1,5 @@
 import { attentionAge } from './attention.ts';
-import type { AttentionTier } from './attention.ts';
+import type { AttentionOutcome, AttentionTier } from './attention.ts';
 import { isArchived, isDrawn } from './archive.ts';
 import { LOOSE_BLOCK } from './project-dashboard.ts';
 import type { DashboardBlock, DashboardRow, DashboardTiers, ProjectDashboard } from './project-dashboard.ts';
@@ -19,7 +19,8 @@ export interface ProjectSummaryLines { next?: string; status?: string }
 /** `plotOrder` lists the project's plot ids in map order; plots it leaves out follow in dashboard order. */
 export interface ProjectColumnSource { id: string; title: string; color: string; muted?: boolean; board: ProjectDashboard; summary?: ProjectSummaryLines; plotOrder?: readonly string[]; items?: readonly ProjectColumnItem[] }
 /** `key` is the item id with its attention version, so a raised-again row is a new row. */
-export interface ProjectColumnNeed { id: string; title: string; reason: string; tier: AttentionTier; age: string; key: string; /** The alert was seen, but the item still waits on the person. */ seen?: boolean }
+/** `outcome` is the outcome of the row's tier mark, `reasonOutcome` that of its reason, as the dashboard row says them. */
+export interface ProjectColumnNeed { id: string; title: string; reason: string; tier: AttentionTier; outcome: AttentionOutcome; reasonOutcome: AttentionOutcome; age: string; key: string; /** The alert was seen, but the item still waits on the person. */ seen?: boolean }
 /** One plot's Needs me rows; a single group with an empty `id` and no header unless two or more plots have rows. */
 export interface ProjectColumnGroup { id: string; plot: boolean; name: string; color?: PlotColor | string; tiers: DashboardTiers; working: number; entries: ProjectColumnNeed[] }
 /** What a person still acts on besides the rows: open to-dos (`first` opens the list there) and how many agents work. */
@@ -97,7 +98,7 @@ export function fitOrder(order: readonly string[], known: ReadonlySet<string>) {
 /** A plot's name without the “· N items” a local name ends in, since the header counts its items itself. */
 export const plotName = (name: string) => name.replace(/\s*·\s*\d+ items?$/, '') || name;
 const rank = (row: ProjectColumnRow) => row.tiers.asking ? 0 : row.tiers.turn ? 1 : row.working ? 2 : 3;
-const needOf = (row: DashboardRow, now: number, seen = false): ProjectColumnNeed => ({ id: row.id, title: row.title, reason: row.detail, tier: row.tier ?? 'turn', age: attentionAge(row.since, now), key: `${row.id}:${row.version ?? 0}`, ...(seen ? { seen } : {}) });
+const needOf = (row: DashboardRow, now: number, seen = false): ProjectColumnNeed => ({ id: row.id, title: row.title, reason: row.detail, tier: row.tier ?? 'turn', outcome: row.outcome ?? 'neutral', reasonOutcome: row.detailOutcome ?? 'neutral', age: attentionAge(row.since, now), key: `${row.id}:${row.version ?? 0}`, ...(seen ? { seen } : {}) });
 /** Unseen alerts first, then items still waiting after their alert was seen. */
 const needRows = (needs: readonly DashboardRow[], waiting: readonly DashboardRow[], now: number) => [...needs.map(row => needOf(row, now)), ...waiting.map(row => needOf(row, now, true))];
 
@@ -109,7 +110,7 @@ function plotBlocks(blocks: readonly DashboardBlock[], order: readonly string[])
 
 /** Groups split a project's rows by plot only when two or more plots have rows; otherwise one group without a header holds them all. */
 function groupsOf(board: ProjectDashboard, order: readonly string[], now: number): ProjectColumnGroup[] {
-  const whole: ProjectColumnGroup = { id: '', plot: false, name: '', tiers: { asking: board.counts.asking, turn: board.counts.turn, finished: board.counts.finished }, working: board.working.length, entries: needRows(board.needsYou, board.waiting, now) };
+  const whole: ProjectColumnGroup = { id: '', plot: false, name: '', tiers: { asking: board.counts.asking, turn: board.counts.turn, finished: board.counts.finished, outcomes: board.counts.outcomes }, working: board.working.length, entries: needRows(board.needsYou, board.waiting, now) };
   if (!board.blocks) return [whole];
   const groups = [...plotBlocks(board.blocks, order), ...board.blocks.filter(block => block.id === LOOSE_BLOCK)]
     .map(block => ({ id: block.id, plot: block.plot, name: block.plot ? plotName(block.name) : block.name, ...(block.color ? { color: block.color } : {}), tiers: block.tiers, working: block.active, entries: needRows(block.needsYou, block.waiting, now) }))
@@ -168,7 +169,7 @@ export function projectColumn(sources: readonly ProjectColumnSource[], now: numb
   const shown = sources.filter(source => !source.muted && !source.board.muted), tags = projectTags(shown);
   for (const source of shown) {
     const board = source.board, order = arrange(boardPlots(board, source.plotOrder ?? []).map(plot => plot.id), view.plotOrder);
-    const tiers = { asking: board.counts.asking, turn: board.counts.turn, finished: board.counts.finished }, working = board.working.length;
+    const tiers = { asking: board.counts.asking, turn: board.counts.turn, finished: board.counts.finished, outcomes: board.counts.outcomes }, working = board.working.length;
     const mark: ColumnMark = tiers.asking ? 'asking' : tiers.turn ? 'turn' : 'idle';
     const count = mark === 'idle' ? 0 : tiers[mark];
     const next = source.summary?.next?.trim(), status = source.summary?.status?.trim();

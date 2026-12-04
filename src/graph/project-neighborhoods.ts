@@ -4,6 +4,7 @@ import { LARGE_ITEM_WIDTH } from './footprints.ts';
 import { neighborhoodContours, outlineDistance } from './neighborhood.ts';
 import type { Point } from './neighborhood.ts';
 import { attentionCounts, attentionItems } from './attention.ts';
+import type { AttentionCounts } from './attention.ts';
 
 export const NEIGHBORHOOD_PADDING = LARGE_ITEM_WIDTH;
 export type ProjectMember = GraphNode & { activity?: string; attention?: string };
@@ -74,9 +75,9 @@ export function overviewTitlePosition(project: ReturnType<typeof projectNeighbor
 
 /** Aliases count once. Archived members never contribute to project attention. A muted project counts nothing. */
 /** `needsMe` is the counted number (Asking me + My turn); Finished is its own count. */
-export function projectActivity(projectId: string, nodes: readonly ProjectMember[]): { working: number; needsMe: number; asking: number; turn: number; finished: number; muted?: true } {
+export function projectActivity(projectId: string, nodes: readonly ProjectMember[]): { working: number; needsMe: number; asking: number; turn: number; finished: number; outcomes: AttentionCounts['outcomes']; muted?: true } {
   const working = new Set<string>(), project = nodes.find(node => node.id === projectId);
-  const none = { working: 0, needsMe: 0, asking: 0, turn: 0, finished: 0 };
+  const none = { working: 0, needsMe: 0, asking: 0, turn: 0, finished: 0, outcomes: {} };
   if (project?.archivedAt) return none;
   // A muted project's plate says so instead of counting (MAP-25).
   if (project?.mutedAt) return { ...none, muted: true };
@@ -85,8 +86,8 @@ export function projectActivity(projectId: string, nodes: readonly ProjectMember
     const identity = node.resourceId ?? node.id;
     if (node.activity === 'working') working.add(identity);
   }
-  const { asking, turn, finished, needsMe } = attentionCounts(attentionItems(nodes, projectId));
-  return { working: working.size, needsMe, asking, turn, finished };
+  const { asking, turn, finished, needsMe, outcomes } = attentionCounts(attentionItems(nodes, projectId));
+  return { working: working.size, needsMe, asking, turn, finished, outcomes };
 }
 
 /** Large margins can intersect. Pick the nearest project center deterministically. */

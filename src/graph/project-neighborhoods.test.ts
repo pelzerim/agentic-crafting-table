@@ -30,8 +30,8 @@ test('project rollups count resource aliases once and respect archive and attent
   const nodes = [boxes[0].item, { ...base, activity: 'working', attention: 'input' }, { ...base, id: 'alias', attention: 'review' },
     { ...base, id: 'b', resourceId: 'r2', attention: 'error', completedAt: 'done' },
     { ...base, id: 'c', resourceId: 'r3', attention: 'error', archivedAt: 'archived' }];
-  assert.deepEqual(projectActivity('p', nodes), { working: 1, needsMe: 2, asking: 2, turn: 0, finished: 0 });
-  assert.deepEqual(projectActivity('p', nodes.map(node => node.id === 'p' ? { ...node, archivedAt: 'archived' } : node)), { working: 0, needsMe: 0, asking: 0, turn: 0, finished: 0 });
+  assert.deepEqual(projectActivity('p', nodes), { working: 1, needsMe: 2, asking: 2, turn: 0, finished: 0, outcomes: { asking: 'bad' } });
+  assert.deepEqual(projectActivity('p', nodes.map(node => node.id === 'p' ? { ...node, archivedAt: 'archived' } : node)), { working: 0, needsMe: 0, asking: 0, turn: 0, finished: 0, outcomes: {} });
 });
 
 test('overlapping padded neighborhoods choose the closest center independent of order', () => {

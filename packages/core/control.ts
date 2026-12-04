@@ -20,7 +20,7 @@ import { itemFootprint, freePosition } from '../../src/graph/footprints.ts';
 import { restoreMapPositions, sendBelow } from '../../src/graph/undermap.ts';
 import { localItemTitle } from '../../src/resource-plugins/generated-title.ts';
 import { fieldDefaults } from '../../src/resource-plugins/define.ts';
-import { ATTENTION_NOTE_LENGTH, attentionNote } from '../../src/graph/attention.ts';
+import { ATTENTION_NOTE_LENGTH, attentionNote, attentionOutcomes, nodeAttentionReasons } from '../../src/graph/attention.ts';
 import { humanOnlyMessage } from '../../src/resource-plugins/host.ts';
 import { mapBadges } from '../../src/graph/badges.ts';
 import { buildUndoStep, commandSubjects } from './map-undo.ts';
@@ -34,6 +34,7 @@ const data = z.record(z.string(), z.json());
 const activity = z.enum(['working', 'idle', 'complete', 'unknown']);
 const attention = z.enum(['none', 'input', 'review', 'error']);
 const attentionReason = z.enum(['input', 'review', 'error', 'assigned', 'finished', 'approved', 'checks-failing', 'validation', 'comment']);
+const attentionOutcome = z.enum(attentionOutcomes).describe('Whether what raised the attention went well: good, neutral or bad. Omit it to use the reason default (error and checks-failing bad, finished and approved good, the rest neutral).');
 const note = z.string().max(500);
 const attentionNoteInput = note.describe(`Short plain-text reason shown in Needs me, in sentence case without a trailing period, e.g. "Agent waiting" or "Job needs approval"; trimmed to ${ATTENTION_NOTE_LENGTH} characters.`);
 export { TODO_CONTEXT_LIMIT };
@@ -66,6 +67,8 @@ const node = z.object({
   attentionSources: z.record(id, attentionReason).optional(),
   attentionNotes: z.record(id, note).optional(),
   attentionNote: note.optional(),
+  attentionOutcomes: z.record(id, attentionOutcome).optional(),
+  attentionOutcome: attentionOutcome.optional(),
   attentionVersion: z.number().int().nonnegative().optional(),
   attentionSeenVersion: z.number().int().nonnegative().optional(),
   attentionAt: z.iso.datetime().optional(),
@@ -170,10 +173,12 @@ const otherCommands = [
   z.object({ type: z.literal('item.resolve'), id, data }),
   z.object({ type: z.literal('item.bind'), id, connectionId: id }),
   z.object({ type: z.literal('item.convert'), id, pluginId: id, connectionId: id.optional(), keepTitle: z.boolean().optional() }),
-  z.object({ type: z.literal('attention.set'), id, source: id, reason: attentionReason.nullable(), note: attentionNoteInput.optional(), eventId: id.optional() }),
+  z.object({ type: z.literal('attention.set'), id, source: id, reason: attentionReason.nullable(), note: attentionNoteInput.optional(), outcome: attentionOutcome.optional(), eventId: id.optional(),
+    seen: z.literal(true).optional().describe('Raise the new cycle already seen: it is listed under Earlier, never in Needs me. An item with unread attention stays unread.') }),
   z.object({ type: z.literal('attention.acknowledge'), id, versions: z.record(id, z.number().int().nonnegative()) }),
   z.object({ type: z.literal('attention.restore'), id, versions: z.record(id, z.number().int().nonnegative()) }),
-  z.object({ type: z.literal('node.update'), id, indicators: indicatorsSchema.optional(), pips: cardPipsSchema.nullable().optional(), title: title.optional(), summary: z.string().max(4000).optional(), lastLine: z.string().min(1).max(200).nullable().optional(), recap: recapSchema.nullable().optional(), turnEndedAt: z.iso.datetime().optional(), workingDirectory: z.string().max(4096).optional(), color: projectColorSchema.optional(), activity: activity.optional(), attention: attention.optional(), attentionNote: attentionNoteInput.optional(),
+  z.object({ type: z.literal('node.update'), id, indicators: indicatorsSchema.optional(), pips: cardPipsSchema.nullable().optional(), title: title.optional(), summary: z.string().max(4000).optional(), lastLine: z.string().min(1).max(200).nullable().optional(), recap: recapSchema.nullable().optional(), turnEndedAt: z.iso.datetime().optional(), workingDirectory: z.string().max(4096).optional(), color: projectColorSchema.optional(), activity: activity.optional(), attention: attention.optional(), attentionNote: attentionNoteInput.optional(), attentionOutcome: attentionOutcome.optional(),
+    attentionSeen: z.literal(true).optional().describe('Raise a new attention cycle already seen: it is listed under Earlier, never in Needs me. An item with unread attention stays unread.'),
     helpers: z.number().int().min(0).max(999).optional().describe('How many helpers (subagents, teammates) the item has busy right now; 0 clears it. Kept only while the item is working.'),
     waiting: z.boolean().optional().describe('The item itself only waits on its busy helpers. Kept only while it is working and has helpers.'),
     pose: z.enum([...POSES, 'none']).optional().describe('What the item itself is doing or held by; none clears it. Kept only while its activity and attention allow it.'),
@@ -314,14 +319,16 @@ export const envelopeSchema = z.object({
 export type CommandEnvelope = z.infer<typeof envelopeSchema>;
 /** `alreadyOnMap` is present when an agent's item command resolved to a node its project already showed. */
 /** `receipt` is what a person's own commit changed, for their map undo (MAP-34). */
-export interface CommandResult { state: WorkspaceState; replayed: boolean; alreadyOnMap?: ExistingItem[]; receipt?: Receipt }
+/** `rebased` is present when the envelope named an older revision and was applied to the newest workspace (`onto`), because nothing it acts on changed since. */
+export interface CommandResult { state: WorkspaceState; replayed: boolean; alreadyOnMap?: ExistingItem[]; receipt?: Receipt; rebased?: { from: number; onto: number } }
 export type ViewState = z.infer<typeof viewSchema>;
 export type ProjectsPanelState = NonNullable<ViewState['projectsPanel']>;
 export class RevisionConflict extends Error {
   readonly code = 'REVISION_CONFLICT';
   readonly currentRevision: number;
-  constructor(expected: number, actual: number) {
-    super(`Revision conflict: expected ${expected}, current ${actual}. Read the workspace again.`);
+  /** `detail` says what changed since `expected`, as one or more sentences. */
+  constructor(expected: number, actual: number, detail?: string) {
+    super(`Revision conflict: expected ${expected}, current ${actual}.${detail ? ` ${detail}` : ''} Read the workspace again.`);
     this.currentRevision = actual;
   }
 }
@@ -348,6 +355,11 @@ export interface WorkspaceStore {
   commit?(envelope: CommandEnvelope, change: (state: WorkspaceState) => WorkspaceState): Promise<CommandResult>;
   /** The revision a committed command was applied against, so the same command can be replayed after the workspace moved on. */
   receiptRevision?(commandId: string): number | undefined;
+  /** Called inside `commit` when `envelope` names a revision older than `head`: why it may not be applied to `head`, or
+   * nothing when nothing it acts on changed since. It writes nothing. A store without it refuses every stale revision. */
+  staleRevisionRefusal?(envelope: CommandEnvelope, head: WorkspaceState, registry?: ResourcePluginRegistry): string | undefined;
+  /** Called inside `commit` once `envelope`, naming a revision older than `head`, was reduced onto `head`: records it. */
+  recordStaleRevisionApplied?(envelope: CommandEnvelope, head: WorkspaceState): void;
 }
 export class MemoryStore implements WorkspaceStore {
   private state: WorkspaceState;
@@ -411,23 +423,32 @@ export class WorkspaceControl {
   async dispatch(input: unknown): Promise<CommandResult> {
     const envelope = envelopeSchema.parse(input);
     if (!this.store.commit) throw new Error('This legacy store does not support durable command envelopes');
-    let landed: WorkspaceState | undefined;
+    let landed: WorkspaceState | undefined, rebased: CommandResult['rebased'];
     const result = await this.store.commit(envelope, state => {
-      landed = state;
-      const after = this.reduce(state, envelope);
+      landed = state; rebased = undefined;
+      const commands = this.filtered(state, envelope.commands);
+      let expectedRevision = envelope.expectedRevision;
+      if (state.revision !== expectedRevision && !placementBatch(commands, envelope.actor) && this.store.staleRevisionRefusal) {
+        const refusal = this.store.staleRevisionRefusal({ ...envelope, commands: [...commands] }, state, this.registry);
+        if (refusal) throw new RevisionConflict(expectedRevision, state.revision, refusal);
+        rebased = { from: expectedRevision, onto: state.revision }; expectedRevision = state.revision;
+      }
+      const after = reduceCommands(state, commands, expectedRevision, this.registry, this.store.readMapLayout?.(), envelope.actor);
       for (const guard of this.guards) { const refusal = guard(state, after, envelope.actor); if (refusal) throw new Error(refusal); }
+      if (rebased) this.store.recordStaleRevisionApplied?.(envelope, state);
       return after;
     });
     const alreadyOnMap = itemsAlreadyOnMap(result.state, envelope, this.registry);
     const step = landed && !result.replayed && envelope.actor.kind === 'user' && envelope.actor.id === PERSON_ACTOR
       ? buildUndoStep('', landed, result.state, { registry: this.registry, sizes: this.store.readMapLayout?.().sizes }, undefined, commandSubjects(envelope.commands)) : undefined;
     const receipt = step && { items: step.items, links: step.links, plots: step.plots, ...step.pairs ? { anchors: step.anchors, pairs: step.pairs } : {} };
-    return { ...result, ...alreadyOnMap.length ? { alreadyOnMap } : {}, ...receipt ? { receipt } : {} };
+    return { ...result, ...alreadyOnMap.length ? { alreadyOnMap } : {}, ...receipt ? { receipt } : {}, ...rebased && !result.replayed ? { rebased } : {} };
   }
 }
 
 /** Commands that only place items: they settle overlaps against the state they land on, and the user's placement is their latest intent. */
 const PLACEMENT = new Set<WorkspaceCommand['type']>(['node.move', 'nodes.move', 'node.attach', 'node.resize', 'node.place']);
+const placementBatch = (commands: readonly WorkspaceCommand[], actor: CommandEnvelope['actor'] | undefined) => actor?.kind === 'user' && commands.every(command => PLACEMENT.has(command.type));
 
 /** Reduce a whole command batch against an isolated draft; failures never mutate input. The user's own batch of placements lands on the current revision instead of failing on a stale one.
  * A batch that only moves session scenes keeps the revision (SCENE_FIELDS). */
@@ -445,8 +466,7 @@ export function showUndrawnItems(state: WorkspaceState, ids: ReadonlySet<string>
   for (const node of state.nodes) if (ids.has(node.id) && node.hiddenAt === UNDRAWN_AT) delete node.hiddenAt;
 }
 export function reduceCommands(before: WorkspaceState, commands: readonly WorkspaceCommand[], expectedRevision: number, registry: ResourcePluginRegistry, layout: MapLayout = { sizes: {} }, actor?: CommandEnvelope['actor']): WorkspaceState {
-  const placement = actor?.kind === 'user' && commands.every(command => PLACEMENT.has(command.type));
-  if (before.revision !== expectedRevision && !placement) throw new RevisionConflict(expectedRevision, before.revision);
+  if (before.revision !== expectedRevision && !placementBatch(commands, actor)) throw new RevisionConflict(expectedRevision, before.revision);
   const state = structuredClone(before), standIns = new Map<string, string>(), undrawn = hideUndrawnItems(state, layout.undrawnTypes);
   for (const command of commands) applyToDraft(state, redirected(command, standIns), registry, layout, actor, standIns);
   showUndrawnItems(state, undrawn);
@@ -638,7 +658,7 @@ function applyToDraft(state: WorkspaceState, command: WorkspaceCommand, registry
           const observed = !shown && existing && !(command.type === 'item.add' && command.fromBox) && (state.nodes.find(n => n.resourceId === existing.id && !n.archivedAt) ?? state.nodes.find(n => n.resourceId === existing.id));
           const created = node.parse({ id: command.id, title: record.title, resourceId: record.id, projectId: context.projectId, position: command.position ?? { x: 0, y: 0 }, acceptsContext: resolved.plugin.acceptsContext === true,
             ...(command.hidden && !shown ? { hiddenAt: new Date().toISOString(), hideLabel: command.hidden.label } : {}),
-            ...(observed ? { activity: observed.activity, attention: observed.attention, attentionNote: observed.attentionNote, attentionSources: observed.attentionSources, attentionNotes: observed.attentionNotes, attentionVersion: observed.attentionVersion,
+            ...(observed ? { activity: observed.activity, attention: observed.attention, attentionNote: observed.attentionNote, attentionOutcome: observed.attentionOutcome, attentionSources: observed.attentionSources, attentionNotes: observed.attentionNotes, attentionOutcomes: observed.attentionOutcomes, attentionVersion: observed.attentionVersion,
               attentionSeenVersion: observed.attentionSeenVersion, attentionAt: observed.attentionAt, attentionEvents: observed.attentionEvents, indicators: observed.indicators, pips: observed.pips, summary: observed.summary, activityAt: observed.activityAt } : {}) });
           if (!shown) place(created, anchors ? itemPlacement(state.nodes, footprint, context, footprint(created), command.position) : command.position, command.position);
           for (const entry of command.links ?? []) {
@@ -726,17 +746,27 @@ function applyToDraft(state: WorkspaceState, command: WorkspaceCommand, registry
           if (command.pips === null) delete target.pips; else if (command.pips !== undefined) target.pips = command.pips;
           if (command.color !== undefined && target.resourceId) throw new Error('Neighborhood colors belong to projects');
           if (command.color !== undefined) target.color = command.color.toLowerCase();
-          if (command.attention && command.attention !== 'none' && command.attention !== target.attention) { target.attentionVersion = (target.attentionVersion ?? 0) + 1; target.attentionAt = new Date().toISOString(); }
+          if (command.attention && command.attention !== 'none' && command.attention !== target.attention) {
+            const nothingUnread = !nodeAttentionReasons(target).length;
+            target.attentionVersion = (target.attentionVersion ?? 0) + 1; target.attentionAt = new Date().toISOString();
+            if (command.attentionSeen && nothingUnread) target.attentionSeenVersion = target.attentionVersion;
+          }
           if (command.attention !== undefined || command.attentionNote !== undefined) {
             const reason = command.attention ?? target.attention;
             const text = reason === 'none' ? undefined : command.attentionNote !== undefined ? attentionNote(command.attentionNote) : reason === target.attention ? target.attentionNote : undefined;
             if (text) target.attentionNote = text; else delete target.attentionNote;
           }
+          if (command.attention !== undefined || command.attentionOutcome !== undefined) {
+            const reason = command.attention ?? target.attention;
+            const outcome = reason === 'none' ? undefined : command.attentionOutcome ?? (reason === target.attention ? target.attentionOutcome : undefined);
+            if (outcome) target.attentionOutcome = outcome; else delete target.attentionOutcome;
+          }
           if (command.activity === 'working' && target.activity !== 'working') {
             for (const alias of state.nodes.filter(node => node.id === target.id || target.resourceId && node.resourceId === target.resourceId)) {
               if (alias.attentionSources?.completion === 'finished' && alias.attentionSeenVersion === (alias.attentionVersion ?? 0)) {
-                delete alias.attentionSources.completion; delete alias.attentionNotes?.completion;
+                delete alias.attentionSources.completion; delete alias.attentionNotes?.completion; delete alias.attentionOutcomes?.completion;
                 if (alias.attentionNotes && !Object.keys(alias.attentionNotes).length) delete alias.attentionNotes;
+                if (alias.attentionOutcomes && !Object.keys(alias.attentionOutcomes).length) delete alias.attentionOutcomes;
               }
             }
           }
@@ -779,10 +809,19 @@ function applyToDraft(state: WorkspaceState, command: WorkspaceCommand, registry
             if (text) Object.defineProperty(notes, command.source, { value: text, enumerable: true, configurable: true, writable: true }); else delete notes[command.source];
             const replayed = command.eventId && node.attentionEvents?.[command.source] === command.eventId;
             // A replayed event may still restate its reason in new words; it never re-alerts.
-            if (!replayed || (command.reason && node.attentionSources?.[command.source] === command.reason)) { if (Object.keys(notes).length) node.attentionNotes = notes; else delete node.attentionNotes; }
+            const outcomes = { ...node.attentionOutcomes }, outcome = command.reason === null ? undefined : command.outcome;
+            if (outcome) Object.defineProperty(outcomes, command.source, { value: outcome, enumerable: true, configurable: true, writable: true }); else delete outcomes[command.source];
+            if (!replayed || (command.reason && node.attentionSources?.[command.source] === command.reason)) {
+              if (Object.keys(notes).length) node.attentionNotes = notes; else delete node.attentionNotes;
+              if (Object.keys(outcomes).length) node.attentionOutcomes = outcomes; else delete node.attentionOutcomes;
+            }
             if (replayed) continue;
             const sources = { ...node.attentionSources };
-            if (command.reason && (sources[command.source] !== command.reason || command.eventId)) { node.attentionVersion = (node.attentionVersion ?? 0) + 1; node.activityAt = node.attentionAt = new Date().toISOString(); }
+            if (command.reason && (sources[command.source] !== command.reason || command.eventId)) {
+              const nothingUnread = !nodeAttentionReasons(node).length;
+              node.attentionVersion = (node.attentionVersion ?? 0) + 1; node.activityAt = node.attentionAt = new Date().toISOString();
+              if (command.seen && nothingUnread) node.attentionSeenVersion = node.attentionVersion;
+            }
             if (command.eventId) node.attentionEvents = { ...node.attentionEvents, [command.source]: command.eventId };
             if (command.reason === null) delete sources[command.source];
             else Object.defineProperty(sources, command.source, { value: command.reason, enumerable: true, configurable: true, writable: true });

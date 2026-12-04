@@ -194,7 +194,8 @@
 }
 
 .attention-muted .tier-mark,
-.attention-muted .attention-entry .attention-reason {
+.attention-muted .attention-entry .attention-reason,
+.attention-muted .attention-entry .attention-phrase {
   color: var(--act-mute-ink);
 }
 

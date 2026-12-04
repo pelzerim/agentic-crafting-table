@@ -28,6 +28,8 @@ import type { StandupEvidence } from '../core/standup.ts';
 import { migrateTodoHorizons } from './todo-horizon-migration.ts';
 import { migrateValidationLinks } from './validation-link-migration.ts';
 import { findById } from '../../src/graph/lookup.ts';
+import { staleConflicts, workspaceChanges } from '../core/revision-policy.ts';
+import type { RevisionContext, WorkspaceChanges, WrittenRows } from '../core/revision-policy.ts';
 import { adventUndrawnTypes } from '../core/advent/undrawn.ts';
 import { adventClockFromEnvironment } from '../core/advent/clock.ts';
 
@@ -118,9 +120,26 @@ export const migrations = [
   // Validation speed (VALIDATION-SPEED): the speed a validation was requested with, 'quick' or 'critical', added once as the
   // `speed` column (`VALIDATION_SPEED_VERSION`); NULL (old rows) is Normal.
   `SELECT 1; -- rollout_validations.speed`,
+  // Stale revisions (AGENT-REVISION-STACK): what each revision changed apart from session status, so a command that names
+  // an older revision can be applied when nothing it acts on changed since.
+  `CREATE TABLE IF NOT EXISTS revision_changes (revision INTEGER PRIMARY KEY, changes TEXT NOT NULL);`,
+  // Whether a recorded stale command was refused or applied to the newest workspace, added once as the `outcome` column
+  // (`CONFLICT_OUTCOME_VERSION`); old rows were all refused.
+  `SELECT 1; -- revision_conflicts.outcome`,
+  // The newest revision at which the workspace was rewritten without a record (a write that kept or lowered the revision,
+  // or an upgrade): a command naming it or an earlier one cannot be told apart from one read before that write.
+  `CREATE TABLE IF NOT EXISTS revision_changes_floor (id INTEGER PRIMARY KEY CHECK (id = 1), revision INTEGER NOT NULL);`,
+  // Validation instructions (VALIDATION-INSTRUCTIONS): what the person told a validation, as a JSON array of `{ pull, text }`, added once
+  // as the `instructions` column (`VALIDATION_INSTRUCTIONS_VERSION`); NULL (old rows) is nothing.
+  `SELECT 1; -- rollout_validations.instructions`,
 ] as const;
 const CONFLICTS_KEPT = 1000, CONFLICT_LANDED_SHOWN = 20;
-export interface RevisionConflictRecord { at: string; actor: string; commands: CommandSubject[]; expected: number; current: number; landed: { revision: number; actor: string; commands: CommandSubject[] }[] }
+/** Revisions whose changes are kept; a command naming an older revision is refused. */
+export const REVISION_CHANGES_KEPT = 10_000;
+/** Revisions named per changed subject in a refusal. */
+const REFUSAL_LANDED_SHOWN = 3, REFUSAL_SUBJECTS_SHOWN = 5;
+type Landed = { revision: number; actor: string; commands: CommandSubject[] };
+export interface RevisionConflictRecord { at: string; actor: string; commands: CommandSubject[]; expected: number; current: number; landed: Landed[]; outcome: 'refused' | 'applied' }
 type CommandSubject = { type: string; id?: string; ids?: string[] };
 /** A command's type and the ids it names, without the data it carries. */
 function commandSubject(command: WorkspaceCommand): CommandSubject {
@@ -133,6 +152,8 @@ const SERVICE_OWNER_START_VERSION = migrations.findIndex(migration => migration.
 const PLOT_LOCK_VERSION = migrations.findIndex(migration => migration.includes('plots.locked')) + 1;
 const PLOT_LOCK_PINS_VERSION = migrations.findIndex(migration => migration.includes('plots.lock_pinned_ids')) + 1;
 const VALIDATION_SPEED_VERSION = migrations.findIndex(migration => migration.includes('rollout_validations.speed')) + 1;
+const CONFLICT_OUTCOME_VERSION = migrations.findIndex(migration => migration.includes('revision_conflicts.outcome')) + 1;
+const VALIDATION_INSTRUCTIONS_VERSION = migrations.findIndex(migration => migration.includes('rollout_validations.instructions')) + 1;
 /** Per-package storage quota and largest single record, in bytes of stored JSON. */
 export const PLUGIN_STORAGE_BYTES = 16 * 1024 * 1024, PLUGIN_RECORD_BYTES = 1024 * 1024;
 /** Conditional-request cache bounds per provider account (least recently used first out). */
@@ -152,6 +173,16 @@ function attentionCycles(state: WorkspaceState): Map<string, AttentionCycle> {
     return [key, { key, nodeId: item.node.id, ...(item.node.resourceId ? { resourceId: item.node.resourceId } : {}), title: item.node.title, reasons: item.reasons, ...(item.notes.length ? { notes: item.notes } : {}),
       project: [...new Set(item.aliases.map(alias => titles.get(alias.projectId ?? '') ?? 'Floating item'))].join(' · '), versions: Object.fromEntries(item.aliases.map(alias => [alias.id, alias.attentionVersion ?? 0])) }];
   }));
+}
+
+/** Cycles this commit raised already seen (`attention.set` `seen`, `node.update` `attentionSeen`): they go straight to Earlier.
+ * A node new in this commit only copies the cycle of the item it shows, so it raises nothing. */
+function cyclesRaisedSeen(before: WorkspaceState, after: WorkspaceState): AttentionCycle[] {
+  const versions = new Map(before.nodes.map(node => [node.id, node.attentionVersion ?? 0]));
+  const raised = new Set(after.nodes.filter(node => versions.has(node.id) && (node.attentionVersion ?? 0) > versions.get(node.id)! && node.attentionSeenVersion === node.attentionVersion).map(node => node.id));
+  if (!raised.size) return [];
+  const unread = after.nodes.map(node => raised.has(node.id) ? { ...node, attentionSeenVersion: undefined } : node);
+  return [...attentionCycles({ ...after, nodes: unread }).values()].filter(cycle => Object.keys(cycle.versions).some(id => raised.has(id)));
 }
 
 /** Former plots a re-formed group can reclaim by identity; the oldest are forgotten. */
@@ -183,6 +214,11 @@ const transitions: Record<JobState, readonly JobState[]> = {
   succeeded: [], failed: ['queued'], cancelled: [],
 };
 
+/** The ids `kind` lists in some of `rows` that no row changed in another way. */
+const only = (rows: readonly { changes: WorkspaceChanges }[], kind: (changes: WorkspaceChanges) => readonly string[]) => {
+  const otherwise = new Set(rows.flatMap(row => row.changes.subjects.filter(id => !kind(row.changes).includes(id))));
+  return [...new Set(rows.flatMap(row => kind(row.changes)))].filter(id => !otherwise.has(id));
+};
 export class SqliteStore implements WorkspaceStore, ValidatorStore {
   readonly file: string;
   readonly backupFile?: string;
@@ -193,8 +229,13 @@ export class SqliteStore implements WorkspaceStore, ValidatorStore {
   private rolloutListeners = new Set<(rolloutResourceId: string) => void>();
   private changedRollouts = new Set<string>();
 
-  constructor(file: string, options: { identity?: (resource: WorkspaceState['resources'][number]) => string | undefined; now?: () => number; reminderSeeds?: readonly Omit<Reminder, 'id'>[] } = {}) {
+  /** How many revisions keep a record of what they changed, and how many stale-revision records each outcome keeps. */
+  private readonly revisionChangesKept: number;
+  private readonly conflictsKept: number;
+  constructor(file: string, options: { identity?: (resource: WorkspaceState['resources'][number]) => string | undefined; now?: () => number; reminderSeeds?: readonly Omit<Reminder, 'id'>[]; kept?: { revisionChanges?: number; conflicts?: number } } = {}) {
     this.file = resolve(file);
+    this.revisionChangesKept = options.kept?.revisionChanges ?? REVISION_CHANGES_KEPT;
+    this.conflictsKept = options.kept?.conflicts ?? CONFLICTS_KEPT;
     this.identity = options.identity ?? (() => undefined);
     this.now = options.now ?? Date.now;
     this.reminderSeeds = options.reminderSeeds ?? REMINDER_SEEDS;
@@ -250,6 +291,16 @@ export class SqliteStore implements WorkspaceStore, ValidatorStore {
           const columns = new Set(this.db.prepare('PRAGMA table_info(rollout_validations)').all().map(row => String(row.name)));
           if (!columns.has('speed')) this.db.exec('ALTER TABLE rollout_validations ADD COLUMN speed TEXT');
         }
+        if (current < CONFLICT_OUTCOME_VERSION) {
+          const columns = new Set(this.db.prepare('PRAGMA table_info(revision_conflicts)').all().map(row => String(row.name)));
+          if (!columns.has('outcome')) this.db.exec(`ALTER TABLE revision_conflicts ADD COLUMN outcome TEXT NOT NULL DEFAULT 'refused'`);
+        }
+        if (current < VALIDATION_INSTRUCTIONS_VERSION) {
+          const columns = new Set(this.db.prepare('PRAGMA table_info(rollout_validations)').all().map(row => String(row.name)));
+          if (!columns.has('instructions')) this.db.exec('ALTER TABLE rollout_validations ADD COLUMN instructions TEXT');
+        }
+        // A migration may rewrite the workspace without a new revision, so what earlier revisions changed no longer tells the whole story.
+        if (current < migrations.length) { this.db.exec('DELETE FROM revision_changes'); this.raiseRevisionFloor(Number(this.db.prepare('SELECT revision FROM workspace WHERE id = 1').get()?.revision ?? 0)); }
       });
       this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;');
       if (this.backupFile) this.keepOnlyBackup(this.backupFile);
@@ -402,8 +453,8 @@ export class SqliteStore implements WorkspaceStore, ValidatorStore {
     return this.transaction(() => {
       const existing = this.db.prepare('SELECT * FROM rollout_validations WHERE request_id = ?').get(input.requestId); if (existing) return this.validation(existing);
       const ordinal = input.ordinal ?? Number(this.db.prepare('SELECT COALESCE(MAX(ordinal), 0) + 1 AS next FROM rollout_validations WHERE rollout_resource_id = ?').get(input.rolloutResourceId)!.next);
-      this.db.prepare('INSERT INTO rollout_validations(id, ordinal, rollout_resource_id, agent_node_id, agent, request_id, scope, state, requested_at, updated_at, speed) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-        .run(input.id, ordinal, input.rolloutResourceId, input.agentNodeId, JSON.stringify(input.agent), input.requestId, JSON.stringify(input.scope), 'requested', input.requestedAt, input.requestedAt, input.speed ?? null);
+      this.db.prepare('INSERT INTO rollout_validations(id, ordinal, rollout_resource_id, agent_node_id, agent, request_id, scope, state, requested_at, updated_at, speed, instructions) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(input.id, ordinal, input.rolloutResourceId, input.agentNodeId, JSON.stringify(input.agent), input.requestId, JSON.stringify(input.scope), 'requested', input.requestedAt, input.requestedAt, input.speed ?? null, input.instructions?.length ? JSON.stringify(input.instructions) : null);
       this.rolloutChanged(input.rolloutResourceId);
       return this.validation(this.db.prepare('SELECT * FROM rollout_validations WHERE id = ?').get(input.id)!);
     });
@@ -430,7 +481,7 @@ export class SqliteStore implements WorkspaceStore, ValidatorStore {
       scope: decode(row.scope), state: String(row.state) as Validation['state'], ...(row.verdict === null ? {} : { verdict: String(row.verdict) as Validation['verdict'] }), sequence: Number(row.sequence), reports: Number(row.reports),
       ...(row.report === null ? {} : { report: decode(row.report) }), requestedAt: Number(row.requested_at), ...(row.started_at === null ? {} : { startedAt: Number(row.started_at) }),
       ...(row.finished_at === null ? {} : { finishedAt: Number(row.finished_at) }), updatedAt: Number(row.updated_at), ...(row.idle_since === null ? {} : { idleSince: Number(row.idle_since) }),
-      ...(row.speed === 'quick' || row.speed === 'critical' ? { speed: row.speed } : {}) };
+      ...(row.speed === 'quick' || row.speed === 'critical' ? { speed: row.speed } : {}), ...(typeof row.instructions === 'string' ? { instructions: decode(row.instructions) } : {}) };
   }
   /** Persisted rollout transitions; each is recorded once, except the per-attempt job snapshot, which is replaced. */
   addRolloutEvents(rolloutResourceId: string, events: readonly RolloutEvent[]) {
@@ -463,11 +514,14 @@ export class SqliteStore implements WorkspaceStore, ValidatorStore {
   }
   /** Runs inside graph commits: pending rows carry the raise time of active cycles;
    * a cycle absent after the commit is history, recorded once per cycle key. */
-  private recordAttention(before: Map<string, AttentionCycle>, state: WorkspaceState) {
+  private recordAttention(before: Map<string, AttentionCycle>, state: WorkspaceState, raisedSeen: readonly AttentionCycle[] = []) {
     const after = attentionCycles(state), now = this.now();
+    const notes = (cycle: AttentionCycle) => cycle.notes ? JSON.stringify(cycle.notes) : null;
+    const quiet = this.db.prepare(`INSERT INTO attention_history(cycle_key, node_id, resource_id, title, reasons, notes, project, raised_at, seen_at, outcome) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'seen') ON CONFLICT(cycle_key) DO NOTHING`);
+    for (const cycle of raisedSeen) quiet.run(cycle.key, cycle.nodeId, cycle.resourceId ?? null, cycle.title, JSON.stringify(cycle.reasons), notes(cycle), cycle.project, now, now);
+    if (raisedSeen.length) this.pruneAttentionHistory();
     if ([...after.keys()].every(key => before.has(key)) && [...before.keys()].every(key => after.has(key))) return;
     const nodes = new Map(state.nodes.map(node => [node.id, node]));
-    const notes = (cycle: AttentionCycle) => cycle.notes ? JSON.stringify(cycle.notes) : null;
     const pending = this.db.prepare('INSERT INTO attention_history(cycle_key, node_id, resource_id, title, reasons, notes, project, raised_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(cycle_key) DO NOTHING');
     for (const cycle of after.values()) if (!before.has(cycle.key)) pending.run(cycle.key, cycle.nodeId, cycle.resourceId ?? null, cycle.title, JSON.stringify(cycle.reasons), notes(cycle), cycle.project, now);
     const ended = this.db.prepare(`INSERT INTO attention_history(cycle_key, node_id, resource_id, title, reasons, notes, project, seen_at, outcome) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -479,6 +533,9 @@ export class SqliteStore implements WorkspaceStore, ValidatorStore {
       ended.run(cycle.key, cycle.nodeId, cycle.resourceId ?? null, cycle.title, JSON.stringify(cycle.reasons), notes(cycle), cycle.project, now, seen ? 'seen' : 'cleared');
     }
     this.db.prepare(`DELETE FROM attention_history WHERE seen_at IS NULL AND cycle_key NOT IN (SELECT value FROM json_each(?))`).run(JSON.stringify([...after.keys()]));
+    this.pruneAttentionHistory();
+  }
+  private pruneAttentionHistory() {
     this.db.prepare('DELETE FROM attention_history WHERE seen_at IS NOT NULL AND rowid NOT IN (SELECT rowid FROM attention_history WHERE seen_at IS NOT NULL ORDER BY seen_at DESC, rowid DESC LIMIT ?)').run(ATTENTION_HISTORY_LIMIT);
   }
 
@@ -1090,7 +1147,9 @@ export class SqliteStore implements WorkspaceStore, ValidatorStore {
       resources: records('resources', 'rowid'), nodes: records('nodes', 'ordinal'), links: records('links', 'ordinal'), todos: records('todos', 'ordinal') });
   }
 
-  private writeState(input: WorkspaceState): WorkspaceState {
+  private writeState(input: WorkspaceState): WorkspaceState { return this.writeStateRows(input).state; }
+  /** Saves `input` and says which rows it inserted, rewrote or removed. */
+  private writeStateRows(input: WorkspaceState): { state: WorkspaceState; written: WrittenRows } {
     this.decoded = undefined;
     const state = stateSchema.parse(input);
     const nodeIds = new Set(state.nodes.map(node => node.id));
@@ -1103,31 +1162,36 @@ export class SqliteStore implements WorkspaceStore, ValidatorStore {
     for (const todo of state.todos) if (todo.nodeIds.some(id => !nodeIds.has(id))) throw new Error('To-do references a missing node');
     // Preserve identity bindings for unavailable plugins until their connector returns.
     const previousKeys = new Map(this.db.prepare('SELECT id, provider_key FROM resources').all().map(row => [String(row.id), row.provider_key === null ? null : String(row.provider_key)]));
-    this.writeRows('resources', ['plugin_id', 'connection_id', 'provider_key', 'body'], state.resources.map(record => [record.id, record.pluginId, record.connectionId ?? '', this.identity(record) ?? previousKeys.get(record.id) ?? null, JSON.stringify(record)]));
-    this.writeRows('nodes', ['resource_id', 'project_id', 'ordinal', 'body'], state.nodes.map((record, i) => [record.id, record.resourceId ?? null, record.projectId ?? null, i, JSON.stringify(record)]));
-    this.writeRows('links', ['source_id', 'target_id', 'ordinal', 'body'], state.links.map((record, i) => [record.id, record.sourceId, record.targetId, i, JSON.stringify(record)]));
-    this.writeRows('todos', ['ordinal', 'body'], state.todos.map((record, i) => [record.id, i, JSON.stringify(record)]));
+    const written: WrittenRows = {
+      resources: this.writeRows('resources', ['plugin_id', 'connection_id', 'provider_key', 'body'], state.resources.map(record => [record.id, record.pluginId, record.connectionId ?? '', this.identity(record) ?? previousKeys.get(record.id) ?? null, JSON.stringify(record)])),
+      nodes: this.writeRows('nodes', ['resource_id', 'project_id', 'ordinal', 'body'], state.nodes.map((record, i) => [record.id, record.resourceId ?? null, record.projectId ?? null, i, JSON.stringify(record)])),
+      links: this.writeRows('links', ['source_id', 'target_id', 'ordinal', 'body'], state.links.map((record, i) => [record.id, record.sourceId, record.targetId, i, JSON.stringify(record)])),
+      todos: this.writeRows('todos', ['ordinal', 'body'], state.todos.map((record, i) => [record.id, i, JSON.stringify(record)])),
+    };
     this.db.prepare('UPDATE workspace SET revision = ?, view = ? WHERE id = 1').run(state.revision, JSON.stringify(state.view));
-    return state;
+    return { state, written };
   }
 
   /** Rewrites only the rows whose columns changed, in place so a row keeps its position. Changed rows first give up
    * their unique ordinal or provider identity, so one moving to another row never collides; references are checked
-   * at commit. Resources are read back in row order, so a save that reorders them rewrites that table. */
-  private writeRows(table: string, columns: readonly string[], rows: readonly (string | number | null)[][]) {
+   * at commit. Resources are read back in row order, so a save that reorders them rewrites that table. Returns the ids
+   * of the rows it inserted, rewrote or removed. */
+  private writeRows(table: string, columns: readonly string[], rows: readonly (string | number | null)[][]): Set<string> {
     const saved = new Map(this.db.prepare(`SELECT id, ${columns.join(', ')} FROM ${table} ORDER BY rowid`).all().map(row => [String(row.id), JSON.stringify(columns.map(column => row[column] ?? null))]));
     const wanted = new Set(rows.map(([id]) => String(id))), kept = [...saved.keys()].filter(id => wanted.has(id));
     const reordered = !columns.includes('ordinal') && rows.some(([id], index) => index < kept.length ? String(id) !== kept[index] : saved.has(String(id)));
-    if (reordered) { this.db.exec(`DELETE FROM ${table}`); saved.clear(); }
+    const written = new Set<string>();
+    if (reordered) { for (const id of saved.keys()) written.add(id); this.db.exec(`DELETE FROM ${table}`); saved.clear(); }
     const remove = this.db.prepare(`DELETE FROM ${table} WHERE id = ?`);
-    for (const id of saved.keys()) if (!wanted.has(id)) remove.run(id);
+    for (const id of saved.keys()) if (!wanted.has(id)) { remove.run(id); written.add(id); }
     const changed = rows.filter(([id, ...values]) => saved.has(String(id)) && saved.get(String(id)) !== JSON.stringify(values));
     const release = this.db.prepare(columns.includes('ordinal') ? `UPDATE ${table} SET ordinal = -1 - rowid WHERE id = ?` : `UPDATE ${table} SET provider_key = NULL WHERE id = ?`);
     for (const [id] of changed) release.run(id);
     const update = this.db.prepare(`UPDATE ${table} SET ${columns.map(column => `${column} = ?`).join(', ')} WHERE id = ?`);
-    for (const [id, ...values] of changed) update.run(...values, id);
+    for (const [id, ...values] of changed) { update.run(...values, id); written.add(String(id)); }
     const insert = this.db.prepare(`INSERT INTO ${table}(id, ${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')}, ?)`);
-    for (const row of rows) if (!saved.has(String(row[0]))) insert.run(...row);
+    for (const row of rows) if (!saved.has(String(row[0]))) { insert.run(...row); written.add(String(row[0])); }
+    return written;
   }
 
   backupResources() {
@@ -1152,8 +1216,9 @@ export class SqliteStore implements WorkspaceStore, ValidatorStore {
   async update(change: (state: WorkspaceState) => WorkspaceState) {
     return this.transaction(() => {
       const before = this.draftState(), active = attentionCycles(before);
-      const next = this.writeState(change(before));
-      this.recordAttention(active, next);
+      const { state: next, written } = this.writeStateRows(change(before));
+      this.recordAttention(active, next, cyclesRaisedSeen(before, next));
+      this.recordChanges(before, next, written);
       this.appendEvent('workspace.changed', next.revision, randomUUID());
       return next;
     });
@@ -1166,23 +1231,83 @@ export class SqliteStore implements WorkspaceStore, ValidatorStore {
     try { return this.transaction(() => this.commitDraft(envelope, change)); }
     catch (error) { if (error instanceof RevisionConflict) this.recordConflict(envelope, error.currentRevision); throw error; }
   }
-  /** Refused stale commands, newest first, with the commits that landed after the revision each one named. */
+  /** Stale commands, newest first: refused, or applied to the newest workspace; each with the commits that landed after the revision it named. */
   revisionConflicts(limit = 100): RevisionConflictRecord[] {
     return this.db.prepare('SELECT * FROM revision_conflicts ORDER BY id DESC LIMIT ?').all(limit).map(row => ({
       at: String(row.at), actor: String(row.actor), commands: decode(row.commands), expected: Number(row.expected), current: Number(row.current), landed: decode(row.landed),
+      outcome: row.outcome === 'applied' ? 'applied' : 'refused',
     }));
   }
-  private recordConflict(envelope: CommandEnvelope, current: number) {
+  /** The commits that landed after `after` up to `through`, with who sent them and what; a commit without a receipt is `unrecorded`. */
+  private landed(after: number, through: number, limit = CONFLICT_LANDED_SHOWN): Landed[] {
+    return this.db.prepare(`SELECT e.revision, r.input FROM events e LEFT JOIN receipts r ON r.command_id = e.subject_id
+      WHERE e.kind = 'workspace.changed' AND e.revision > ? AND e.revision <= ? ORDER BY e.revision LIMIT ?`).all(after, through, limit).map(row => {
+      const input = row.input === null || row.input === undefined ? undefined : decode<CommandEnvelope>(row.input);
+      return { revision: Number(row.revision), actor: input ? `${input.actor.kind}:${input.actor.id}` : 'unrecorded', commands: input ? input.commands.map(commandSubject) : [] };
+    });
+  }
+  /** The commits at `revisions`, as `landed` describes them. */
+  private landedAt(revisions: readonly number[]): Landed[] {
+    return this.db.prepare(`SELECT e.revision, r.input FROM events e LEFT JOIN receipts r ON r.command_id = e.subject_id
+      WHERE e.kind = 'workspace.changed' AND e.revision IN (SELECT value FROM json_each(?)) ORDER BY e.revision`).all(JSON.stringify(revisions)).map(row => {
+      const input = row.input === null || row.input === undefined ? undefined : decode<CommandEnvelope>(row.input);
+      return { revision: Number(row.revision), actor: input ? `${input.actor.kind}:${input.actor.id}` : 'unrecorded', commands: input ? input.commands.map(commandSubject) : [] };
+    });
+  }
+  private recordConflict(envelope: CommandEnvelope, current: number, outcome: RevisionConflictRecord['outcome'] = 'refused') {
     try {
-      const landed = this.db.prepare(`SELECT e.revision, r.input FROM events e LEFT JOIN receipts r ON r.command_id = e.subject_id
-        WHERE e.kind = 'workspace.changed' AND e.revision > ? AND e.revision <= ? ORDER BY e.revision LIMIT ?`).all(envelope.expectedRevision, current, CONFLICT_LANDED_SHOWN).map(row => {
-        const input = row.input === null || row.input === undefined ? undefined : decode<CommandEnvelope>(row.input);
-        return { revision: Number(row.revision), actor: input ? `${input.actor.kind}:${input.actor.id}` : 'unrecorded', commands: input ? input.commands.map(commandSubject) : [] };
-      });
-      this.db.prepare('INSERT INTO revision_conflicts(at, actor, commands, expected, current, landed) VALUES (?, ?, ?, ?, ?, ?)')
-        .run(new Date(this.now()).toISOString(), `${envelope.actor.kind}:${envelope.actor.id}`, JSON.stringify(envelope.commands.map(commandSubject)), envelope.expectedRevision, current, JSON.stringify(landed));
-      this.db.prepare('DELETE FROM revision_conflicts WHERE id <= (SELECT MAX(id) FROM revision_conflicts) - ?').run(CONFLICTS_KEPT);
+      this.db.prepare('INSERT INTO revision_conflicts(at, actor, commands, expected, current, landed, outcome) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .run(new Date(this.now()).toISOString(), `${envelope.actor.kind}:${envelope.actor.id}`, JSON.stringify(envelope.commands.map(commandSubject)), envelope.expectedRevision, current, JSON.stringify(this.landed(envelope.expectedRevision, current)), outcome);
+      this.db.prepare('DELETE FROM revision_conflicts WHERE outcome = ? AND id NOT IN (SELECT id FROM revision_conflicts WHERE outcome = ? ORDER BY id DESC LIMIT ?)').run(outcome, outcome, this.conflictsKept);
     } catch { /* The conflict itself still reaches the caller. */ }
+  }
+  /** Records `envelope` as applied onto `head`, in the transaction that commits it. */
+  recordStaleRevisionApplied(envelope: CommandEnvelope, head: WorkspaceState) { this.recordConflict(envelope, head.revision, 'applied'); }
+  /** Keeps what `next` changed against `before`, apart from session status, under its revision. A change that kept the
+   * revision, or moved it back, leaves earlier revisions without a complete account: their rows are dropped, and every
+   * revision up to the one it rewrote stays unrecorded, since the same numbers may come back with other changes. */
+  private recordChanges(before: WorkspaceState, next: WorkspaceState, written: WrittenRows) {
+    const changes = workspaceChanges(before, next, written);
+    if (next.revision > before.revision) {
+      this.db.prepare('DELETE FROM revision_changes WHERE revision >= ? OR revision <= ?').run(next.revision, next.revision - this.revisionChangesKept);
+      this.db.prepare('INSERT INTO revision_changes(revision, changes) VALUES (?, ?)').run(next.revision, JSON.stringify(changes));
+    } else if (next.revision < before.revision || changes.subjects.length || changes.status.length || changes.todoOrder || changes.view) {
+      this.db.exec('DELETE FROM revision_changes');
+      this.raiseRevisionFloor(before.revision);
+    }
+  }
+  private raiseRevisionFloor(revision: number) {
+    this.db.prepare('INSERT INTO revision_changes_floor(id, revision) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET revision = MAX(revision, excluded.revision)').run(revision);
+  }
+  /** Why `envelope`, naming a revision older than `head`, may not be applied to `head`: something it acts on changed since
+   * (named with the commits that changed it), or what changed in between is not recorded; nothing when nothing it acts on
+   * changed. It only reads. */
+  staleRevisionRefusal(envelope: CommandEnvelope, head: WorkspaceState, registry?: RevisionContext['registry']): string | undefined {
+    const from = envelope.expectedRevision;
+    const rows = from < head.revision ? this.db.prepare('SELECT revision, changes FROM revision_changes WHERE revision > ? AND revision <= ? ORDER BY revision').all(from, head.revision)
+      .map(row => ({ revision: Number(row.revision), changes: decode<WorkspaceChanges>(row.changes) })) : [];
+    const floor = Number(this.db.prepare('SELECT revision FROM revision_changes_floor WHERE id = 1').get()?.revision ?? -1);
+    if (from <= floor || rows.length !== head.revision - from || rows.some(row => !Array.isArray(row.changes.status) || !Array.isArray(row.changes.started) || !Array.isArray(row.changes.placed) || !Array.isArray(row.changes.retitled))) return `What changed after revision ${from} is not recorded, so nothing is applied on top of it.`;
+    const merged: WorkspaceChanges = { subjects: [...new Set(rows.flatMap(row => row.changes.subjects))], todoOrder: rows.some(row => row.changes.todoOrder), view: rows.some(row => row.changes.view),
+      status: [...new Set(rows.flatMap(row => row.changes.status))], started: [...new Set(rows.flatMap(row => row.changes.started))],
+      placed: only(rows, changes => changes.placed), retitled: only(rows, changes => changes.retitled) };
+    const conflicts = staleConflicts(merged, envelope.commands, { state: head, actor: envelope.actor, registry });
+    if (!conflicts.length) return undefined;
+    const sets = rows.map(row => ({ revision: row.revision, changes: row.changes, ids: new Set([...row.changes.subjects, ...row.changes.status, ...row.changes.started]) }));
+    const touched = (subject: string, row: typeof sets[number]) => subject === 'the map' ? row.changes.subjects.length > 0 || row.changes.todoOrder
+      : subject === 'the to-do order' ? row.changes.todoOrder : subject === 'the view' ? row.changes.view : row.ids.has(subject);
+    const named = conflicts.slice(0, REFUSAL_SUBJECTS_SHOWN).map(subject => {
+      const revisions = sets.filter(row => touched(subject, row)).map(row => row.revision);
+      return { subject, revisions, shown: revisions.slice(-REFUSAL_LANDED_SHOWN) };
+    });
+    const landed = new Map(this.landedAt([...new Set(named.flatMap(entry => entry.shown))].sort((a, b) => a - b)).map(entry => [entry.revision, entry]));
+    const told = (revision: number) => {
+      const entry = landed.get(revision);
+      return `revision ${revision}: ${entry && entry.actor !== 'unrecorded' ? `${entry.actor} ${entry.commands.map(command => [command.type, command.id ?? command.ids?.join(',')].filter(Boolean).join(' ')).join(', ')}` : 'a change without a command record'}`;
+    };
+    return [...named.map(({ subject, revisions, shown }) =>
+      `${subject} changed since revision ${from} (${shown.map(told).join('; ')}${revisions.length > shown.length ? `; ${revisions.length - shown.length} earlier` : ''}).`),
+    ...conflicts.length > named.length ? [`${conflicts.length - named.length} more changed too.`] : []].join(' ');
   }
   receiptRevision(commandId: string) {
     return receiptRevision(this.db.prepare('SELECT input FROM receipts WHERE command_id = ?').get(commandId)?.input as string | undefined);
@@ -1196,11 +1321,12 @@ export class SqliteStore implements WorkspaceStore, ValidatorStore {
       }
       const before = this.draftState(), active = attentionCycles(before);
       const archived = new Set(before.nodes.filter(node => node.archivedAt).map(node => node.id));
-      const next = this.writeState(change(before));
+      const { state: next, written } = this.writeStateRows(change(before));
       // A merged project's current plots move with its items, before detection could prune them; its dormant ones stay behind.
       for (const command of envelope.commands) if (command.type === 'project.merge' && !archived.has(command.id) && next.nodes.some(node => node.id === command.id && node.archivedAt))
         this.movePlots(this.plotRecords().filter(record => record.projectId === command.id && (record.active || record.pinnedMemberIds.length)).map(record => record.id), command.into);
-      this.recordAttention(active, next);
+      this.recordAttention(active, next, cyclesRaisedSeen(before, next));
+      this.recordChanges(before, next, written);
       this.db.prepare(`INSERT INTO receipts(command_id, input, result) VALUES (?, ?, '')`).run(envelope.commandId, input);
       this.appendEvent('workspace.changed', next.revision, envelope.commandId);
       return { state: next, replayed: false };

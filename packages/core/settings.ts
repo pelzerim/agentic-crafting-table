@@ -203,7 +203,9 @@ export const settingsSchema = z.object({
   autoReview: z.object({
     enabled: z.boolean().default(false),
     agents: z.array(z.enum(REVIEW_AGENT_IDS)).max(REVIEW_AGENT_IDS.length).refine(agents => new Set(agents).size === agents.length, 'Each review agent once').default(['claude']),
-  }).default({ enabled: false, agents: ['claude'] }),
+    /** Reviews started automatically (these, and reports a review workflow posts on its own) raise no Needs me entry; they go to Earlier. */
+    outOfNeedsMe: z.boolean().default(false),
+  }).default({ enabled: false, agents: ['claude'], outOfNeedsMe: false }),
   /** Absolute folder used for new launches when their project has none; empty means unset. */
   defaultWorkingDirectory: z.string().max(4096).default(''),
   quickItemTypes: z.array(z.string().min(1).max(200)).max(MAX_QUICK_ITEMS).refine(ids => new Set(ids).size === ids.length, 'Choose each type only once').default(DEFAULT_QUICK_ITEMS),

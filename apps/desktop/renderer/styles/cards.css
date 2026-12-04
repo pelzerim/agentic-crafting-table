@@ -2052,6 +2052,17 @@
   color: var(--act-attention-finished);
 }
 
+/* The reason's outcome: green went well, red went badly; neutral keeps its tier's amber. */
+.card-reason[data-outcome=good],
+.item-indicators>.card-reason[data-outcome=good] {
+  color: var(--act-outcome-good);
+}
+
+.card-reason[data-outcome=bad],
+.item-indicators>.card-reason[data-outcome=bad] {
+  color: var(--act-outcome-bad);
+}
+
 .item-indicators.card-reason-row>.card-reason {
   display: block;
   flex: 0 1 auto;

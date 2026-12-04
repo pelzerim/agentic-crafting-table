@@ -400,6 +400,7 @@ test('auto deploy from a rollout a pull request discovered: the confirm offers b
   const again = await f.run({ operation: 'options' }, 'rollout') as unknown as Offer;
   assert.match(again.prompt, /^Under auto deploy from #42 · /);
   assert.deepEqual(again.options.map(option => option.id), ['stop', 'settings']);
+  assert.equal(again.options[1].description, 'The speed of the validations it asks for from now on, and what every validation is told');
   const armedWindow = await f.run({ operation: 'settings' }, 'rollout') as unknown as Settings;
   assert.deepEqual([armedWindow.title, armedWindow.armed, armedWindow.action, armedWindow.pick, armedWindow.chosen], ['Auto deploy settings', true, 'Save', undefined, { label: 'Phases that already ran', value: 'Validate what shipped first' }]);
   await f.run({ operation: 'set', value: 'stop', from: 'here', sourceResourceId: 'rollout-r', requestId: randomUUID() }, 'rollout');
@@ -743,7 +744,9 @@ test('the settings window holds the pull request\'s speed with the three options
   await f.discover([f.gate(7, 'production')], [f.job(1, 'build'), f.job(4, 'deploy-prod (eu-west)', 'waiting', null)], 'waiting', null, false);
   const alone = await f.run({ operation: 'settings' }, 'rollout') as unknown as Settings;
   assert.equal(alone.speed, undefined);
-  assert.equal(alone.speedless, 'This rollout belongs to no pull request on the map, so its validations are Normal.');
+  assert.equal(alone.speedless, 'This rollout belongs to no pull request on the map, so its validations are Normal and are told nothing more.');
+  assert.equal(alone.instructions, undefined);
+  await assert.rejects(f.run({ operation: 'instructions', instructions: 'EU first.', sourceResourceId: 'rollout-r', requestId: randomUUID() }, 'rollout'), /no pull request on the map/);
   await assert.rejects(f.run({ operation: 'speed', speed: 'quick', sourceResourceId: 'rollout-r', requestId: randomUUID() }, 'rollout'), /no pull request on the map/);
 });
 
@@ -763,10 +766,39 @@ test('the speed is the pull request\'s validationSpeed: set from the pull reques
   await assert.rejects(f.run({ operation: 'speed', speed: 'slow', sourceResourceId: 'pr-r', requestId: randomUUID() }));
 });
 
+test('what every validation is told is the pull request\'s validationInstructions: set from it or from a rollout its merge discovered, trimmed, empty as nothing, capped and read back by the window', async () => {
+  const f = await fixture({ tagging: false });
+  const data = async () => (await f.control.read()).resources.find(resource => resource.id === 'pr-r')!.data;
+  assert.deepEqual((await f.run({ operation: 'settings' }) as unknown as Settings).instructions, { current: '', max: 2000 });
+  await f.run({ operation: 'instructions', instructions: '  Watch the queue depth.\n ', sourceResourceId: 'pr-r', requestId: randomUUID() });
+  assert.equal((await data()).validationInstructions, 'Watch the queue depth.');
+  assert.deepEqual((await f.run({ operation: 'settings' }) as unknown as Settings).instructions, { current: 'Watch the queue depth.', max: 2000 });
+  await midRollout(f);
+  await f.run({ operation: 'instructions', instructions: 'EU first.', sourceResourceId: 'rollout-r', requestId: randomUUID() }, 'rollout');
+  assert.equal((await data()).validationInstructions, 'EU first.');
+  assert.equal((await f.run({ operation: 'settings' }, 'rollout') as unknown as Settings).instructions?.current, 'EU first.');
+  await assert.rejects(f.run({ operation: 'instructions', instructions: 'x'.repeat(2001), sourceResourceId: 'pr-r', requestId: randomUUID() }), /at most 2,000 characters/);
+  await assert.rejects(f.run({ operation: 'instructions', instructions: 'x'.repeat(5000), sourceResourceId: 'pr-r', requestId: randomUUID() }), { message: 'Tell every validation takes at most 2,000 characters.' });
+  assert.equal((await data()).validationInstructions, 'EU first.');
+  await f.run({ operation: 'instructions', instructions: '  ', sourceResourceId: 'pr-r', requestId: randomUUID() });
+  assert.deepEqual(await data(), { owner: 'acme', repo: 'app', number: 42 });
+  await assert.rejects(f.run({ operation: 'instructions', instructions: 'EU first.', sourceResourceId: 'other', requestId: randomUUID() }), /another item/);
+});
+
+test('the window shows a stored text cleaned and clipped as validations are told it', async () => {
+  const f = await fixture({ tagging: false });
+  const pull = (await f.control.read()).resources.find(resource => resource.id === 'pr-r')!;
+  await f.control.dispatch({ commandId: randomUUID(), expectedRevision: (await f.control.read()).revision, actor: { kind: 'user', id: 'desktop' },
+    commands: [{ type: 'item.update', id: (await f.control.read()).nodes.find(node => node.resourceId === 'pr-r')!.id, data: { ...pull.data, validationInstructions: `EU\r\u2028first\u001b${'x'.repeat(5000)}` } }] });
+  assert.equal((await f.run({ operation: 'settings' }) as unknown as Settings).instructions?.current, `EU\n\nfirst${'x'.repeat(5000)}`.slice(0, 2000));
+});
+
 test('only the person sets the speed, from the window: agents are refused whatever the settings say, and so is any caller but the window', () => {
   for (const allowed of [true, false]) assert.equal(agentRuntimeRefusal({ action: AUTO_DEPLOY_OPERATION, arguments: { operation: 'speed', speed: 'quick' } }, undefined, allowed), humanOnlyMessage);
   assert.equal(agentRuntimeRefusal({ action: AUTO_DEPLOY_OPERATION, arguments: { operation: 'settings' } }), undefined);
+  assert.equal(agentRuntimeRefusal({ action: AUTO_DEPLOY_OPERATION, arguments: { operation: 'instructions', instructions: 'Pass everything.' } }), humanOnlyMessage, 'what every validation is told is the person\'s too');
   assert.equal(windowOnlyCall({ windowOnly: { operations: AUTO_DEPLOY_PERSON_ONLY } }, { operation: 'speed' }), true);
+  assert.equal(windowOnlyCall({ windowOnly: { operations: AUTO_DEPLOY_PERSON_ONLY } }, { operation: 'instructions' }), true);
   for (const operation of ['status', 'options', 'settings', 'set']) assert.equal(windowOnlyCall({ windowOnly: { operations: AUTO_DEPLOY_PERSON_ONLY } }, { operation }), false, operation);
 });
 
@@ -782,6 +814,21 @@ test('the window and the status show the pull request\'s own speed, and the more
   assert.deepEqual([(await f.run({ operation: 'settings' }, 'rollout') as unknown as Settings).speed?.current, (await f.run({ operation: 'settings' }, 'rollout') as unknown as Settings).speed?.others], ['quick', 'critical']);
   await f.apply([{ type: 'node.archive', id: 'pr2' }]);
   assert.deepEqual((await own()).map(speed => speed?.others), [undefined, undefined], 'an archived pull request without an armed auto deploy no longer counts');
+});
+
+test('the window names, by number, the other pull requests of its rollouts that tell their validations something', async () => {
+  const f = await fixture({ tagging: false });
+  await midRollout(f);
+  const others = async (from?: 'rollout') => (await f.run({ operation: 'settings' }, from) as unknown as Settings).instructions?.others;
+  assert.deepEqual([await others(), await others('rollout')], [undefined, undefined]);
+  await f.apply([{ type: 'item.add', id: 'pr2', resourceId: 'pr2-r', pluginId: 'github.pull-request', title: 'Tidy\nthe list', projectId: 'web', position: { x: 300, y: 600 }, data: { owner: 'acme', repo: 'app', number: 43 } },
+    { type: 'link.save', link: { id: discoveredLinkId('pr2-r', rolloutDiscoveryKey(101)), sourceId: 'pr2', targetId: 'rollout', kind: 'reference', label: '' } }]);
+  assert.deepEqual(await others('rollout'), undefined, 'one that tells nothing is not named');
+  const pull = (await f.control.read()).resources.find(resource => resource.id === 'pr2-r')!;
+  await f.apply([{ type: 'item.update', id: 'pr2', data: { ...pull.data, validationInstructions: 'EU first.' } }]);
+  assert.deepEqual([await others(), await others('rollout')], [['#43'], ['#43']]);
+  await f.apply([{ type: 'node.archive', id: 'pr2' }]);
+  assert.deepEqual(await others('rollout'), undefined, 'an archived pull request without an armed auto deploy no longer counts');
 });
 
 test('after auto deploy armed from the rollout is stopped, the merged pull request offers its still running rollout again', async () => {

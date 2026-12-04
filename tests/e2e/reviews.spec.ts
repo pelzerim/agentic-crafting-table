@@ -342,7 +342,7 @@ test('Automatic reviews: turned on in Settings, a pull request added afterwards 
     await expect(dialog.getByRole('checkbox', { name: 'Claude', exact: true })).toBeChecked();
     await dialog.getByRole('checkbox', { name: 'Codex', exact: true }).check();
     await dialog.getByRole('button', { name: 'Save settings', exact: true }).click();
-    expect(service.store.readSettings().value.autoReview).toEqual({ enabled: true, agents: ['claude', 'codex'] });
+    expect(service.store.readSettings().value.autoReview).toEqual({ enabled: true, agents: ['claude', 'codex'], outOfNeedsMe: false });
     await expect.poll(() => service.store.pluginStorage('code.review').get('auto-review', 'state')?.value, { timeout: 20_000 }).toEqual({ on: true, settled: ['resource-43'] });
     const { revision } = await service.control.read();
     await service.control.dispatch({ commandId: 'add', expectedRevision: revision, actor: { kind: 'user', id: 'fixture' }, commands: [add(fixture.pull, 200)] });

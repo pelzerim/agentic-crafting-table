@@ -237,6 +237,35 @@
   gap: 4px;
 }
 
+.auto-deploy-settings-instructions {
+  width: 100%;
+  min-height: 64px;
+  box-sizing: border-box;
+  padding: 6px 8px;
+  resize: vertical;
+  font: var(--act-fs-ui)/1.4 var(--act-font-ui);
+  background: var(--act-sunken);
+  color: var(--act-ink);
+  border: 1px solid var(--act-line-control);
+}
+
+.auto-deploy-settings-instructions:focus {
+  outline: 2px solid var(--act-focus);
+  outline-offset: -2px;
+}
+
+.auto-deploy-settings-hint,
+.auto-deploy-settings-count {
+  color: var(--act-ink-dim);
+  font-size: var(--act-fs-meta);
+  line-height: 1.4;
+}
+
+.auto-deploy-settings-count {
+  justify-self: end;
+  font-variant-numeric: tabular-nums;
+}
+
 .auto-deploy-settings-chosen {
   display: grid;
   grid-template-columns: auto minmax(0,1fr);

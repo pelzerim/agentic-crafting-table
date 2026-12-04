@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ATLAS_MAP, atlasBounds, atlasGlyphKind, atlasGlyphs, atlasProjectAt, atlasStep, atlasTransform, needsMeIds } from './atlas.ts';
 import type { AtlasItem, AtlasProject } from './atlas.ts';
+import type { AttentionOutcome } from './attention.ts';
 
 const square = (id: string, x: number, y: number, size = 400): AtlasProject => ({ id, left: x - size / 2, top: y - size / 2, right: x + size / 2, bottom: y + size / 2, center: { x, y },
   points: [{ x: x - size / 2, y: y - size / 2 }, { x: x + size / 2, y: y - size / 2 }, { x: x + size / 2, y: y + size / 2 }, { x: x - size / 2, y: y + size / 2 }] });
@@ -24,7 +25,8 @@ test('atlas transform fits the bounds into the map, preserves aspect and centres
 });
 
 /** Card ids that show Needs me, all Asking me unless a tier is given. */
-const asking = (ids: string[], tiers: Record<string, 'asking' | 'turn' | 'finished'> = {}) => new Map(ids.map(id => [id, tiers[id] ?? 'asking'] as const));
+const asking = (ids: string[], tiers: Record<string, 'asking' | 'turn' | 'finished'> = {}, outcomes: Record<string, AttentionOutcome> = {}) =>
+  new Map(ids.map(id => [id, { tier: tiers[id] ?? 'asking', outcome: outcomes[id] ?? 'neutral' }] as const));
 
 test('glyphs classify unread Needs me before working and hide done items without attention', () => {
   const needs = asking(['n', 'done-n']);
@@ -42,7 +44,7 @@ test('needs me ids use the same unread state as the Needs me list, across aliase
     { id: 'alias', title: 'A', resourceId: 'r', position: { x: 0, y: 0 }, attention: 'input' },
     { id: 'seen', title: 'S', resourceId: 's', position: { x: 0, y: 0 }, attention: 'input', attentionVersion: 2, attentionSeenVersion: 2 },
   ];
-  assert.deepEqual([...needsMeIds(nodes)].sort(), [['a', 'asking'], ['alias', 'asking']]);
+  assert.deepEqual([...needsMeIds(nodes)].sort(), [['a', { tier: 'asking', outcome: 'neutral' }], ['alias', { tier: 'asking', outcome: 'neutral' }]]);
 });
 
 test('project under the camera is the containing one, or the nearest when between projects', () => {
@@ -106,4 +108,16 @@ test('arrow keys step spatially to the nearest project in that direction', () =>
   assert.equal(atlasStep(projects, 'centre', 'down'), 'south');
   assert.equal(atlasStep(projects, 'centre', 'up'), 'north-east');
   assert.equal(atlasStep(projects, 'centre', 'left'), undefined);
+});
+
+test('an Atlas mark takes the outcome of its item; a merged badge the worst among its items of the tier it shows', () => {
+  const projects = [square('a', 0, 0, 800)];
+  const items = [item('a1', -20, 0, { projectId: 'a' }), item('a2', 20, 0, { projectId: 'a' }), item('a3', 0, 20, { projectId: 'a' }), item('a4', 300, 300, { projectId: 'a' })];
+  const fit = atlasTransform(atlasBounds(projects, items)!, ATLAS_MAP);
+  const badges = (outcomes: Record<string, AttentionOutcome>) => atlasGlyphs(items, asking(['a1', 'a2', 'a3', 'a4'], { a2: 'turn', a3: 'turn', a4: 'finished' }, outcomes), fit, 20)
+    .filter(glyph => glyph.kind === 'needs').map(glyph => [glyph.tier, glyph.outcome, glyph.ids.join()]);
+  assert.deepEqual(badges({ a2: 'bad', a4: 'good' }), [['asking', 'neutral', 'a1,a2,a3']], 'a bad My turn item does not turn an Asking me mark red');
+  assert.deepEqual(badges({ a1: 'bad' }), [['asking', 'bad', 'a1,a2,a3']]);
+  const few = atlasGlyphs(items, asking(['a4'], { a4: 'finished' }, { a4: 'good' }), fit, 1).filter(glyph => glyph.kind === 'needs');
+  assert.deepEqual(few.map(glyph => [glyph.tier, glyph.outcome]), [['finished', 'good']]);
 });

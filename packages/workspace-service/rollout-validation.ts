@@ -26,6 +26,8 @@ import type { Component, DueStage, EnvironmentStatus, StagePlan, StageRule } fro
 import { VALIDATION_LINK } from './validation-link-migration.ts';
 import { skillsLine, speedOf, speedPromptLines, storedSpeed, thoroughest, VALIDATION_SPEEDS } from '../../src/resource-plugins/items/github-rollout/validation-speed.ts';
 import type { ValidationSpeed } from '../../src/resource-plugins/items/github-rollout/validation-speed.ts';
+import { instructionsSection, oneLine, pullInstructions } from '../../src/resource-plugins/items/github-rollout/validation-instructions.ts';
+import type { ValidationInstructions } from '../../src/resource-plugins/items/github-rollout/validation-instructions.ts';
 import { findById, nodesOfResource } from '../../src/graph/lookup.ts';
 import { agentProvider } from './agent-providers.ts';
 import type { ProjectSkillCatalog } from '../core/skills.ts';
@@ -130,14 +132,21 @@ export function discoveringPulls(state: WorkspaceState, rolloutNodeId: string, k
  * A pull request off the map counts while `deploying` says its auto deploy is armed. */
 export const rolloutSpeed = (state: WorkspaceState, rolloutNodeId: string, deploying: (pullResourceId: string) => boolean = () => false) =>
   thoroughest(discoveringPulls(state, rolloutNodeId, pull => deploying(pull.id)).map(({ pull }) => speedOf(pull.data)));
+/** What the person told a rollout's validations (VALIDATION-INSTRUCTIONS): each discovering pull request's text, named by it, with the
+ * same reach as the speed; none without one. */
+export function rolloutInstructions(state: WorkspaceState, rolloutNodeId: string, deploying: (pullResourceId: string) => boolean = () => false) {
+  const pulls = discoveringPulls(state, rolloutNodeId, pull => deploying(pull.id)).map(({ pull }) => pull.data), numbers = pulls.map(data => Number(data.number));
+  return pulls.flatMap((data, index) => { const told = pullInstructions(data, numbers.indexOf(numbers[index]) !== numbers.lastIndexOf(numbers[index])); return told ? [told] : []; });
+}
 /** The names of a catalog's skills that can run; none when its skills cannot be told from custom slash commands. */
 export const skillNamesOf = (catalog: ProjectSkillCatalog) => catalog.includesCommands ? undefined : catalog.skills.filter(skill => !skill.unavailable).map(skill => skill.name);
 /** The names of the skills an agent with this provider finds in this folder, as the skills list shows them. */
 const discoveredSkills = async (provider: string, cwd: string) => skillNamesOf(await agentProvider(provider).skills(cwd));
-const PERSON_SETS = 'Only the person sets Auto validate and the validation speed of a pull request, in its view. You may read them.';
-/** Why a batch from anyone but the person may not land: it changes a pull request's Auto validate or validation speed (VALIDATION-SPEED). */
+const PERSON_SETS = 'Only the person sets Auto validate, the validation speed and what every validation is told of a pull request. You may read them.';
+/** Why a batch from anyone but the person may not land: it changes a pull request's Auto validate, validation speed (VALIDATION-SPEED) or
+ * what every validation is told (VALIDATION-INSTRUCTIONS), text an agent is given as the person's. */
 function pullSettingsRefusal(before: WorkspaceState, after: WorkspaceState) {
-  const settings = (data: WorkspaceState['resources'][number]['data'] | undefined) => `${autoValidates({ data: data ?? {} })}:${speedOf(data)}`;
+  const settings = (data: WorkspaceState['resources'][number]['data'] | undefined) => JSON.stringify([autoValidates({ data: data ?? {} }), speedOf(data), data?.validationInstructions ?? null]);
   const previous = new Map(before.resources.map(resource => [resource.id, resource]));
   return after.resources.some(resource => resource.pluginId === 'github.pull-request' && previous.get(resource.id) !== resource && settings(previous.get(resource.id)?.data) !== settings(resource.data)) ? PERSON_SETS : undefined;
 }
@@ -184,17 +193,19 @@ const SKIP_HOURS = 'Do not wait for things that need hours to tell, such as long
 /** What an agent is asked to do for one validation. `pulls` names the pull requests behind the rollout; `delegate` asks an agent with other work to hand
  * the validation to a lead subagent in the background; `payload` is the table's context; `stage` the stage of a staged run beside all its stages. */
 export function validationPrompt(request: { nodeId: string; title: string; id: string; run: Pick<RolloutRun, 'id' | 'run_attempt' | 'head_sha'>; context?: { sourceUrl?: string; content: string }; pulls?: readonly Discovery[]; delegate?: boolean;
-  payload?: ValidationContext; stage?: { due: StagePlan; plans: readonly StagePlan[] }; phase?: { focus: string; jobs: string[] }; speed?: ValidationSpeed; skills?: readonly string[] }) {
-  const { nodeId, id, run, context, pulls = [], payload, stage, phase, speed = 'normal', skills } = request;
+  payload?: ValidationContext; stage?: { due: StagePlan; plans: readonly StagePlan[] }; phase?: { focus: string; jobs: string[] }; speed?: ValidationSpeed; skills?: readonly string[];
+  instructions?: readonly ValidationInstructions[] }) {
+  const { nodeId, id, run, context, pulls = [], payload, stage, phase, speed = 'normal', skills } = request, told = instructionsSection(request.instructions ?? []);
   const paced = [...speedPromptLines(speed), skillsLine(speed, skills)].filter((line): line is string => Boolean(line));
   return [
     `Check whether this rollout works as intended: ${request.title}${context?.sourceUrl ? ` (${context.sourceUrl})` : ''}. It is Agentic Crafting Table item ${nodeId}.`,
-    ...(pulls.length ? [`Pull request${pulls.length > 1 ? 's' : ''} behind this rollout: ${pulls.map(({ node, pull }) => { const url = pullUrl(pull.data); return `${node.title}${url ? ` (${url})` : ''}`; }).join('; ')}.`] : []),
+    ...(pulls.length ? [`Pull request${pulls.length > 1 ? 's' : ''} behind this rollout: ${pulls.map(({ node, pull }) => { const url = pullUrl(pull.data); return `${clip(oneLine(node.title), 200)}${url ? ` (${url})` : ''}`; }).join('; ')}.`] : []),
     `This is validation ${id} for run ${run.id}, attempt ${run.run_attempt}, commit ${run.head_sha.slice(0, 12)}, focus: ${phase?.focus ?? stage?.due.focus ?? 'whole run'}.`,
     ...(phase ? [`The table asks for one validation per approval phase of this rollout, each with its own id. This one covers ${phase.focus}${phase.jobs.length ? `: judge what these jobs deployed: ${phase.jobs.join('; ')}` : ''}. Earlier phases were validated separately and stay final on the table; do not repeat them, and say what changed since the newest final report in the context below.`] : []),
     ...(stage ? [`The table asks for one validation per stage of this rollout, each with its own id: ${stage.plans.map(plan => plan.focus).join('; ')}. Earlier validations stay final and on the table; the newest final report is in the context below. Judge this stage, and say what changed since that report.`] : []),
     context ? `Rollout state:\n${context.content.slice(0, 4000)}` : 'Read its current state with workspace_run resource.read on that item.',
     ...(payload ? [`Context from the table (JSON):\n${JSON.stringify(payload, null, 1)}`] : []),
+    ...(told ? [told] : []),
     request.delegate ? `Do not do this in your own turn. Hand this whole validation to one lead subagent running in the background, give it this request word for word and whatever context it needs, then carry on with your other work and stay free for new prompts. The lead may fan out: it starts one subagent per data source (${sources}), gives each the checks that source answers, and merges what they find. Only the lead sends the reports, with workspace_report_validation; while it waits for its subagents it sends progress reports that mark the checks they finished and leave the rest pending or running. If it cannot reach that tool, pass its reports on as they arrive. Say in one line that the validation is running, and give the summary when the lead finishes.`
       : `You lead this validation. You may fan out: start one subagent per data source (${sources}), give each the checks that source answers, and merge what they find. Only you send the reports, with workspace_report_validation; while you wait for your subagents, send progress reports that mark the checks they finished and leave the rest pending or running.`,
     'Check the deployed change against what it was meant to do, using the connected tickets, PRs and notes. Do not approve, rerun, cancel or change deployments.',
@@ -262,6 +273,7 @@ const stageScope = (stage?: Stage) => stage ? { focus: stage.due.focus, environm
 const phaseScope = (args: Trigger, fallback = 'whole run') => ({ focus: args.phase?.focus ?? fallback, ...(args.phase?.jobs.length ? { jobs: args.phase.jobs, askedJobs: args.phase.jobs } : {}) });
 const speedField = (speed: ValidationSpeed) => { const stored = storedSpeed(speed); return stored ? { speed: stored } : {}; };
 const speedPrompt = (speed: ValidationSpeed, skills: readonly string[] | undefined) => speed === 'normal' ? {} : { speed, ...(skills ? { skills } : {}) };
+const instructionsField = (instructions: readonly ValidationInstructions[]) => instructions.length ? { instructions: [...instructions] } : {};
 const phasePrompt = (args: Trigger, jobs: readonly { id: number; name: string }[]) => args.phase ? { phase: { focus: args.phase.focus, jobs: args.phase.jobs.map(id => jobs.find(job => job.id === id)?.name ?? `job ${id}`) } } : {};
 
 /** Validations of rollouts: agents are asked through a journaled prompt, report back
@@ -406,16 +418,16 @@ export class RolloutValidations {
       const seed = `rollout-validation:${args.requestId}`, agentNodeId = stableUuid(`${seed}:node`), title = `Validate · ${clip(node.title, 80)}`;
       const pulls = discoveringPulls(state, nodeId), folder = (projectId?: string) => state.nodes.find(candidate => candidate.id === projectId && !candidate.resourceId)?.workingDirectory;
       const cwd = folder(node.projectId) || pulls.map(({ node: pull }) => folder(pull.projectId)).find(Boolean) || this.starter.fallbackDirectory();
-      const speed = rolloutSpeed(state, nodeId, this.deploying), effort = VALIDATION_SPEEDS[speed].effort;
+      const speed = rolloutSpeed(state, nodeId, this.deploying), effort = VALIDATION_SPEEDS[speed].effort, told = rolloutInstructions(state, nodeId, this.deploying);
       validation = this.store.createRolloutValidation({ id: randomUUID(), rolloutResourceId: resourceId, agentNodeId, agent: { title, provider: 'claude' },
-        requestId: args.requestId, scope: { runId: run.id, attempt: run.run_attempt, headSha: run.head_sha, ...stageScope(stage), ...phaseScope(args, stage?.due.focus) }, requestedAt: this.now(), ...speedField(speed) });
+        requestId: args.requestId, scope: { runId: run.id, attempt: run.run_attempt, headSha: run.head_sha, ...stageScope(stage), ...phaseScope(args, stage?.due.focus) }, requestedAt: this.now(), ...speedField(speed), ...instructionsField(told) });
       const id = `V${validation.ordinal}`, context = await this.resources.context(nodeId, AbortSignal.timeout(10_000)).catch(() => undefined);
       const connect = (otherId: string, extra?: { label: string; reveal: 'hover' }) => ({ id: stableUuid(`${seed}:link:${otherId}`), otherId, kind: 'context' as const, sourceIsNew: false, ...extra });
       const request: ResourceCreate = { requestId: stableUuid(`${seed}:session`), nodeId: agentNodeId, resourceId: stableUuid(`${seed}:resource`), pluginId: 'agent.session', title,
         ...(node.projectId ? { projectId: node.projectId } : {}), placedBy: nodeId, hidden: { label: VALIDATION_AGENT_LABEL }, connections: [connect(nodeId, VALIDATION_LINK), ...pulls.map(({ node: pull }) => connect(pull.id))], data: { provider: 'claude', cwd } };
       const payload = await this.payload(state, nodeId, resourceId, { ...observation!, run }, stage?.due, validation.id);
       const skills = await this.skillNames(speed, 'claude', cwd);
-      await this.starter.launch(request, { prompt: validationPrompt({ nodeId, title: node.title, id, run, context, pulls, payload, ...(stage ? { stage } : {}), ...phasePrompt(args, observation!.jobs), ...speedPrompt(speed, skills) }),
+      await this.starter.launch(request, { prompt: validationPrompt({ nodeId, title: node.title, id, run, context, pulls, payload, ...(stage ? { stage } : {}), ...phasePrompt(args, observation!.jobs), ...speedPrompt(speed, skills), ...instructionsField(validation.instructions ?? []) }),
         data: { validation: { rolloutNodeId: nodeId, validationId: id, requestId: args.requestId } }, ...(effort ? { effort } : {}) });
       const result = { sent: true, linked: true, validationId: id, agentNodeId };
       this.store.transitionJob(job.id, 'running', 'succeeded', { result });
@@ -449,13 +461,14 @@ export class RolloutValidations {
         linked = true;
       }
       const data = state.resources.find(record => record.id === findById(state.nodes, agent.nodeId)?.resourceId)?.data, provider = data?.provider, speed = rolloutSpeed(state, nodeId, this.deploying);
+      const told = rolloutInstructions(state, nodeId, this.deploying);
       const validation = this.store.createRolloutValidation({ id: randomUUID(), rolloutResourceId: resourceId, agentNodeId: agent.nodeId, agent: { title: agent.title, ...(typeof provider === 'string' ? { provider } : {}) },
-        requestId: args.requestId, scope: { runId: run.id, attempt: run.run_attempt, headSha: run.head_sha, ...stageScope(stage), ...phaseScope(args, stage?.due.focus) }, requestedAt: this.now(), ...speedField(speed) });
+        requestId: args.requestId, scope: { runId: run.id, attempt: run.run_attempt, headSha: run.head_sha, ...stageScope(stage), ...phaseScope(args, stage?.due.focus) }, requestedAt: this.now(), ...speedField(speed), ...instructionsField(told) });
       const id = `V${validation.ordinal}`, context = await this.resources.context(nodeId, AbortSignal.timeout(10_000)).catch(() => undefined);
       const payload = await this.payload(state, nodeId, resourceId, { ...observation!, run }, stage?.due, validation.id);
       await promptAgent(this.sessions!, agent.sessionId, `${FROM_TABLE} Check the rollout as the pasted request describes:`,
         validationPrompt({ nodeId, title: node.title, id, run, context, pulls: discoveringPulls(state, nodeId), delegate: !lead, payload, ...(stage ? { stage } : {}), ...phasePrompt(args, observation!.jobs),
-          ...speedPrompt(speed, typeof data?.cwd === 'string' ? await this.skillNames(speed, typeof provider === 'string' ? provider : 'claude', data.cwd) : undefined) }));
+          ...speedPrompt(speed, typeof data?.cwd === 'string' ? await this.skillNames(speed, typeof provider === 'string' ? provider : 'claude', data.cwd) : undefined), ...instructionsField(validation.instructions ?? []) }));
       const result = { sent: true, linked, validationId: id };
       this.store.transitionJob(job.id, 'running', 'succeeded', { result });
       return result;

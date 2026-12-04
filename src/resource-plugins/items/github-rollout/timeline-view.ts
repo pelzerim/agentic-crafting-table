@@ -16,6 +16,7 @@ import type { AutoDeployEvent, PhaseTrack } from './auto-deploy.ts';
 import { approvalAttempt, approvalOutcome, approvalUnconfirmed, gateJoin, gateNote, phaseCell, phaseTitle, pipState, rolloutActions, rolloutEmptyHint, rolloutTone, trackCount, trackFold, validationAgents, withAutoDeploy } from './presentation.ts';
 import type { ApprovalAttempt, ApprovalOutcome, RolloutActionId, ValidationAgents } from './presentation.ts';
 import { speedTag } from './validation-speed.ts';
+import { instructionsTag, instructionsTitle } from './validation-instructions.ts';
 
 type Observation = RolloutObservation & { state: string; approvable?: boolean };
 interface ListData { validations: ValidationView[]; events: RolloutEvent[] }
@@ -720,7 +721,9 @@ export function mountRolloutTimeline(container: HTMLElement, resource: ResourceR
     const tag = view.stale ? el('span', 'rv-tag', pixel('hourglass'), view.scope.runId === (currentGroup?.runId ?? view.scope.runId) ? `Attempt ${view.scope.attempt}` : `Run ${view.scope.runId}`) : view.resolvedBy ? el('span', 'rv-tag', `Resolved by ${view.resolvedBy}`) : undefined;
     const followup = body?.followup, origin = view.unrequested ? el('span', 'rv-tag', 'Unrequested') : view.chat ? el('span', 'rv-tag', 'Started from chat') : undefined, amended = followup ? el('span', 'rv-tag', 'Follow-up') : undefined;
     const speed = speedTag(view.speed), paced = speed ? el('span', 'rv-tag', speed) : undefined;
-    card.append(el('div', 'rv-card-head', badge(key, view.stale), who(view), el('span', 'rv-scope', `· ${scope}`), tag, paced, origin, amended, el('span', 'rv-card-right', pips, el('span', 'rv-time', clock(final ? view.finishedAt ?? view.updatedAt : view.updatedAt)))));
+    const toldTag = instructionsTag(view.instructions), told = toldTag ? el('span', 'rv-tag', toldTag) : undefined;
+    if (told) told.title = instructionsTitle(view.instructions!);
+    card.append(el('div', 'rv-card-head', badge(key, view.stale), who(view), el('span', 'rv-scope', `· ${scope}`), tag, paced, told, origin, amended, el('span', 'rv-card-right', pips, el('span', 'rv-time', clock(final ? view.finishedAt ?? view.updatedAt : view.updatedAt)))));
     const { lead, rest } = splitLead(body?.summary ?? '');
     const fallback = key === 'no-report' ? `${agentName(view)} finished without reporting` : view.state === 'requested' ? `Waiting for ${agentName(view)}'s first report` : 'Validating…';
     if (lead) card.append(el('h3', 'rv-card-title', ...inline(lead)));

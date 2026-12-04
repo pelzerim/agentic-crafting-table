@@ -204,10 +204,11 @@ test('insufficient or unavailable capacity refuses before staging and retry pres
   } finally { await rm(paths.root, { recursive: true, force: true }); }
 });
 
-async function pausedInstaller(paths: Awaited<ReturnType<typeof fixture>>, phase: InstallPhase) {
+async function pausedInstaller(paths: Awaited<ReturnType<typeof fixture>>, phase: InstallPhase, installerDirectory?: string) {
   const entry = join(paths.root, 'installer.mjs');
   await writeFile(entry, `import { installBundle } from ${JSON.stringify(new URL('./install.ts', import.meta.url).href)};
     await installBundle(process.argv[2], process.argv[3], async () => {}, {
+      installerDirectory: process.argv[5],
       async onPhase(phase) {
         if (phase === process.argv[4]) {
           process.send({ phase });
@@ -216,7 +217,7 @@ async function pausedInstaller(paths: Awaited<ReturnType<typeof fixture>>, phase
       }
     });
     process.disconnect();`);
-  const child = fork(entry, [paths.source, paths.destination, phase], { stdio: ['ignore', 'pipe', 'pipe', 'ipc'] });
+  const child = fork(entry, [paths.source, paths.destination, phase, ...(installerDirectory ? [installerDirectory] : [])], { stdio: ['ignore', 'pipe', 'pipe', 'ipc'] });
   const exit = once(child, 'exit');
   let output = ''; child.stderr?.on('data', data => { output = (output + data).slice(-4096); });
   const timer = setTimeout(() => child.kill('SIGKILL'), 5000);
@@ -256,6 +257,32 @@ for (const phase of ['staging', 'prepared', 'backed-up', 'activated'] as const) 
     } finally { await rm(paths.root, { recursive: true, force: true }); }
   });
 }
+
+test('an installer directory elsewhere keeps the journal, backups and staging copy out of the folder that holds the app', async () => {
+  const paths = await fixture();
+  try {
+    const applications = join(paths.root, 'Applications'), destination = join(applications, 'Table.app'), installerDirectory = join(paths.root, 'checkout-release');
+    await mkdir(applications); await rename(paths.destination, destination);
+    const inode = (await lstat(destination)).ino, moved = { ...paths, destination };
+    const result = await installBundle(paths.source, destination, async () => {}, { installerDirectory });
+    assert.equal((await lstat(destination)).ino, inode);
+    assert.equal(await readFile(join(destination, 'Contents/app'), 'utf8'), 'new build');
+    assert.equal(dirname(result.backup!), join(await realpath(installerDirectory), 'bundle-backups'));
+    assert.equal(await readFile(join(result.backup!, 'Contents/app'), 'utf8'), 'old build');
+    assert.ok((await readdir(installerDirectory)).some(name => name.endsWith('.sqlite')));
+    assert.deepEqual(await readdir(applications), ['Table.app']);
+
+    await writeFile(join(paths.source, 'Contents/app'), 'next build');
+    const child = await pausedInstaller(moved, 'backed-up', installerDirectory); await child.kill();
+    assert.deepEqual(await readdir(applications), ['Table.app']);
+    assert.equal((await recoverBundle(destination, async () => {})).recovery, undefined, 'the journal is not looked for next to the app');
+    assert.equal((await recoverBundle(destination, async () => {}, { installerDirectory })).recovery, 'restored');
+    assert.equal(await readFile(join(destination, 'Contents/app'), 'utf8'), 'new build');
+    assert.equal((await lstat(destination)).ino, inode);
+    assert.ok(!(await readdir(installerDirectory)).some(name => name.startsWith('.app-update-')));
+    assert.deepEqual((await readdir(applications)).filter(name => !name.endsWith('.sqlite')), ['Table.app']);
+  } finally { await rm(paths.root, { recursive: true, force: true }); }
+});
 
 for (const phase of ['prepared', 'activated'] as const) {
   test(`first installation interrupted when ${phase} is recoverable without an older bundle`, async () => {

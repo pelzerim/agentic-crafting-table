@@ -355,4 +355,9 @@ test('a provider event spent without an alert is not sent again; a new event, a 
   assert.equal(providerAttentionCommand(raised, 'rollout', 'provider:github.rollout', snapshot), undefined);
   assert.equal(providerAttentionCommand(raised, 'rollout', 'provider:github.rollout', { ...snapshot, attentionNote: 'Rollout done' })?.note, 'Rollout done');
   assert.equal(providerAttentionCommand(raised, 'rollout', 'provider:github.rollout', { attentionReason: null, attentionEventId: 'run:active' })?.reason, null);
+  const cancelled = { ...snapshot, attentionNote: 'Rollout cancelled', attentionOutcome: 'neutral' as const };
+  assert.deepEqual(providerAttention(raised, 'rollout', 'provider:github.rollout', cancelled), { type: 'attention.set', id: 'rollout', source: 'provider:github.rollout', reason: 'finished', note: 'Rollout cancelled', outcome: 'neutral', eventId: 'run:passed' });
+  const neutral = { ...raised, attentionNotes: { 'provider:github.rollout': 'Rollout cancelled' }, attentionOutcomes: { 'provider:github.rollout': 'neutral' as const } };
+  assert.equal(providerAttentionCommand(neutral, 'rollout', 'provider:github.rollout', cancelled), undefined, 'an unchanged outcome sends nothing');
+  assert.equal((providerAttention(neutral, 'rollout', 'provider:github.rollout', { ...cancelled, attentionOutcome: 'bad' }) as { outcome?: string })?.outcome, 'bad', 'a changed outcome is sent');
 });

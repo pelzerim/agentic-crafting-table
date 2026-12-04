@@ -5,6 +5,7 @@ import { shortAge } from '../../../src/graph/project-dashboard.ts';
 import type { DashboardBlock, DashboardBlockLayout, DashboardLayout, DashboardPreview, DashboardRow, DashboardSection, DashboardTiers, DashboardTodo, ProjectDashboard } from '../../../src/graph/project-dashboard.ts';
 import { attentionAge, attentionCountText, attentionLabel, attentionTiers, NEEDS_ME } from '../../../src/graph/attention.ts';
 import { TierCounts, TierMark } from './ui/tier-mark.tsx';
+import { AttentionPhrases } from './ui/attention-phrases.tsx';
 import { activityAge } from '../../../src/graph/project-summary.ts';
 import type { PlotColor } from '../../../src/graph/plots.ts';
 import type { ResourcePreview } from '../../../src/resource-plugins/types.ts';
@@ -69,10 +70,10 @@ export const DashboardBody = memo(function DashboardBody({ board, neighborhood, 
   const meta = [activityAge(board.lastActivityAt, now), count(board.items, { singular: 'item', plural: 'items' })].filter(Boolean).join(' · ');
   const icon = (id: string) => { const found = icons.get(id); return <ItemIcon icon={found?.icon} brand={found?.brand} tint={found?.tint} className="dashboard-icon" />; };
   // Marks lead: the tier shape or the working spark, then the title, the reason in words and the age as text.
-  const rowOf = (entry: DashboardRow, kind: 'needs' | 'working') => { const age = kind === 'working' ? entry.at ? shortAge(entry.at, now) : '' : attentionAge(entry.since, now); return <li key={entry.id}><button type="button" className="dashboard-row" data-row={entry.id} data-kind={kind} data-tier={kind === 'needs' ? entry.tier : undefined} data-highlighted={highlighted?.includes(entry.id) || undefined}
+  const rowOf = (entry: DashboardRow, kind: 'needs' | 'working') => { const age = kind === 'working' ? entry.at ? shortAge(entry.at, now) : '' : attentionAge(entry.since, now); return <li key={entry.id}><button type="button" className="dashboard-row" data-row={entry.id} data-kind={kind} data-tier={kind === 'needs' ? entry.tier : undefined} data-outcome={kind === 'needs' ? entry.outcome : undefined} data-highlighted={highlighted?.includes(entry.id) || undefined}
     aria-label={`${entry.title}: ${[kind === 'working' ? entry.detail || 'working' : entry.tier ? attentionLabel(entry.tier, entry.detail) : entry.detail, age].filter(Boolean).join(', ')}`} title={members.has(entry.id) ? undefined : [entry.title, entry.detail].filter(Boolean).join(' — ')} onClick={event => (kind === 'needs' ? actions.go : actions.fly)(entry.id, event.detail)} onDoubleClick={() => actions.web(entry.id)} {...(members.has(entry.id) ? show(entry.id) : {})}>
-    {kind === 'working' ? <StatusGlyph icon="working" tone="mint" /> : entry.tier && <TierMark tier={entry.tier} />}<span className="dashboard-row-title">{entry.title}</span><BadgeChips badges={badges?.get(entry.id)} />
-    <span className="dashboard-row-detail">{entry.detail}{age && <span className="dashboard-row-age">{entry.detail ? ' · ' : ''}{age}</span>}</span>
+    {kind === 'working' ? <StatusGlyph icon="working" tone="mint" /> : entry.tier && <TierMark tier={entry.tier} outcome={entry.outcome} />}<span className="dashboard-row-title">{entry.title}</span><BadgeChips badges={badges?.get(entry.id)} />
+    <span className="dashboard-row-detail">{kind === 'needs' && entry.detail ? <AttentionPhrases details={[entry.detail]} outcomes={[entry.detailOutcome]} /> : entry.detail}{age && <span className="dashboard-row-age">{entry.detail ? ' · ' : ''}{age}</span>}</span>
   </button></li>; };
   const plotRow = (plot: PlotCounts) => <button type="button" className="dashboard-row" data-kind="plot" data-row={plot.id} data-plot-color={plot.color} style={plotStyle(neighborhood, plot.color)} aria-label={plotLabel(plot)} title={plot.name} onClick={() => actions.plot(plot.id)}>
     <PixelGlyph name="sprout" className="dashboard-icon dashboard-plot-glyph" /><span className="dashboard-row-title">{plot.name}</span><PlotTally plot={plot} />
@@ -107,7 +108,7 @@ export const DashboardBody = memo(function DashboardBody({ board, neighborhood, 
         <span>{meta}</span>
       </p>
       {board.blocks && <p className="dashboard-chips" role="group" aria-label="Plots">{board.blocks.filter(block => block.plot).map(block => <button type="button" key={block.id} className="dashboard-chip" data-chip={block.id} data-plot-color={block.color} style={plotStyle(neighborhood, block.color)} aria-label={plotLabel(blockCounts(block))} title={block.name} onClick={() => actions.plot(block.id)}>
-        <PixelGlyph name="sprout" className="dashboard-plot-glyph" />{shortName(block.name)}{block.needs > 0 ? <b data-tone="needs" data-tier={topTier(block.tiers)}><TierMark tier={topTier(block.tiers)!} />{block.tiers.asking + block.tiers.turn || ''}</b> : block.active > 0 ? <b data-tone="working"><StatusGlyph icon="working" tone="mint" />{block.active}</b> : null}
+        <PixelGlyph name="sprout" className="dashboard-plot-glyph" />{shortName(block.name)}{block.needs > 0 ? <b data-tone="needs" data-tier={topTier(block.tiers)} data-outcome={block.tiers.outcomes[topTier(block.tiers)!]}><TierMark tier={topTier(block.tiers)!} outcome={block.tiers.outcomes[topTier(block.tiers)!]} />{block.tiers.asking + block.tiers.turn || ''}</b> : block.active > 0 ? <b data-tone="working"><StatusGlyph icon="working" tone="mint" />{block.active}</b> : null}
       </button>)}</p>}
       {pipeline ? <p className="dashboard-summary">{count(pipeline.total, pipeline.name)}<Strip section={pipeline} actions={actions} show={show} />{ready > 0 && <span data-tone="green">{ready} ready</span>}{failing > 0 && <span data-tone="red">{failing} failing</span>}</p>
         : tally ? <p className="dashboard-summary">{count(tally.total, tally.name)}</p> : null}
@@ -184,7 +185,7 @@ function PreviewCard({ at, id, actions, icon, now }: { at: PreviewAt; id: string
     {(data.subtitle || detail?.byline) && <p className="dashboard-preview-sub">{[data.subtitle ?? data.typeName, detail?.byline].filter(Boolean).join(' · ')}</p>}
     {data.status && <p className="dashboard-preview-status" data-tone={data.status.tone}><StatusGlyph icon={data.status.icon} tone={data.status.tone} />{data.status.label}</p>}
     {data.blockedBy.length > 0 && <p className="dashboard-preview-blocked"><i aria-hidden="true" />Blocked by {data.blockedBy.join(', ')}</p>}
-    {data.attention.length > 0 && <p className="dashboard-preview-attention" data-tier={data.tier}>{data.tier && <TierMark tier={data.tier} />}{data.attention.join(' · ')}</p>}
+    {data.attention.length > 0 && <p className="dashboard-preview-attention" data-tier={data.tier}>{data.tier && <TierMark tier={data.tier} outcome={data.outcome} />}<span><AttentionPhrases details={data.attention} outcomes={data.attentionOutcomes} /></span></p>}
     <dl>
       {detail?.facts.map(fact => <div key={fact.label} data-tone={fact.tone}><dt>{fact.label}</dt><dd>{fact.value}</dd></div>)}
       {data.cues.map(cue => <div key={cue.id} data-tone={cue.tone}><dt>{capital(cue.id.replace(/-/g, ' '))}</dt><dd>{cue.label}</dd></div>)}

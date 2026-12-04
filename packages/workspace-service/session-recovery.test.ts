@@ -136,7 +136,7 @@ test('natural exits need viewing, explicit stops do not announce success, and fa
     assert.equal(state.nodes.find(node => node.id === 'item-0')!.attentionSources?.completion, 'finished');
     assert.equal(state.nodes.find(node => node.id === 'item-1')!.attentionSources?.completion, undefined);
     assert.equal(state.nodes.find(node => node.id === 'item-2')!.attention, 'error');
-    assert.deepEqual(attentionItems(state.nodes).map(item => [item.node.id, item.notes]), [['item-2', ['Terminal exited with an error']], ['item-0', ['Terminal finished']]]);
+    assert.deepEqual(attentionItems(state.nodes).map(item => [item.node.id, item.notes, item.outcome]), [['item-2', ['Terminal exited with an error'], 'bad'], ['item-0', ['Terminal finished'], 'good']]);
     assert.equal(state.nodes.find(node => node.id === 'item-2')!.attentionSources?.completion, undefined);
     state = await f.control.apply({ type: 'attention.acknowledge', ...attentionReceipt(state.nodes, 'item-0') }, state.revision);
     assert.deepEqual(attentionItems(state.nodes).map(item => item.node.id), ['item-2']);
@@ -362,5 +362,15 @@ test('an agent that quit on a Ctrl+C is reported for resuming while its item hol
     assert.deepEqual(reported, [], 'a plain exit, a shell and an old process of the item are not resumed');
     await update({ id: 'agent-session', nodeId: 'agent', state: 'exited', exitCode: 0, quitOnCtrlC: true });
     assert.deepEqual(reported, [['agent', 'agent-session']]);
+  } finally { await f.close(); }
+});
+
+test('a finished review is ready, not good: its findings are not read yet', async () => {
+  const f = await fixture(1), coordinator = f.coordinator(), update = (session: unknown) => (coordinator as unknown as { updateSession(session: unknown): Promise<boolean> }).updateSession(session);
+  try {
+    await f.control.apply({ type: 'item.create', id: 'review', position: { x: 900, y: 0 }, resource: { id: 'review-resource', pluginId: 'code.review', schemaVersion: 1, title: 'Review', data: { provider: 'claude', model: 'opus', sessionId: 'review-session', sourcePrId: 'pr', baseSha: 'b'.repeat(40), headSha: 'a'.repeat(40), launchMode: 'review' } } }, (await f.control.read()).revision);
+    await update({ id: 'review-session', nodeId: 'review', state: 'exited', exitCode: 0 });
+    const item = attentionItems((await f.control.read()).nodes).find(entry => entry.node.id === 'review');
+    assert.deepEqual([item?.notes, item?.outcome], [['Review ready'], 'neutral']);
   } finally { await f.close(); }
 });
