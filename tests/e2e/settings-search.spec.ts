@@ -67,3 +67,46 @@ test('settings search finds a setting by its words and opens it, also inside a c
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
 });
+
+test('settings search keeps the selected result in view and under the keyboard, and opens the right one of two equal rows', async ({ visual: { page } }) => {
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Settings' }), field = dialog.getByRole('combobox', { name: 'Search settings' });
+  const options = dialog.getByRole('listbox', { name: 'Matching settings' }).getByRole('option'), selected = dialog.locator('.settings-search-results [aria-selected=true]');
+  await expect(field).toBeFocused();
+
+  // Results that appear or scroll under a resting pointer do not take the selection; moving the pointer does.
+  const sidebar = (await dialog.locator('.settings-sidebar').boundingBox())!;
+  await page.mouse.move(sidebar.x + 80, sidebar.y + 200);
+  await field.fill('map');
+  await expect(options.nth(12)).toBeAttached();
+  await page.waitForTimeout(300); // Chromium sends the resting pointer's events a moment after the layout changes.
+  await expect(options.first()).toHaveAttribute('aria-selected', 'true');
+  for (let index = 1; index <= 12; index++) {
+    await page.keyboard.press('ArrowDown'); await page.waitForTimeout(50);
+    await expect(options.nth(index)).toHaveAttribute('aria-selected', 'true');
+  }
+  await page.mouse.move(sidebar.x + 84, sidebar.y + 204);
+  await expect(options.nth(12)).toHaveAttribute('aria-selected', 'false');
+  await page.mouse.move(2, 2);
+
+  // The field stays above the list and never covers the selected result, also after wrapping around.
+  await field.fill(''); await field.fill('map');
+  const covered = () => selected.evaluate(option => document.querySelector('.settings-search')!.getBoundingClientRect().bottom - option.getBoundingClientRect().top);
+  const count = await options.count();
+  await page.keyboard.press('ArrowUp'); await expect(options.last()).toHaveAttribute('aria-selected', 'true');
+  for (let index = count - 2; index >= 0; index--) { await page.keyboard.press('ArrowUp'); expect(await covered()).toBeLessThanOrEqual(0); }
+  await page.keyboard.press('ArrowUp'); await page.keyboard.press('ArrowDown');
+  await expect(options.first()).toHaveAttribute('aria-selected', 'true'); expect(await covered()).toBeLessThanOrEqual(0);
+
+  // Keys that belong to an input method neither open a result nor clear the field.
+  await field.fill('snap to grid');
+  for (const key of ['Enter', 'Escape']) await field.evaluate((input, key) => { input.dispatchEvent(new KeyboardEvent('keydown', { key, isComposing: true, bubbles: true, cancelable: true })); }, key);
+  await expect(field).toHaveValue('snap to grid'); await expect(dialog).toBeVisible();
+
+  // Two rows with the same name in the same section, such as two agents with one title: each result opens its own.
+  await field.fill('');
+  await dialog.locator('.setting-row').filter({ hasText: 'Snap to grid' }).first().evaluate(row => { const copy = row.cloneNode(true) as HTMLElement; copy.dataset.copy = ''; row.after(copy); });
+  await field.fill('snap to grid');
+  await options.filter({ hasText: 'Snap to grid' }).nth(1).click();
+  await expect(dialog.locator('[data-search-hit]')).toHaveAttribute('data-copy', '');
+});

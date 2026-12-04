@@ -94,6 +94,8 @@
   flex: none;
   overflow: auto;
   padding: 10px 10px 10px 0;
+  /* Rows scrolled into view stop below the find field (SETTINGS-SEARCH). */
+  scroll-padding-top: 52px;
   border-right: 1px solid var(--act-line);
   background: var(--act-surface);
 }

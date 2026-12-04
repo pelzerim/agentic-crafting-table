@@ -8,6 +8,7 @@ export interface SettingsSearchHandle { focus(): void }
 /**
  * The find field above the Settings tree (SETTINGS-SEARCH). While it holds text, its results
  * take the tree's place; arrows and Enter or a click open the setting, and Escape clears it.
+ * Only a moving pointer selects: results also appear and scroll under one that rests.
  */
 export const SettingsSearch = forwardRef<SettingsSearchHandle, { root: RefObject<HTMLElement | null>; reveal(hit: SettingsTarget): void; children: ReactNode }>(function SettingsSearch({ root, reveal, children }, handle) {
   const input = useRef<HTMLInputElement>(null), list = useId();
@@ -22,6 +23,8 @@ export const SettingsSearch = forwardRef<SettingsSearchHandle, { root: RefObject
         aria-expanded={typed} aria-controls={list} aria-autocomplete="list" aria-activedescendant={typed && hits[active] ? `${list}-${active}` : undefined}
         value={query} onChange={event => { setQuery(event.target.value); setActive(0); }}
         onKeyDown={event => {
+          // An input method is still composing: its Enter and Escape are not for Settings.
+          if (event.nativeEvent.isComposing) { event.stopPropagation(); return; }
           if (event.key === 'Escape' && query) { event.preventDefault(); event.stopPropagation(); setQuery(''); setActive(0); }
           else if (event.key === 'Enter') { event.preventDefault(); choose(hits[active]); }
           else if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && hits.length) {
@@ -33,7 +36,7 @@ export const SettingsSearch = forwardRef<SettingsSearchHandle, { root: RefObject
     <div hidden={typed}>{children}</div>
     {typed && (hits.length ? <ul id={list} className="settings-search-results" role="listbox" aria-label="Matching settings">
       {hits.map((hit, index) => <li key={`${hit.page}\n${hit.where}\n${hit.label}\n${index}`} id={`${list}-${index}`} role="option" aria-selected={index === active}
-        onPointerDown={event => event.preventDefault()} onPointerEnter={() => setActive(index)} onClick={() => choose(hit)}>
+        onPointerDown={event => event.preventDefault()} onPointerMove={() => setActive(index)} onClick={() => choose(hit)}>
         <strong>{hit.label}</strong><span>{hit.where}</span></li>)}
     </ul> : <p id={list} className="settings-search-empty" role="status">No setting matches “{query.trim()}”.</p>)}
   </nav>;

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { matchSettings } from './settings-search.ts';
+import { matchSettings, numberRepeats } from './settings-search.ts';
 
 const targets = [
   { page: 'Map', label: 'Map', where: 'Page', text: 'How projects look and behave on the map.' },
@@ -30,4 +30,9 @@ test('label prefixes rank first, then label words, then labels, then place and d
   assert.deepEqual(labels('padding'), ['Neighborhood padding']);
   assert.deepEqual(labels('awake'), ['Keep screen awake']);
   assert.deepEqual(labels('a'), ['Appearance', 'Keep screen awake', 'Map', 'Neighborhood padding', 'Snap to grid', 'Remote Control']);
+});
+
+test('equal names in one place are told apart, and the first keeps its plain identity', () => {
+  const agent = { page: 'Secrets', label: 'Claude', where: 'Secrets › Agents' }, elsewhere = { ...agent, where: 'Secrets › Requests' };
+  assert.deepEqual(numberRepeats([agent, elsewhere, agent, agent]), [agent, elsewhere, { ...agent, repeat: 1 }, { ...agent, repeat: 2 }]);
 });

@@ -4924,7 +4924,10 @@ move, Enter or a click opens its page and, when needed, its Advanced settings, s
 to the setting, marks it for a moment and focuses its first control; a page result
 focuses its tree entry. No match says so. Escape clears the field first and closes the
 dialog only when it is empty. Searching never changes a setting or a draft. Rows that
-appear only under another setting's current value are found while they are shown.
+appear only under another setting's current value are found while they are shown. The
+field never covers the selected result or tree entry. A pointer selects a result only
+when it moves, keys that belong to an input method are left to it, and rows that share a
+name and place each open their own.
 
 ## 6. Resource behavior and provider workflows
 

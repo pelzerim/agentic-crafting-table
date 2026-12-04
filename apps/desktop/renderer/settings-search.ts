@@ -8,6 +8,8 @@ export interface SettingsTarget {
   where: string;
   /** The row description or page purpose; searched, not shown. */
   text?: string;
+  /** Which one of several equal names in one place, such as two agents with the same title; the first has none. */
+  repeat?: number;
 }
 
 export interface IndexedSetting extends SettingsTarget { element?: HTMLElement }
@@ -46,11 +48,21 @@ const MOUNTED_WITH_PAGE: readonly SettingsTarget[] = [
   { page: 'Data & diagnostics', label: 'Terminal recordings', where: 'Data & diagnostics', text: 'Complete history, database size and disk space.' },
   { page: 'Data & diagnostics', label: 'Archived items, to-dos, sessions and recordings', where: 'Data & diagnostics › Archive', text: 'Open archive to restore or permanently delete them.' },
 ];
-const same = (a: SettingsTarget, b: SettingsTarget) => a.page === b.page && a.label === b.label && a.where === b.where;
+const same = (a: SettingsTarget, b: SettingsTarget) => a.page === b.page && a.label === b.label && a.where === b.where && a.repeat === b.repeat;
+
+/** Numbers targets that share page, place and label, so each result finds its own row again. */
+export function numberRepeats<T extends SettingsTarget>(targets: readonly T[]): T[] {
+  const seen = new Map<string, number>();
+  return targets.map(target => {
+    const key = JSON.stringify([target.page, target.where, target.label]), repeat = seen.get(key) ?? 0;
+    seen.set(key, repeat + 1);
+    return repeat ? { ...target, repeat } : target;
+  });
+}
 
 /** Every page, section, provider and row the Settings dialog holds, in tree order. Hidden pages are in the document too. */
 export function indexSettings(root: ParentNode): IndexedSetting[] {
-  const found = [...root.querySelectorAll<HTMLElement>('[data-settings-section]')].flatMap((page): IndexedSetting[] => {
+  const found = numberRepeats([...root.querySelectorAll<HTMLElement>('[data-settings-section]')].flatMap((page): IndexedSetting[] => {
     const id = page.dataset.settingsSection!, header = page.querySelector('.settings-page-header');
     const title = text(header?.querySelector('h3')) || id, crumb = text(header?.querySelector('small'));
     const place = crumb ? `${crumb} › ${title}` : title;
@@ -64,7 +76,7 @@ export function indexSettings(root: ParentNode): IndexedSetting[] {
       return add(label, where, element.querySelector('.setting-row-description'));
     });
     return [{ page: id, label: title, where: crumb || 'Page', text: text(header?.querySelector('.settings-page-description')), element: page }, ...parts];
-  });
+  }));
   return [...found, ...MOUNTED_WITH_PAGE.filter(target => !found.some(entry => same(entry, target)))];
 }
 
