@@ -30,6 +30,7 @@ export const WORKSPACE_SHORTCUTS = [
   { id: 'map.coffee', label: 'Give a working agent a coffee', key: 'click', display: 'Ctrl+Alt+click', ctrl: true, alt: true, pointer: true, group: 'Map' },
   { id: 'rollout.jobsRail', label: 'Fold the rollout jobs rail', key: '[', group: 'Views' },
   { id: 'view.closeSeen', label: 'Close and mark seen', key: 'e', meta: true, display: '⌘E', group: 'Views' },
+  { id: 'view.close', label: 'Close the view, also from a terminal', key: 'Escape', shift: true, display: '⇧esc', group: 'Views' },
   { id: 'terminal.find', label: 'Find in terminal', key: 'f', primary: true, group: 'Views' },
   { id: 'settings.open', label: 'Settings', key: ',', group: 'App' },
   { id: 'command.menu', label: 'Command menu', key: 'k', meta: true, display: '⌘K', group: 'App' },
@@ -39,8 +40,9 @@ export const WORKSPACE_SHORTCUTS = [
 export type ShortcutId = typeof WORKSPACE_SHORTCUTS[number]['id'];
 type KeyGesture = Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey' | 'repeat' | 'isComposing' | 'defaultPrevented'>;
 
-/** Keys like `?` and `+` need Shift on many layouts, so Shift only counts for letters. */
+/** Keys like `?` and `+` need Shift on many layouts, so Shift only counts for letters and Escape. */
 const letter = (key: string) => /^[a-z]$/.test(key);
+const shiftCounts = (key: string) => letter(key) || key === 'Escape';
 
 export function matchWorkspaceShortcut(event: KeyGesture, mac = isMac()): ShortcutId | undefined {
   if (event.defaultPrevented || event.repeat || event.isComposing) return;
@@ -48,7 +50,7 @@ export function matchWorkspaceShortcut(event: KeyGesture, mac = isMac()): Shortc
   return WORKSPACE_SHORTCUTS.find((binding: ShortcutBinding) => !binding.pointer && (binding.key === key || binding.aliases?.includes(key))
     && (!binding.platform || (binding.platform === 'mac') === mac)
     && Boolean(binding.ctrl || (binding.primary && !mac)) === event.ctrlKey && Boolean(binding.meta || (binding.primary && mac)) === event.metaKey
-    && Boolean(binding.alt) === event.altKey && (!letter(binding.key) || Boolean(binding.shift) === event.shiftKey))?.id;
+    && Boolean(binding.alt) === event.altKey && (!shiftCounts(binding.key) || Boolean(binding.shift) === event.shiftKey))?.id;
 }
 
 /** The key as a keycap shows it: letters upper case, named keys by their display name. */

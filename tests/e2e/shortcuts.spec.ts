@@ -57,6 +57,23 @@ test('workspace shortcuts leave text editing, dialogs, menus and native terminal
   await expect(page.locator('.xterm-helper-textarea')).toBeFocused();
 });
 
+test('Shift+Escape closes an open view from inside its terminal and leaves the session running; Escape stays with the terminal', async ({ visual: { page } }) => {
+  const map = page.locator('.map-area'), input = page.locator('.xterm-helper-textarea');
+  await openTerminal(page);
+  const id = (await page.locator('.terminal-surface').getAttribute('data-terminal-id'))!;
+  await expect(page.locator('.native-terminal')).toHaveAttribute('data-session-state', 'running');
+  await input.focus(); await page.keyboard.press('Escape');
+  await expect(map).toHaveAttribute('data-focus', /.+/); await expect(input).toBeFocused();
+  await page.keyboard.press('Meta+f');
+  const find = page.getByRole('search', { name: 'Find in terminal' });
+  await expect(find).toBeVisible(); await page.keyboard.press('Shift+Escape');
+  await expect(find).toHaveCount(0); await expect(map).toHaveAttribute('data-focus', /.+/);
+  await input.focus(); await page.keyboard.press('Shift+Escape');
+  await expect(map).not.toHaveAttribute('data-focus', /.+/);
+  const session = (await page.evaluate(() => window.craftingTable.sessionsList('all'))).find(session => session.id === id);
+  expect(session?.state).toBe('running');
+});
+
 test('number keys drive the hotbar, letters open Needs me, Undermap and Settings, ? lists every key', async ({ visual: { page } }) => {
   const overlay = page.getByRole('form', { name: 'To-dos' }), inbox = page.locator('.github-inbox');
   await page.keyboard.press('2'); await expect(overlay).toHaveAttribute('data-open', 'true');

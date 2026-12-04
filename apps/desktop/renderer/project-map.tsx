@@ -764,6 +764,8 @@ function MapCanvas(props: ProjectMapProps) {
       // Capture phase, so ⌘E also works while a terminal has focus; keys meant for another panel are left alone.
       const inView = event.target === document.body || (event.target as HTMLElement).closest(`[data-expanded-item-id="${CSS.escape(focus ?? '')}"]`);
       if (focus && needsMe.has(focus) && props.onMarkSeen && matchWorkspaceShortcut(event) === 'view.closeSeen' && inView && !shortcutsPaused() && !document.querySelector('[role="menu"]')) { event.preventDefault(); event.stopImmediatePropagation(); props.onMarkSeen(focus); back(); return; }
+      // A terminal keeps plain Escape (it interrupts an agent); Shift+Escape leaves the view and the session running.
+      if (focus && matchWorkspaceShortcut(event) === 'view.close' && inView && (event.target as HTMLElement).closest('.terminal-surface') && !(event.target as HTMLElement).closest('[data-owns-escape]') && !shortcutsPaused() && !document.querySelector('[role="menu"]')) { event.preventDefault(); event.stopImmediatePropagation(); back(); return; }
       if (event.key === 'Escape' && !(event.target as HTMLElement).closest('.terminal-surface,input,textarea,select,[data-owns-escape]') && !document.querySelector('[role="menu"],.inline-editor,.attention-list')) back();
     };
     window.addEventListener('keydown', onKey, true);
