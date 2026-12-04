@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, readdir, writeFile, rm, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, writeFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -77,6 +77,20 @@ async function remoteFixture(prefix: string) {
   return { root, source, data, git, base, pull, fetch, cache, inPack };
 }
 const listFiles = async (directory: string): Promise<string[]> => (await Promise.all((await readdir(directory, { withFileTypes: true })).map(entry => entry.isDirectory() ? listFiles(join(directory, entry.name)) : [join(directory, entry.name)]))).flat();
+
+test("Git attributes of the user's machine cannot hide text changes from the captured diff", async () => {
+  const f = await remoteFixture('act-comparison-attributes-'), config = join(f.root, 'config'), previous = process.env.XDG_CONFIG_HOME;
+  try {
+    const headSha = await f.pull(1, 'file-3.txt');
+    await mkdir(join(config, 'git'), { recursive: true }); await writeFile(join(config, 'git', 'attributes'), '*.txt -diff\n'); process.env.XDG_CONFIG_HOME = config;
+    assert.match(f.git('diff', f.base, headSha, '--'), /Binary files/, 'the attributes file applies to ordinary git');
+    const comparison = await captureGitComparison(f.data, randomUUID(), { repository: 'fixture/repo', number: 1, baseTipSha: f.base, headSha }, f.fetch(), new AbortController().signal);
+    assert.match(comparison.diff, /^\+pull 1$/m); assert.doesNotMatch(comparison.diff, /Binary files/);
+  } finally {
+    if (previous === undefined) delete process.env.XDG_CONFIG_HOME; else process.env.XDG_CONFIG_HOME = previous;
+    await rm(f.root, { recursive: true, force: true });
+  }
+});
 
 test('a shared repository cache makes later captures incremental with results identical to the source repository and isolated working copies', async () => {
   const f = await remoteFixture('act-comparison-cache-'), signal = new AbortController().signal;

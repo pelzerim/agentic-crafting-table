@@ -43,7 +43,7 @@ async function locked<T>(file: string, signal: AbortSignal, work: () => Promise<
   return run;
 }
 
-/** No caller working tree, repository config, hooks, filters, credentials or
+/** No caller working tree, repository config, Git attributes, hooks, filters, credentials or
  * executable PR content are reused. A bounded complete git diff is mandatory;
  * REST patches may be missing/truncated and are never substituted. A binary file
  * is named with its blob ids, without its data, so images do not use up the limit.
@@ -70,11 +70,11 @@ export async function captureGitComparison(directory: string, requestId: string,
   } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
   signal.throwIfAborted(); await mkdir(folder, { recursive: true, mode: 0o700 }); await mkdir(cacheParent, { recursive: true, mode: 0o700 });
   const environment: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
-  Object.assign(environment, { PATH: await sessionPath(), GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: devNull, GIT_TERMINAL_PROMPT: '0', GIT_LFS_SKIP_SMUDGE: '1' });
+  Object.assign(environment, { PATH: await sessionPath(), GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: devNull, GIT_ATTR_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0', GIT_LFS_SKIP_SMUDGE: '1' });
   const runner = (directory: string, base: NodeJS.ProcessEnv, flags: string[]): GitCommand => async (args, extra = {}) => {
     signal.throwIfAborted();
     try {
-      return (await promisify(execFile)('git', ['-c', `core.hooksPath=${devNull}`, '-c', 'core.autocrlf=false', '-c', 'protocol.allow=never', '-c', 'protocol.https.allow=always', '-c', 'credential.helper=', ...flags, ...args],
+      return (await promisify(execFile)('git', ['-c', `core.hooksPath=${devNull}`, '-c', `core.attributesFile=${devNull}`, '-c', 'core.autocrlf=false', '-c', 'protocol.allow=never', '-c', 'protocol.https.allow=always', '-c', 'credential.helper=', ...flags, ...args],
         { cwd: directory, env: { ...environment, ...base, ...extra }, signal, timeout: 120_000, maxBuffer: MAX_DIFF + 64 * 1024 })).stdout;
     } catch (error) {
       signal.throwIfAborted();
