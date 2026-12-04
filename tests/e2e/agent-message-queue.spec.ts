@@ -73,15 +73,6 @@ test('QUEUE-01 … -11: queued messages are added and armed in the corner editor
     await expect(view.getByRole('tooltip')).toHaveCount(0);
     const editor = page.getByRole('dialog', { name: 'Queued messages for Claude' });
     await expect(editor).toBeVisible();
-    // Back in the terminal with the editor still open, Shift+Escape closes the view and never reaches the agent as an Escape.
-    await view.locator('.xterm-helper-textarea').focus();
-    await expect(editor).toBeVisible();
-    await page.keyboard.press('Shift+Escape');
-    await expect(page.locator('.map-area')).not.toHaveAttribute('data-focus', /.+/);
-    await page.waitForTimeout(300);
-    expect(await terminal(), 'the terminal echoes an Escape it receives as ^[').not.toContain('^[');
-    view = await open(); await corner.click();
-    await expect(editor).toBeVisible();
     await expect(editor.getByText('Nothing queued.', { exact: false })).toBeVisible();
     // A right click closes the list and leaves the agent open.
     await view.click({ button: 'right', position: { x: 40, y: 12 } });

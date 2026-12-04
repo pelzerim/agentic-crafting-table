@@ -723,6 +723,7 @@ does Close and mark seen (STATE-02) while the open item is in Needs me, also fro
 **Shift+Escape** closes the open view from inside its terminal and leaves the session running; plain
 Escape there still goes to the program, where it interrupts an agent. Terminal find keeps both for itself.
 A list open beside the terminal (queued messages, subagents) does not hold Shift+Escape back while the terminal has focus.
+Held down, the press that closed the view or the find bar does nothing more until the key is released.
 
 Pressing **M** (a workspace shortcut, ignored in text fields, terminals and dialogs)
 or the Atlas's expand corner unfolds it into the **map overview**: the same

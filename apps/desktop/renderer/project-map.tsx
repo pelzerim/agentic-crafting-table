@@ -83,6 +83,7 @@ import type { MapCorner } from '../../../packages/core/settings.ts';
 import type { AtlasItemEntry, AtlasProjectEntry } from './atlas.tsx';
 import { needsMeIds } from '../../../src/graph/atlas.ts';
 import { matchWorkspaceShortcut, OPEN_ALONGSIDE, shortcutKey, shortcutsPaused, useWorkspaceShortcuts } from './shortcuts.ts';
+import { holdEscape } from './held-escape.ts';
 import { DEFAULT_MAP_DASHBOARDS, dashboardArea, dashboardLayout, dashboardPreview, dashboardsShown, projectDashboard } from '../../../src/graph/project-dashboard.ts';
 import type { DashboardLayout, DashboardTodo, MapDashboards, ProjectDashboard } from '../../../src/graph/project-dashboard.ts';
 import type { ScreenRect } from '../../../src/graph/label-placement.ts';
@@ -766,7 +767,7 @@ function MapCanvas(props: ProjectMapProps) {
       if (focus && needsMe.has(focus) && props.onMarkSeen && matchWorkspaceShortcut(event) === 'view.closeSeen' && inView && !shortcutsPaused() && !document.querySelector('[role="menu"]')) { event.preventDefault(); event.stopImmediatePropagation(); props.onMarkSeen(focus); back(); return; }
       // A terminal keeps plain Escape (it interrupts an agent); Shift+Escape leaves the view and the session running.
       // A list open beside the terminal does not pause it: declined, the key would reach the agent as an Escape.
-      if (focus && matchWorkspaceShortcut(event) === 'view.close' && inView && (event.target as HTMLElement).closest('.terminal-surface') && !(event.target as HTMLElement).closest('[data-owns-escape]')) { event.preventDefault(); event.stopImmediatePropagation(); back(); return; }
+      if (focus && matchWorkspaceShortcut(event) === 'view.close' && inView && (event.target as HTMLElement).closest('.terminal-surface') && !(event.target as HTMLElement).closest('[data-owns-escape]')) { event.preventDefault(); event.stopImmediatePropagation(); holdEscape(); back(); return; }
       if (event.key === 'Escape' && !(event.target as HTMLElement).closest('.terminal-surface,input,textarea,select,[data-owns-escape]') && !document.querySelector('[role="menu"],.inline-editor,.attention-list')) back();
     };
     window.addEventListener('keydown', onKey, true);
