@@ -20,6 +20,9 @@
   padding:0;background:var(--act-blue-surface)
 }
 .map-card.expanded:has(> .card-detail .rollout-detail.rv)>.card-heading{padding:12px 16px 10px;background:var(--act-info-bg);border-bottom-color:var(--act-info-line)}
+/* The frame has no padding of its own here, so the project row brings its own and shares the bar's band. */
+.map-card.expanded:has(> .card-detail .rollout-detail.rv)>.item-location{margin:0;padding:10px 16px 0;background:var(--act-info-bg)}
+.map-card.expanded:has(> .card-detail .rollout-detail.rv)>.item-location+.card-heading{padding-top:6px}
 .map-card.expanded:has(> .card-detail .rollout-detail.rv)>.card-detail{padding-top:0}
 .resource-detail:has(> .rollout-detail.rv){padding:0;overflow:hidden}
 .rollout-detail.rv *{box-sizing:border-box}.rollout-detail.rv [hidden]{display:none!important}

@@ -5,6 +5,9 @@ their pull request and author.
 
 ## Unreleased
 
+### Rollouts
+- **Rollout view**: the project and plot row above the title is no longer cut off at the top of the frame, and has the same blue band as the title. (#51, @pmallol)
+
 ## 0.28.0 — 2026-12-02
 
 ### Rollouts

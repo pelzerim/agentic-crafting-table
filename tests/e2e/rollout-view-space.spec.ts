@@ -43,6 +43,28 @@ async function setup() {
   return { h, providers, page, view, detail, open, rail, feed, strip, fold, unfold, saved };
 }
 
+test('the project row of a rollout view sits whole inside its frame, in the band of the frame bar', async () => {
+  const { h, page, view, open } = await setup();
+  try {
+    await open();
+    const place = view.getByRole('navigation', { name: 'Item location', exact: true }), heading = view.locator('.card-heading');
+    await expect(place.getByRole('button', { name: /^Go to project / })).toBeVisible();
+    for (const colorScheme of ['light', 'dark'] as const) {
+      await page.evaluate(async value => {
+        const settings = await window.craftingTable.settingsRead();
+        await window.craftingTable.settingsWrite({ expectedRevision: settings.revision, value: { ...settings.value, appearance: value } });
+      }, colorScheme);
+      await expect(page.locator('html')).toHaveAttribute('data-theme', colorScheme);
+      await page.screenshot({ path: `test-results/pr/rollout-location-${colorScheme}.png` });
+    }
+    const frame = (await view.boundingBox())!, label = (await place.getByRole('button').first().boundingBox())!, icon = (await heading.locator('.item-glyph').first().boundingBox())!;
+    expect(label.y - frame.y).toBeGreaterThanOrEqual(8);
+    expect(Math.abs(label.x - icon.x)).toBeLessThanOrEqual(1);
+    const band = (locator: Locator) => locator.evaluate(element => getComputedStyle(element).backgroundColor);
+    expect(await band(place)).toBe(await band(heading));
+  } finally { await h.close(); }
+});
+
 test('the rollout view runs flush in the blue of its frame, and its jobs rail folds to a status strip', async () => {
   test.setTimeout(150_000);
   const { h, providers, page, view, detail, open, rail, feed, strip, fold, unfold, saved } = await setup();
