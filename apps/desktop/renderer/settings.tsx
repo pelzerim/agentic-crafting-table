@@ -31,7 +31,12 @@ import { MenuOrderSettings } from './menu-order-settings.tsx';
 import type { PluginDescription } from '../../../src/resource-plugins/describe.client.ts';
 import { ProviderSettings } from './provider-settings.tsx';
 import { itemViewProfiles } from '../../../packages/core/item-views.ts';
-import { SettingsTree } from './settings-tree.tsx';
+import { SettingsTree, settingsEntryId } from './settings-tree.tsx';
+import { SettingsSearch } from './settings-search-field.tsx';
+import type { SettingsSearchHandle } from './settings-search-field.tsx';
+import { findSetting } from './settings-search.ts';
+import type { SettingsTarget } from './settings-search.ts';
+import { isFindKey } from './terminal-keys.ts';
 import { draftChanges } from './settings-changes.ts';
 import { ItemViewSettings } from './item-view-settings.tsx';
 import { pluginSettingsPages } from './plugin-settings.tsx';
@@ -195,6 +200,26 @@ export function Settings({ startGuide, close, providers, plugins, openArchive, c
   const label = (id: string) => profiles.find(profile => profile.key === id)?.name ?? id;
   const named = (ids: string[]) => [...new Set(ids.filter(Boolean))].map(label).join(', ');
   const marked = (id: string) => invalid.includes(id) ? 'invalid' as const : changes.includes(id) ? 'dirty' as const : undefined;
+  const search = useRef<SettingsSearchHandle>(null), [hit, setHit] = useState<{ target: SettingsTarget }>();
+  const revealHit = (target: SettingsTarget) => {
+    selectSection(target.page);
+    if (content.current && findSetting(content.current, target)?.closest('[data-advanced]')) openAdvanced(target.page);
+    setHit({ target });
+  };
+  // While settings load only the header can take focus; the find field takes it over once it is there.
+  const loaded = Boolean(saved);
+  useEffect(() => { if (loaded && document.activeElement?.closest('.settings-editor .floating-panel-header, .settings-editor .editor-heading')) search.current?.focus(); }, [loaded]);
+  // Runs after the page is shown, so sections that mount with their page are there too.
+  useEffect(() => {
+    const element = hit && content.current && findSetting(content.current, hit.target);
+    if (!element) return;
+    if (element.matches('[data-settings-section]')) { document.getElementById(settingsEntryId(hit.target.page))?.focus(); return; }
+    element.dataset.searchHit = ''; element.scrollIntoView({ block: element.matches('.settings-section') ? 'start' : 'center' });
+    // The Reset button of a changed setting comes before its control; focusing it would let Space or Enter undo the change.
+    element.querySelector<HTMLElement>(':is(input, select, textarea, button):not(:disabled, .setting-row-meta *)')?.focus({ preventScroll: true });
+    const clear = () => { delete element.dataset.searchHit; }, timer = setTimeout(clear, 2400);
+    return () => { clearTimeout(timer); clear(); };
+  }, [hit]);
   const tree = entries.map(entry => ({ ...entry, marker: marked(entry.id) ?? (entry.children && !expanded.has(entry.id) ? entry.children.map(child => marked(child.id)).find(Boolean) : undefined), children: entry.children?.map(child => ({ ...child, marker: marked(child.id) })) }));
   return <form onInvalid={event => {
     const field = event.target as HTMLInputElement, pane = field.closest<HTMLElement>('[data-settings-section]');
@@ -204,7 +229,10 @@ export function Settings({ startGuide, close, providers, plugins, openArchive, c
       event.preventDefault();
       if (!invalidField.current && pane) { invalidField.current = field; selectSection(pane.dataset.settingsSection!); }
     }
-  }} className="inline-editor floating-panel settings-editor" role="dialog" aria-modal="true" aria-label="Settings" ref={panel} data-dragging={dragging} style={{ left: position.x, top: position.y }} onKeyDown={overlayKeys} onSubmit={async event => {
+  }} className="inline-editor floating-panel settings-editor" role="dialog" aria-modal="true" aria-label="Settings" ref={panel} data-dragging={dragging} style={{ left: position.x, top: position.y }} onKeyDown={event => {
+    if (isFindKey(event, true)) { event.preventDefault(); search.current?.focus(); return; }
+    overlayKeys(event);
+  }} onSubmit={async event => {
     event.preventDefault(); if (!saved || saving) return;
     setSaving(true); setError('');
     try {
@@ -215,7 +243,9 @@ export function Settings({ startGuide, close, providers, plugins, openArchive, c
     <PanelHeader title="Settings" close={requestClose} closeLabel="Close settings" handle={handle} />
     {!saved ? <p>{error || 'Loading settings…'}</p> : <>
       <div className="settings-layout">
-      <SettingsTree entries={tree} selected={section} expanded={expanded} select={selectSection} toggle={toggleSection} />
+      <SettingsSearch ref={search} root={content} reveal={revealHit}>
+        <SettingsTree entries={tree} selected={section} expanded={expanded} select={selectSection} toggle={toggleSection} />
+      </SettingsSearch>
       <div className="settings-content" ref={content}>
       <ProviderSettings hidden={section !== 'Connections'} providers={providers} connections={saved.value.connections} applied={snapshot => setSaved(previous => previous && {
         revision: snapshot.revision === previous.revision + 1 ? snapshot.revision : previous.revision, value: { ...previous.value, connections: snapshot.value.connections } })} />
