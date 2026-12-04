@@ -214,7 +214,8 @@ export function Settings({ startGuide, close, providers, plugins, openArchive, c
     if (!element) return;
     if (element.matches('[data-settings-section]')) { document.getElementById(settingsEntryId(hit.target.page))?.focus(); return; }
     element.dataset.searchHit = ''; element.scrollIntoView({ block: element.matches('.settings-section') ? 'start' : 'center' });
-    element.querySelector<HTMLElement>(':is(input, select, textarea, button):not(:disabled)')?.focus({ preventScroll: true });
+    // The Reset button of a changed setting comes before its control; focusing it would let Space or Enter undo the change.
+    element.querySelector<HTMLElement>(':is(input, select, textarea, button):not(:disabled, .setting-row-meta *)')?.focus({ preventScroll: true });
     const clear = () => { delete element.dataset.searchHit; }, timer = setTimeout(clear, 2400);
     return () => { clearTimeout(timer); clear(); };
   }, [hit]);

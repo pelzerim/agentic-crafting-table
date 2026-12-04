@@ -110,3 +110,18 @@ test('settings search keeps the selected result in view and under the keyboard, 
   await options.filter({ hasText: 'Snap to grid' }).nth(1).click();
   await expect(dialog.locator('[data-search-hit]')).toHaveAttribute('data-copy', '');
 });
+
+test('settings search focuses the control of a changed setting, not its Reset button', async ({ visual: { page } }) => {
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Settings' }), field = dialog.getByRole('combobox', { name: 'Search settings' });
+  const padding = dialog.getByLabel('Neighborhood padding', { exact: true });
+  await field.fill('neighborhood padding'); await page.keyboard.press('Enter');
+  await expect(padding).toBeFocused();
+  await padding.fill('250');
+  await expect(dialog.locator('.setting-row', { has: page.getByLabel('Neighborhood padding', { exact: true }) }).getByRole('button', { name: /^Reset to/ })).toBeVisible();
+
+  await field.fill('neighborhood padding'); await page.keyboard.press('Enter');
+  await expect(padding).toBeFocused();
+  await page.keyboard.press('Space');
+  await expect(padding).toHaveValue('250');
+});
