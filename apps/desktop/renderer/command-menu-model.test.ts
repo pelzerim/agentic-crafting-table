@@ -37,7 +37,7 @@ test('typing finds items, projects and commands by every word, each in its own s
 test('the menu never lists itself, keys that only work inside a view, or a command twice', () => {
   const ids = COMMAND_MENU_COMMANDS.map(command => command.id);
   assert.ok(!ids.includes('shortcut:command.menu'));
-  assert.ok(!ids.some(id => ['shortcut:view.closeSeen', 'shortcut:terminal.find', 'shortcut:sheet.close', 'shortcut:rollout.jobsRail'].includes(id)));
+  assert.ok(!ids.some(id => ['shortcut:view.close', 'shortcut:view.closeSeen', 'shortcut:terminal.find', 'shortcut:sheet.close', 'shortcut:rollout.jobsRail'].includes(id)));
   assert.equal(new Set(ids).size, ids.length);
   assert.equal(new Set(COMMAND_MENU_COMMANDS.map(command => command.title)).size, ids.length);
   assert.ok(ids.includes('action:new-item') && ids.includes('action:new-project'));
