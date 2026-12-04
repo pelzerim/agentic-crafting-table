@@ -5326,8 +5326,8 @@ needs a reload. A verdict that needs you still takes the card's line; the view t
 shows the re-check's liveness.
 
 **Rollout view frame and jobs rail**. The full view runs flush to its
-frame: no inner inset, panel border or hint footer. The frame bar (title, Actions, the
-meta row) keeps the item's blue band, and the body uses the blue family
+frame: no inner inset, panel border or hint footer. The frame bar (the project and plot
+row, title, Actions, the meta row) keeps the item's blue band, and the body uses the blue family
 (`--act-blue-*` tokens) for surfaces, lines, ink and the frame's own controls instead
 of the app's green, so nothing clashes with the blue frame. Semantic colours (mint
 passed, amber concern, red failure, blue running) are unchanged. This is scoped to the
