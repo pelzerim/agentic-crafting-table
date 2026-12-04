@@ -1331,7 +1331,9 @@ repository serializes cache use (in-process promise chain plus a `.lock` file,
 reclaimed when its owner process is gone or after ten minutes); other repositories
 proceed in parallel. The per-request repository is a `git clone --local` of the
 cache with hardlinked objects and the origin removed, then verification, merge base,
-bounded diff and detached checkout run there exactly as before. Hardlinks rather
+bounded diff and detached checkout run there exactly as before. The diff names a
+changed binary file with its blob ids but leaves its data out, so images do not count
+toward the 2 MiB limit; the checkout holds the file at the head. Hardlinks rather
 than alternates: the working copy has no path back to the cache, git writes in it
 never reach the cache, and a later cache repack or reset cannot remove objects a
 running review reads. When a git step fails on an existing cache and
