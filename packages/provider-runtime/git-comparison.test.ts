@@ -1,16 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, readdir, writeFile, rm, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, writeFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { captureGitComparison } from './git-comparison.ts';
 import { pruneComparisons } from './comparison-pruning.ts';
 import { fetchGitHubComparison } from './github-comparison.ts';
 import type { FetchComparison, GitComparison } from './git-comparison.ts';
 
-test('isolated review captures the merge-base diff, complete binary changes and immutable replay without touching the source', async () => {
+test('isolated review captures the merge-base diff, names binary changes and replays immutably without touching the source', async () => {
   const root = await mkdtemp(join(tmpdir(), 'act-comparison-'));
   const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', ...args], { cwd: root, encoding: 'utf8' }).trim();
   try {
@@ -19,7 +19,7 @@ test('isolated review captures the merge-base diff, complete binary changes and 
     git('checkout', '-q', '--detach', baseSha); await writeFile(join(root, 'base-only.txt'), 'not part of PR\n'); git('add', '.'); git('commit', '-qm', 'base advances'); const baseTipSha = git('rev-parse', 'HEAD');
     const input = { repository: 'fixture/repo', number: 7, baseTipSha, headSha }, id = randomUUID();
     const comparison = await captureGitComparison(root, id, input, async run => { await run(['-c', 'protocol.file.allow=always', 'fetch', '--quiet', root, baseTipSha, headSha]); }, new AbortController().signal);
-    assert.equal(comparison.baseSha, baseSha); assert.deepEqual(comparison.changedFiles, ['code.txt', 'image.bin']); assert.match(comparison.diff, /GIT binary patch/); assert.doesNotMatch(comparison.diff, /base-only/);
+    assert.equal(comparison.baseSha, baseSha); assert.deepEqual(comparison.changedFiles, ['code.txt', 'image.bin']); assert.match(comparison.diff, /Binary files \/dev\/null and b\/image\.bin differ/); assert.doesNotMatch(comparison.diff, /GIT binary patch/); assert.doesNotMatch(comparison.diff, /base-only/);
     assert.equal(await readFile(join(comparison.cwd, 'code.txt'), 'utf8'), 'review this\n'); assert.equal(git('rev-parse', 'HEAD'), baseTipSha); assert.equal(await readFile(join(root, 'code.txt'), 'utf8'), 'original\n');
     assert.deepEqual(await captureGitComparison(root, id, input, async () => { throw new Error('must not fetch again'); }, new AbortController().signal), comparison);
     await assert.rejects(captureGitComparison(root, id, { ...input, headSha: baseTipSha }, async () => {}, new AbortController().signal), /does not match/);
@@ -51,6 +51,20 @@ test('shallow history and an oversized diff refuse capture rather than producing
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+test('changed images do not count toward the size limit: the diff names them without their data and the checkout holds them', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'act-comparison-images-'));
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', ...args], { cwd: root, encoding: 'utf8' }).trim();
+  try {
+    const before = randomBytes(1_500_000), after = randomBytes(1_500_000); before[0] = after[0] = 0;
+    git('init', '-q'); await writeFile(join(root, 'code.txt'), 'original\n'); await writeFile(join(root, 'baseline.png'), before); git('add', '.'); git('commit', '-qm', 'base'); const baseTipSha = git('rev-parse', 'HEAD');
+    await writeFile(join(root, 'code.txt'), 'review this\n'); await writeFile(join(root, 'baseline.png'), after); git('add', '.'); git('commit', '-qm', 'images'); const headSha = git('rev-parse', 'HEAD');
+    const comparison = await captureGitComparison(root, randomUUID(), { repository: 'fixture/repo', number: 7, baseTipSha, headSha }, async run => { await run(['-c', 'protocol.file.allow=always', 'fetch', '--quiet', root, baseTipSha, headSha]); }, new AbortController().signal);
+    assert.deepEqual(comparison.changedFiles, ['baseline.png', 'code.txt']);
+    assert.match(comparison.diff, /Binary files a\/baseline\.png and b\/baseline\.png differ/); assert.match(comparison.diff, /\+review this/);
+    assert.deepEqual(await readFile(join(comparison.cwd, 'baseline.png')), after);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 async function remoteFixture(prefix: string) {
   const root = await mkdtemp(join(tmpdir(), prefix)), source = join(root, 'source'), data = join(root, 'data');
   execFileSync('git', ['init', '-q', source]);
@@ -64,13 +78,27 @@ async function remoteFixture(prefix: string) {
 }
 const listFiles = async (directory: string): Promise<string[]> => (await Promise.all((await readdir(directory, { withFileTypes: true })).map(entry => entry.isDirectory() ? listFiles(join(directory, entry.name)) : [join(directory, entry.name)]))).flat();
 
+test("Git attributes of the user's machine cannot hide text changes from the captured diff", async () => {
+  const f = await remoteFixture('act-comparison-attributes-'), config = join(f.root, 'config'), previous = process.env.XDG_CONFIG_HOME;
+  try {
+    const headSha = await f.pull(1, 'file-3.txt');
+    await mkdir(join(config, 'git'), { recursive: true }); await writeFile(join(config, 'git', 'attributes'), '*.txt -diff\n'); process.env.XDG_CONFIG_HOME = config;
+    assert.match(f.git('diff', f.base, headSha, '--'), /Binary files/, 'the attributes file applies to ordinary git');
+    const comparison = await captureGitComparison(f.data, randomUUID(), { repository: 'fixture/repo', number: 1, baseTipSha: f.base, headSha }, f.fetch(), new AbortController().signal);
+    assert.match(comparison.diff, /^\+pull 1$/m); assert.doesNotMatch(comparison.diff, /Binary files/);
+  } finally {
+    if (previous === undefined) delete process.env.XDG_CONFIG_HOME; else process.env.XDG_CONFIG_HOME = previous;
+    await rm(f.root, { recursive: true, force: true });
+  }
+});
+
 test('a shared repository cache makes later captures incremental with results identical to the source repository and isolated working copies', async () => {
   const f = await remoteFixture('act-comparison-cache-'), signal = new AbortController().signal;
   try {
     const firstHead = await f.pull(1, 'file-3.txt');
     const first = await captureGitComparison(f.data, randomUUID(), { repository: 'Fixture/Repo', number: 1, baseTipSha: f.base, headSha: firstHead }, f.fetch(), signal);
     const cached = f.inPack(); assert.ok(cached > 150, `full history cached (${cached})`);
-    assert.equal(first.baseSha, f.base); assert.equal(first.diff, f.git('diff', '--no-renames', '--binary', '--full-index', f.base, firstHead, '--') + '\n');
+    assert.equal(first.baseSha, f.base); assert.equal(first.diff, f.git('diff', '--no-renames', '--full-index', f.base, firstHead, '--') + '\n');
     const secondHead = await f.pull(2, 'added.txt');
     const second = await captureGitComparison(f.data, randomUUID(), { repository: 'fixture/repo', number: 2, baseTipSha: f.base, headSha: secondHead }, f.fetch(), signal);
     const incremental = f.inPack(); assert.ok(incremental - cached <= 6, `only objects of the new commit were fetched (${incremental - cached})`);
