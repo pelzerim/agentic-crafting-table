@@ -5,6 +5,7 @@ import { ItemIcon } from './icons.tsx';
 import { useColorScheme } from './color-scheme.ts';
 import { FIND_DECORATIONS } from './terminal-theme.ts';
 import { findStep, isFindKey } from './terminal-keys.ts';
+import { holdEscape } from './held-escape.ts';
 
 export interface TerminalFindRequest { query: string; request: number }
 
@@ -25,7 +26,7 @@ export function TerminalFind({ terminal, search, find, setQuery, close }: { term
     onKeyDown={event => {
       // Enter and the arrows on a button keep their own meaning; F3 and Find Next work anywhere in the bar.
       const direction = findStep(event), inField = event.target === input.current;
-      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
+      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); holdEscape(); close(); }
       else if (direction && (inField || !['Enter', 'ArrowUp', 'ArrowDown'].includes(event.key))) { event.preventDefault(); event.stopPropagation(); step(direction === 'previous'); }
       else if (isFindKey(event, true)) { event.preventDefault(); event.stopPropagation(); input.current?.focus(); input.current?.select(); }
     }}>

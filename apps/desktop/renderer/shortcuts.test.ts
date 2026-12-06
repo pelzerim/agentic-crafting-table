@@ -37,6 +37,7 @@ test('the keyboard layer covers hotbar slots, Needs me, Undermap, Settings, zoom
   assert.equal(press('?', true), 'shortcuts.help');
   assert.equal(press('['), 'rollout.jobsRail'); assert.equal(shortcutKey('rollout.jobsRail'), '[');
   assert.equal(matchWorkspaceShortcut({ ...key, key: 'e', metaKey: true }), 'view.closeSeen'); assert.equal(press('e'), undefined, 'plain E stays free'); assert.equal(shortcutKey('view.closeSeen'), '⌘E');
+  assert.equal(press('Escape', true), 'view.close'); assert.equal(press('Escape'), 'sheet.close', 'plain Escape is not the close-view key'); assert.equal(shortcutKey('view.close'), '⇧esc');
   assert.equal(press('N', true), undefined, 'Shift still changes letters');
   assert.equal(matchWorkspaceShortcut({ ...key, key: ',', metaKey: true }), undefined, 'Cmd+, stays with the app menu');
   assert.equal(press('m'), 'map.overview'); assert.equal(press('M', true), 'project.mute', 'Shift+M is its own gesture, not the overview');
