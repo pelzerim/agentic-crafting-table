@@ -8,6 +8,12 @@ their pull request and author.
 ### Agents
 - **Close from the terminal**: **Shift+Escape** closes an open agent or terminal view while you type in its terminal, and the session keeps running. Escape alone still goes to the agent. (#53, @pmallol)
 
+### Settings
+- **Search settings**: a field at the top of the Settings sidebar finds a page, section, provider or single setting by its name or description, and opens it, also under Advanced settings. ⌘F (Ctrl+F off macOS) goes to the field. (#50, @pmallol)
+
+### Reviews
+- **Pull requests with images**: a review or an architecture overview of a pull request that changes many images, such as screenshot baselines, no longer fails with “PR comparison exceeds the review size limit”. Only text changes count toward the limit now. (#52, @pmallol)
+
 ## 0.29.0 — 2026-12-04
 
 ### Install and updates
@@ -23,9 +29,6 @@ their pull request and author.
 ### Rollouts
 - **Tell every validation**: the Auto deploy settings window has a field under Speed for what every validation of the pull request's rollouts should know, up to 2,000 characters. Validations asked afterwards get it in their prompt as information from you, named by the pull request's number; it never changes what counts as a pass, the report format or what the agent may do. When other pull requests of the same rollouts tell their validations something too, the window names them. Only you can set it. A validation that was told something shows “with instructions”, with the full text in its tooltip.
 - **Rollout view**: the project and plot row above the title is no longer cut off at the top of the frame, and has the same blue band as the title. (#51, @pmallol)
-
-### Reviews
-- **Pull requests with images**: a review or an architecture overview of a pull request that changes many images, such as screenshot baselines, no longer fails with “PR comparison exceeds the review size limit”. Only text changes count toward the limit now. (#52, @pmallol)
 
 ## 0.28.0 — 2026-12-02
 
