@@ -3,7 +3,7 @@
 Releases are Git tags (`vX.Y.Z`); `npm run update` moves a checkout to the newest one. Entries contributed by others name
 their pull request and author.
 
-## Unreleased
+## 0.30.0 — 2026-12-07
 
 ### Agents
 - **Close from the terminal**: **Shift+Escape** closes an open agent or terminal view while you type in its terminal, and the session keeps running. Escape alone still goes to the agent. (#53, @pmallol)
