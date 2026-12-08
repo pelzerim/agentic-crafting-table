@@ -14,6 +14,7 @@ import { DORMANT_PLOTS_PER_PROJECT, SqliteStore, migrations } from './sqlite-sto
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { todoContext, todoList } from '../../src/graph/todos.ts';
 import { CommandIdConflict, emptyState, RevisionConflict, WorkspaceControl, envelopeSchema, reduceCommands } from '../core/control.ts';
+import { agentRequestCommand } from '../core/needs-me-request.ts';
 
 const actor = { kind: 'user', id: 'test' };
 
@@ -1095,4 +1096,26 @@ test('validation speed upgrade: a validation stores the speed it was requested w
   store = new SqliteStore(file);
   try { assert.deepEqual(store.rolloutValidations().map(entry => [entry.id, entry.speed, entry.state]), [['old', undefined, 'requested'], ['quick', 'quick', 'final'], ['critical', 'critical', 'requested']]); }
   finally { store.close(); }
+}));
+
+test('NEEDS-ME-AGENT-REQUEST: the item a hidden agent works for, its request, its time and the cycle that asked for sound survive a restart', () => fixture(async directory => {
+  const file = join(directory, 'needs-me.sqlite');
+  let store = new SqliteStore(file), control = new WorkspaceControl(store);
+  try {
+    const note = (id: string, extra: Record<string, unknown> = {}) => ({ type: 'item.add', id, resourceId: `${id}-r`, pluginId: 'workspace.note', title: id, data: { text: id }, position: { x: 100, y: 100 }, ...extra });
+    await control.apply(note('rollout'), (await control.read()).revision);
+    await control.apply(note('agent', { hidden: { label: 'validation agent', for: 'rollout' } }), (await control.read()).revision);
+    const read = await control.read();
+    await control.dispatch({ commandId: 'raise', expectedRevision: read.revision, actor: { kind: 'agent', id: 'agent' },
+      commands: [agentRequestCommand(read, 'agent', { sentence: 'Rollout failed', level: 'error', sound: true })] });
+    const fields = (state: Awaited<ReturnType<typeof control.read>>) => state.nodes.filter(node => node.id === 'rollout' || node.id === 'agent')
+      .map(({ id, hiddenFor, attentionSources, attentionNotes, attentionSoundVersion, attentionVersion, agentRequestRaised }) => ({ id, hiddenFor, attentionSources, attentionNotes, attentionSoundVersion, attentionVersion, agentRequestRaised }));
+    const before = fields(await control.read());
+    assert.equal(before.find(node => node.id === 'agent')!.hiddenFor, 'rollout');
+    assert.deepEqual(before.find(node => node.id === 'rollout')!.attentionSources, { 'agent-request:agent': 'error' });
+    assert.ok(before.find(node => node.id === 'rollout')!.attentionSoundVersion);
+    assert.equal(before.find(node => node.id === 'agent')!.agentRequestRaised?.level, 'error');
+    store.close(); store = new SqliteStore(file); control = new WorkspaceControl(store);
+    assert.deepEqual(fields(await control.read()), before);
+  } finally { store.close(); }
 }));

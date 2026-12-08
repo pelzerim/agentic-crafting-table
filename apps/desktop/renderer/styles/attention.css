@@ -518,6 +518,57 @@
   cursor: default;
 }
 
+/* An open Earlier row: its detail lies over the rows below and lets the pointer through, so none of them moves. */
+.attention-earlier-detail {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  z-index: 1;
+  padding: var(--act-sp-1) var(--act-sp-2) var(--act-sp-1_5);
+  color: var(--act-ink-dim);
+  background: var(--act-hover);
+  border-bottom: 1px solid var(--act-line);
+  box-shadow: 0 3px 0 var(--act-bg);
+  font-size: var(--act-fs-meta);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.attention-earlier-detail[data-above] {
+  top: auto;
+  bottom: 100%;
+  border-top: 1px solid var(--act-line);
+  border-bottom: 0;
+  box-shadow: 0 -3px 0 var(--act-bg);
+}
+
+/* The rows it lies over hide their Map buttons, so no edge of one shows past it. */
+.attention-earlier .attention-row[data-covered]:not(:hover, :focus-within) .attention-actions {
+  visibility: hidden;
+}
+
+.attention-earlier-detail > * {
+  display: block;
+}
+
+.attention-earlier-detail .attention-earlier-summary {
+  color: var(--act-ink-soft);
+  font-size: var(--act-fs-ui);
+  white-space: pre-wrap;
+}
+
+.attention-earlier-detail .attention-earlier-summary[data-said] {
+  font-style: italic;
+}
+
+.attention-earlier-detail small {
+  color: var(--act-ink-dim);
+  font-size: var(--act-fs-meta);
+}
+
 .attention-more {
   display: flex;
   align-items: center;

@@ -10,10 +10,10 @@ import { exitWithoutShutdown } from './exit-without-shutdown.ts';
 import { test as visualTest } from './visual-fixture.ts';
 import { RAIL_SLOTS, railKey } from '../../apps/desktop/renderer/rail-slots.ts';
 
-async function launch(date: string | undefined, run: (page: Page) => Promise<void>) {
+async function launch(date: string | undefined, run: (page: Page) => Promise<void>, environment: Record<string, string> = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'craft-advent-'));
   const { ACT_TEST_ADVENT_DATE: _inherited, ...inherited } = process.env;
-  const app = await electron.launch({ args: ['.'], env: { ...inherited, SHELL: '/bin/sh', ACT_TEST_DATA_DIR: directory, ...(date ? { ACT_TEST_ADVENT_DATE: date } : {}) } });
+  const app = await electron.launch({ args: ['.'], env: { ...inherited, SHELL: '/bin/sh', ACT_TEST_DATA_DIR: directory, ...(date ? { ACT_TEST_ADVENT_DATE: date } : {}), ...environment } });
   try {
     const page = await app.firstWindow();
     await expect(page.getByText('Desktop connected')).toBeVisible();
@@ -150,6 +150,30 @@ test('the snow moves with the ground when the map is panned, and wraps around th
     expect(near(by), 'the flakes went with the ground').toBeGreaterThan(.8);
     expect(near({ x: 0, y: 0 }), 'and did not stay on the window').toBeLessThan(.4);
   });
+});
+
+test('a pointer that keeps still on the ground gathers snow on top of the hand, which falls on when it moves', async () => {
+  await launch('2026-12-02', async page => {
+    await page.getByRole('button', { name: /^Advent Calendar · door 2/ }).click();
+    await expect(page.locator('canvas.advent-snow')).toHaveCount(1);
+    await page.keyboard.press('Escape');
+    const canvas = (await page.locator('canvas.advent-snow').boundingBox())!, pane = (await page.locator('.react-flow__pane').boundingBox())!;
+    const pointer = { x: Math.round(pane.x + 300), y: Math.round(pane.y + 650) };
+    const onHand = (at: { x: number; y: number }) => page.locator('canvas.advent-snow').evaluate((element: HTMLCanvasElement, hotSpot) => {
+      const scale = devicePixelRatio || 1, pixels = element.getContext('2d')!.getImageData(0, 0, element.width, element.height).data, lit = new Set<string>();
+      for (let y = hotSpot.y - 24; y < hotSpot.y - 6; y++) for (let x = hotSpot.x - 8; x < hotSpot.x + 8; x++) if (pixels[(Math.round(y * scale) * element.width + Math.round(x * scale)) * 4 + 3] > 0) lit.add(`${x},${y}`);
+      return [...lit];
+    }, { x: at.x - canvas.x, y: at.y - canvas.y });
+    const lyingStill = async (at: { x: number; y: number }) => {
+      const before = new Set(await onHand(at));
+      await page.waitForTimeout(1000);
+      return (await onHand(at)).filter(pixel => before.has(pixel)).length;
+    };
+    await page.mouse.move(pointer.x, pointer.y);
+    await expect.poll(() => lyingStill(pointer), { timeout: 20_000, intervals: [0], message: `snow lies still on top of the hand (canvas ${canvas.width} x ${canvas.height})` }).toBeGreaterThan(0);
+    await page.mouse.move(pointer.x + 200, pointer.y, { steps: 4 });
+    await expect.poll(() => lyingStill(pointer), { timeout: 5_000, intervals: [0], message: 'the snow fell on' }).toBe(0);
+  }, { ACT_TEST_ADVENT_SNOW_SEED: '2' });
 });
 
 test('the slot is the rail’s last; only Settings switches the calendar off, and then the rail is as out of season', async () => {

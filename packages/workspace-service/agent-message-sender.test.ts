@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { COUNTDOWN_MS, agentMessagesOperationSchema, applyAgentMessagesEdit, emptyAgentMessages, startCountdown, startSending } from '../core/agent-messages.ts';
+import { COUNTDOWN_MS, agentMessagesOperationSchema, applyAgentMessagesEdit, emptyAgentMessages, holdOf, startCountdown, startSending } from '../core/agent-messages.ts';
 import type { AgentMessages } from '../core/agent-messages.ts';
 import { READY_SETTLE_MS, TURN_SETTLE_MS, TYPED_QUIET_MS, agentCondition, alreadyWaiting, armedWhileWaiting, decideSend, endedCountdowns, observeSession } from './agent-message-sender.ts';
 import type { SenderMemory, SessionSight } from './agent-message-sender.ts';
@@ -166,4 +166,11 @@ test('QUEUE-06, AGENT-HANDOFF-01: a message marked to go with background work go
   assert.equal(decideSend(marked(queue), condition, fresh, ended, start + 60_000), undefined, 'a turn end from before this run is not replayed');
   assert.equal(armedWhileWaiting(emptyAgentMessages(), marked(queue), condition, ended), queue.messages[0].id, 'queued while the agent already waits: counts down');
   assert.equal(armedWhileWaiting(emptyAgentMessages(), queue, condition, ended), undefined);
+});
+
+test('QUEUE-06: a turn end that reports background work reads as working, one that reports none as idle; the queue adds a held wait to the count (AGENT-07f)', () => {
+  const turnEnd = (background?: number): SessionSight => ({ state: 'running', turn: { signal: 'turn-ended', sequence: 4, at: '2026-12-07T10:00:00.000Z', ...(background ? { background } : {}) } });
+  assert.equal(agentCondition({ session: turnEnd(1), onBox: false, goalActive: false }), 'working');
+  assert.equal(holdOf('working', 'Claude', 1)?.kind, 'background');
+  assert.equal(agentCondition({ session: turnEnd(), onBox: false, goalActive: false }), 'idle');
 });

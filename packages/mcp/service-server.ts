@@ -9,6 +9,9 @@ import { managedSessionsSchema, manageSessionSchema, sessionIdSchema } from '../
 import { recordingsSchema, deleteRecordingSchema } from '../session-runtime/protocol.ts';
 import { savedSessionsSchema, creationOptionsSchema } from '../session-runtime/saved-sessions.ts';
 import { agentResourceCreateSchema } from '../core/resource-creation.ts';
+import { AGENT_REQUEST_LEVELS, agentRequestCommand, agentWithdrawCommands } from '../core/needs-me-request.ts';
+import { ATTENTION_NOTE_LENGTH } from '../../src/graph/attention.ts';
+import { AGENT_WAIT_MAX_MINUTES } from '../workspace-service/agent-background.ts';
 import { agentRuntimeRefusal, runtimeOperationDeclarations, runtimeRequestSchema } from '../core/runtime.ts';
 import { skillListSchema, skillRunSchema } from '../core/skills.ts';
 import type { WorkspaceSnapshot } from '../workspace-service/protocol.ts';
@@ -149,6 +152,31 @@ export function createServiceMcpServer(client: ServiceClient, binding: AgentTool
   register('secrets_request', { description: 'Ask the person for a secret by the environment variable name you need, with the reason. It shows as Needs me on your item; the person grants one or refuses in the app. A grant applies from your next launch; this tool never returns a value. Ask only when the task needs it.',
     inputSchema: { name: z.string().min(1).max(128).describe('The environment variable name, e.g. DEPLOY_TOKEN.'), reason: z.string().trim().min(1).max(500).describe('Why the task needs it, in one sentence the person reads.') },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false } }, ({ name, reason }) => guarded(() => secretsRequest({ operation: 'request', name, reason })));
+  /** A request in Needs me goes on the item that stands for the calling agent on the map (NEEDS-ME-AGENT-REQUEST); the commands are the shared `attention.set`. */
+  const ownRequest = async (commandsFor: (state: WorkspaceSnapshot['state'], agentNodeId: string) => WorkspaceCommand[]) => {
+    if (!binding.agentNodeId) throw new Error('This session was not launched from the table, so it has no item of its own to raise Needs me on.');
+    const agentNodeId = binding.agentNodeId, commands = commandsFor(await read(), agentNodeId);
+    if (!commands.length) return { withdrawn: false, note: 'You have no request in Needs me.' };
+    const result = await client.call<CommandResult>('apply', { commandId: randomUUID(), actor: { kind: 'agent', id: agentNodeId }, commands });
+    return { revision: result.state.revision, nodeIds: [...new Set(commands.map(command => (command as { id: string }).id))] };
+  };
+  register('needs_me_raise', { title: 'Raise Needs me', description: `Put a request in the person's Needs me, with a sentence they read in the list and the notification. It goes on your own item, or, while your item is hidden, on the item you work for (a validation agent's rollout); the result names it. Use it sparingly: level review when a large piece of work is done and the person should look at it; level error when something you watch, such as a rollout, went wrong and needs the person now. Not for routine progress, every finished step, or a question you can ask in the conversation. A new request replaces your previous one; at most one a minute unless it is more urgent. sound asks for the notification sound on an error, which plays only if the person allows it.`,
+    inputSchema: { sentence: z.string().max(500).describe(`What you need from the person, one plain line of at most ${ATTENTION_NOTE_LENGTH} characters, e.g. "Billing refactor done, ready to review" or "Rollout failed in eu-west".`),
+      level: z.enum(AGENT_REQUEST_LEVELS).describe('review: My turn, in amber. error: Asking me, in red.'),
+      sound: z.boolean().optional().describe('Ask for the notification sound. Only with level error.') },
+    annotations: { title: 'Raise Needs me', readOnlyHint: false, destructiveHint: false, openWorldHint: false } },
+  input => guarded(() => ownRequest((state, agentNodeId) => [agentRequestCommand(state, agentNodeId, input)])));
+  register('needs_me_withdraw', { title: 'Withdraw Needs me', description: 'Withdraw the request you raised with needs_me_raise, once it no longer applies. Other Needs me reasons on the item stay.',
+    inputSchema: {}, annotations: { title: 'Withdraw Needs me', readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false } },
+  () => guarded(() => ownRequest(agentWithdrawCommands)));
+  register('background_wait', { title: 'Wait on background work', description: `Only when you end a turn to wait for a result you will act on, from a background shell or watcher of yours (a test suite, a build, a rollout you watch): say what you wait for and how many minutes you expect. Never for a server or watcher you merely left running. Your item then stays working with that sentence instead of telling the person you finished. It holds that one turn end; if a later turn still waits, say it again. 3 minutes after the shell or watcher ended, or at your minutes plus 3, the person is told; all waits until their next prompt share ${AGENT_WAIT_MAX_MINUTES} minutes. Refused when no background shell or watcher of yours runs.`,
+    inputSchema: { sentence: z.string().max(500).describe(`What you wait for, one plain line of at most ${ATTENTION_NOTE_LENGTH} characters, e.g. "The contract suite".`),
+      minutes: z.number().int().min(1).max(AGENT_WAIT_MAX_MINUTES).describe(`How many minutes you expect it to take, 1 to ${AGENT_WAIT_MAX_MINUTES}.`) },
+    annotations: { title: 'Wait on background work', readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false } },
+  ({ sentence, minutes }) => guarded(async () => {
+    if (!binding.agentNodeId) throw new Error('This session was not launched from the table, so it has no item of its own to keep working.');
+    return client.call('runtime.run', { action: 'agent.wait', nodeId: binding.agentNodeId, arguments: { agentNodeId: binding.agentNodeId, sentence, minutes } });
+  }));
   /** The subagent tools answer only for the calling agent's own item, named by the bridge's binding (AGENT-HANDOFF-01). */
   const subagentsRequest = async <T,>(input: Record<string, unknown>) => {
     if (!binding.agentNodeId) throw new Error('This session was not launched from the table, so it has no item of its own and no subagents to move.');

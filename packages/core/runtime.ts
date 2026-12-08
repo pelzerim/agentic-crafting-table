@@ -17,6 +17,8 @@ export const hostRuntimeOperations: readonly RuntimeOperationDeclaration[] = [
   { id: 'agent.subagents', agentPolicy: 'humanOnly' },
   // An agent lists and moves its own subagents (workspace_subagents, workspace_move_subagent_to_map); nothing is typed into it.
   { id: 'agent.subagents.own', agentPolicy: { redirect: 'Use workspace_subagents and workspace_move_subagent_to_map.' } },
+  // An agent states what it waits for in the background, for its own item only (AGENT-07f).
+  { id: 'agent.wait', agentPolicy: { redirect: 'Use background_wait.' } },
   // An agent proposes a goal with goal_set, which the person confirms; stopping another agent's goal acts for the person.
   { id: 'agent.goal', agentPolicy: { operations: { status: 'allow', set: { redirect: 'Propose a goal with goal_set; the person confirms it in the app.' }, confirm: 'humanOnly' }, otherwise: 'actsForPerson' } },
   // Settings → Secrets: a value goes in once, and only the person adds, grants or answers.

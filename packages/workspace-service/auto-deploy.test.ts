@@ -26,6 +26,7 @@ import type { AutoDeployRecord } from '../../src/resource-plugins/items/github-r
 import { agentRuntimeRefusal } from '../core/runtime.ts';
 import { agentsMayNotActMessage } from '../../src/resource-plugins/host.ts';
 import { VALIDATION_AGENT } from '../../src/resource-plugins/items/github-rollout/validation.ts';
+import { rolloutPresentation } from '../../src/resource-plugins/items/github-rollout/service.ts';
 import type { JsonObject } from '../../src/resource-plugins/types.ts';
 
 const T0 = Date.parse('2026-10-08T10:00:00Z'), head = 'a'.repeat(40), sha = 'c'.repeat(40);
@@ -529,6 +530,44 @@ test('autoDeployFollowing names the rollouts an armed auto deploy follows, and a
   await f.run({ operation: 'set', value: 'stop', sourceResourceId: 'rollout-r', requestId: randomUUID() }, 'rollout');
   assert.deepEqual(await following(), [false, false, false]);
   assert.deepEqual(f.repainted.splice(0).sort(), ['pr', 'rollout']);
+});
+
+test('a rollout card drops the Auto deploy cue once that rollout is done, while the pull request\'s auto deploy still follows its other rollout', async () => {
+  const f = await fixture({ tagging: false });
+  f.github.merged = true; f.github.readiness.lifecycle = 'merged';
+  await midRollout(f);
+  await f.apply([
+    { type: 'item.add', id: 'rollout-2', resourceId: 'rollout-2-r', pluginId: 'github.rollout', title: 'Workers / Release', projectId: 'web', position: { x: 600, y: 400 }, data: { owner: 'acme', repo: 'app', runId: 102 } },
+    { type: 'link.save', link: { id: discoveredLinkId('pr-r', rolloutDiscoveryKey(102)), sourceId: 'pr', targetId: 'rollout-2', kind: 'reference', label: '' } }]);
+  const validation = f.store.createRolloutValidation({ id: 'v-a', rolloutResourceId: 'rollout-r', agentNodeId: 'claude', agent: { title: 'Claude · validator', provider: 'claude' }, requestId: 'request-a', scope: { runId: 101, attempt: 1, headSha: sha }, requestedAt: T0 });
+  const arm = (rolloutNodeIds: string[], verdict?: 'passed') => f.store.pluginStorage('github.rollout').put(AUTO_DEPLOY_COLLECTION, 'pr-r', { ...armRecord({ id: 'record', pullResourceId: 'pr-r', pullNodeId: 'pr', now: T0, takeover: { catchUp: 'accept', rolloutNodeIds } }),
+    checks: [{ key: 'rollout:101:1:final', rolloutNodeId: 'rollout', label: 'whole run', requestId: 'request-a', validationId: 'V1', requestedAt: T0, ...(verdict ? { verdict } : {}) }] } as never);
+  const observation = (runId: number, status: string, conclusion: string | null, gates: RolloutObservation['gates'], jobs: RolloutObservation['jobs'], state: string, label: string) => ({
+    activity: 'idle', attention: 'none', connection: 'connected', label, observedAt: new Date(T0).toISOString(), indicators: [{ id: 'rollout-state', label, icon: 'clock', tone: 'blue' }],
+    detail: { ...f.github.observation!, gates, jobs: jobs.map(entry => ({ ...entry, run_id: runId })), state, run: { ...f.github.observation!.run, id: runId, status, conclusion } } }) as never;
+  const finished = (conclusion: string) => observation(101, 'completed', conclusion, [], [f.job(1, 'build'), f.job(2, 'deploy-prod / ship', 'completed', conclusion)], conclusion === 'success' ? 'passed' : 'failed', conclusion === 'success' ? 'Passed' : 'Failed');
+  const atGate = (runId: number) => observation(runId, 'waiting', null, [f.gate(7, 'production')], [f.job(1, 'build'), f.job(4, 'deploy-prod (eu-west)', 'waiting', null)], 'approval', 'Waiting approval');
+  const cues = async (resourceId: string, snapshot: never) => {
+    const state = await f.control.read();
+    return rolloutPresentation.indicators!(state.resources.find(resource => resource.id === resourceId)!, snapshot, f.store, state)?.map(cue => cue.id);
+  };
+
+  arm(['rollout', 'rollout-2'], 'passed');
+  f.store.updateRolloutValidation(validation.id, validation.sequence, { state: 'final', verdict: 'passed', finishedAt: T0 });
+  assert.deepEqual(await cues('rollout-r', finished('success')), ['rollout-state', 'rollout-jobs', 'rollout-validated'], 'run succeeded and its checks passed: the card is as without auto deploy');
+  assert.deepEqual(await cues('rollout-2-r', atGate(102)), ['auto-deploy', 'rollout-jobs', 'rollout-line'], 'the rollout still at its gate keeps the cue in place of Waiting approval');
+  assert.equal(autoDeployArmed(f.store.pluginStorage('github.rollout'), 'pr-r'), true, 'the record itself stays armed');
+  assert.ok((await cues('rollout-r', finished('failure')))!.includes('auto-deploy'), 'a run that ended in failure keeps the cue');
+
+  const g = await fixture({ tagging: false });
+  g.github.merged = true; g.github.readiness.lifecycle = 'merged';
+  await midRollout(g);
+  g.store.createRolloutValidation({ id: 'v-a', rolloutResourceId: 'rollout-r', agentNodeId: 'claude', agent: { title: 'Claude · validator', provider: 'claude' }, requestId: 'request-a', scope: { runId: 101, attempt: 1, headSha: sha }, requestedAt: T0 });
+  g.store.pluginStorage('github.rollout').put(AUTO_DEPLOY_COLLECTION, 'pr-r', { ...armRecord({ id: 'record', pullResourceId: 'pr-r', pullNodeId: 'pr', now: T0, takeover: { catchUp: 'accept', rolloutNodeIds: ['rollout'] } }),
+    checks: [{ key: 'rollout:101:1:final', rolloutNodeId: 'rollout', label: 'whole run', requestId: 'request-a', validationId: 'V1', requestedAt: T0 }] } as never);
+  const state = await g.control.read(), resource = state.resources.find(entry => entry.id === 'rollout-r')!;
+  assert.ok(rolloutPresentation.indicators!(resource, finished('success'), g.store, state)!.some(cue => cue.id === 'auto-deploy'), 'a check not answered yet keeps the cue');
+  assert.ok(rolloutPresentation.indicators!(resource, atGate(101), g.store, state)!.some(cue => cue.id === 'auto-deploy'), 'a rollout of a single-rollout record keeps the cue while it deploys');
 });
 
 test('a rollout\'s own auto deploy follows it while armed, and a halt repaints it', async () => {

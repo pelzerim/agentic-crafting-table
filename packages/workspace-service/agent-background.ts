@@ -28,9 +28,34 @@ export type BackgroundState = { tasks: BackgroundTask[]; ended: string[]; snapsh
   /** When each agent's own hooks were last seen, kept past the end of the main turn (AGENT-HANDOFF-01). */
   seen?: Record<string, number>;
   /** Names of teammate tasks the session listed and then no longer did: they ended. */
-  endedTeammates?: string[] };
+  endedTeammates?: string[];
+  /** What the agent said it waits for in its current turn, and the turn end from which that holds the item (AGENT-07f). */
+  wait?: AgentWait;
+  /** Who started the current turn: the person, or Claude Code for background work, a teammate's message or a wakeup. */
+  turnStartedBy?: 'person' | 'background';
+  /** The `source` the current turn's prompt hook carried (`none` without one); absent when no prompt hook started the turn. */
+  turnPromptSource?: string;
+  /** Since the person's last prompt: when an "Agent finished" was raised; the first turn end since the person last heard from
+   * the item whose finish was withheld, held or raising nothing (its 60 minutes are shared by every such turn end until the
+   * person hears); when "Still waiting" was raised; the turn end whose finish is due once 3 minutes pass without a new turn; and
+   * the last turn end that raised nothing while a shell or watcher runs, whose finish is due when that work ends. */
+  sincePersonPrompt?: { finishedAt?: number; firstWithheldAt?: number; stillWaitingAt?: number; finishDueFrom?: number; withheldFrom?: number };
+  /** When the last background shell or watcher was seen to end; none has run since. */
+  besideEndedAt?: number };
+export type AgentWait = { sentence: string; minutes: number; statedAt: number; heldAt?: number };
+/** How a turn end is shown (AGENT-07f): `finished` raises "Agent finished"; `held` keeps the item working on the agent's
+ * stated wait; `already-finished` raises nothing now, a finish was already raised since the person's last prompt, and raises it
+ * 3 minutes after the shell or watcher ended or once 60 minutes plus 3 have passed; `finish-due` raises it once 3 minutes pass
+ * without a new turn. */
+export type TurnEnd = 'finished' | 'held' | 'already-finished' | 'finish-due';
 export type BackgroundChange = { observedAt: number; snapshot?: BackgroundSnapshotEntry[]; launched?: BackgroundTask; ended?: string; turnEnded?: boolean; teammate?: Pick<TeammateSignal, 'key' | 'state'>; poked?: boolean; recipient?: string; helper?: Pick<HelperSignal, 'id' | 'state'>; shell?: 'start' | 'end';
-  compact?: 'start' | 'end'; task?: { id: string; state: 'created' | 'completed' }; model?: { to: string; from?: string }; worktree?: boolean; permissionMode?: string };
+  compact?: 'start' | 'end'; task?: { id: string; state: 'created' | 'completed' }; model?: { to: string; from?: string }; worktree?: boolean; permissionMode?: string;
+  /** A UserPromptSubmit: a turn starts, by the person or by Claude Code. */
+  promptedBy?: 'person' | 'background'; promptSource?: string;
+  /** The agent states what it waits for in this turn; `turnEnd` records how a turn end was shown, `released` that a held or due finish was raised. */
+  wait?: { sentence: string; minutes: number }; turnEnd?: TurnEnd; released?: 'finished' | 'still-waiting';
+  /** The process is gone or its item archived: a stated wait and a due finish end without a finish. */
+  endWait?: true };
 
 /** Without any hook from its process for this long, outstanding work no longer keeps an item working. */
 export const BACKGROUND_STALE_MS = 2 * 60 * 60 * 1000;
@@ -92,9 +117,82 @@ export function applyBackground(state: BackgroundState | undefined, change: Back
   }
   const model = change.model ? { first: current.model?.first ?? change.model.from ?? change.model.to, now: change.model.to } : current.model;
   const worktree = change.worktree ?? current.worktree, permissionMode = change.permissionMode ?? current.permissionMode;
-  return { tasks, ended, snapshotAt, turnEnded, observedAt: Math.max(current.observedAt, change.observedAt),
+  // A turn starts with a prompt, with the first hook after a turn end, or with a wait stated after one was seen. Only a prompt hook
+  // that says so makes a turn Claude Code's own; a turn whose start no prompt hook told is the person's.
+  const starts = change.promptedBy !== undefined || (current.turnEnded && (change.turnEnded === false || change.wait !== undefined));
+  let wait = starts ? undefined : current.wait, sincePersonPrompt = change.promptedBy === 'person' ? undefined : current.sincePersonPrompt;
+  const turnStartedBy = starts ? change.promptedBy ?? 'person' : current.turnStartedBy;
+  const turnPromptSource = starts ? change.promptSource : current.turnPromptSource;
+  // A new turn takes over a finish that was due; it decides again when it ends.
+  if (starts && sincePersonPrompt) { sincePersonPrompt = { ...sincePersonPrompt }; delete sincePersonPrompt.finishDueFrom; delete sincePersonPrompt.withheldFrom; }
+  if (change.wait) wait = { ...change.wait, statedAt: change.observedAt };
+  const withheld = { firstWithheldAt: sincePersonPrompt?.firstWithheldAt ?? change.observedAt };
+  if (change.turnEnd === 'held' && wait) { wait = { ...wait, heldAt: wait.heldAt ?? change.observedAt }; sincePersonPrompt = { ...sincePersonPrompt, ...withheld }; }
+  if (change.turnEnd === 'already-finished') sincePersonPrompt = { ...sincePersonPrompt, ...withheld, withheldFrom: sincePersonPrompt?.withheldFrom ?? change.observedAt };
+  if (change.turnEnd === 'finished' || change.released) {
+    wait = change.released ? undefined : wait;
+    // The person heard from the item: what was withheld before is told, and the next withheld turn end starts a new 60 minutes.
+    sincePersonPrompt = { ...sincePersonPrompt, finishedAt: change.observedAt, ...(change.released === 'still-waiting' ? { stillWaitingAt: change.observedAt } : {}) };
+    delete sincePersonPrompt.finishDueFrom; delete sincePersonPrompt.withheldFrom; delete sincePersonPrompt.firstWithheldAt;
+  }
+  if (change.turnEnd === 'finish-due') sincePersonPrompt = { ...sincePersonPrompt, ...withheld, finishDueFrom: change.observedAt };
+  if (change.endWait) { wait = undefined; if (sincePersonPrompt) { sincePersonPrompt = { ...sincePersonPrompt }; delete sincePersonPrompt.finishDueFrom; delete sincePersonPrompt.withheldFrom; } }
+  const besideBefore = current.tasks.some(runsBesidePrompt), besideNow = tasks.some(runsBesidePrompt);
+  const besideEndedAt = besideNow ? undefined : besideBefore ? change.observedAt : current.besideEndedAt;
+  return { tasks, ended, snapshotAt, turnEnded: starts && change.turnEnded === undefined ? false : turnEnded, observedAt: Math.max(current.observedAt, change.observedAt),
     ...(!forgotten && (signals.length || tasks.some(isTeammate)) ? { team: { at, signals } } : {}), ...(waking ? { waking } : {}), ...(helpers.length ? { helpers } : {}), ...(shell ? { shell } : {}), ...(compacting ? { compacting: true } : {}), ...(list ? { list } : {}), ...(model ? { model } : {}), ...(worktree ? { worktree: true } : {}), ...(permissionMode ? { permissionMode } : {}),
-    ...(lastSeen && Object.keys(lastSeen).length ? { seen: lastSeen } : {}), ...(endedTeammates.length ? { endedTeammates } : {}) };
+    ...(lastSeen && Object.keys(lastSeen).length ? { seen: lastSeen } : {}), ...(endedTeammates.length ? { endedTeammates } : {}),
+    ...(wait ? { wait } : {}), ...(turnStartedBy ? { turnStartedBy } : {}), ...(turnPromptSource !== undefined ? { turnPromptSource } : {}), ...(sincePersonPrompt && Object.keys(sincePersonPrompt).length ? { sincePersonPrompt } : {}), ...(besideEndedAt !== undefined ? { besideEndedAt } : {}) };
+}
+
+/** How long a held or due finish waits for a new turn once nothing runs beside the prompt (AGENT-07f). */
+export const AGENT_WAIT_QUIET_MS = 3 * 60_000;
+/** The longest wait an agent may state, in minutes. */
+export const AGENT_WAIT_MAX_MINUTES = 60;
+export const NOTHING_TO_WAIT_ON = 'Nothing of yours runs in the background now (no background shell or watcher), so there is nothing to wait for. End your turn as usual.';
+export const WAITED_OUT = `You have waited the ${AGENT_WAIT_MAX_MINUTES} minutes allowed since the person's last prompt, and the person was told. End your turn as usual; their next prompt allows a wait again.`;
+const ALLOWANCE_MS = AGENT_WAIT_MAX_MINUTES * 60_000;
+/** Whether the 60 minutes that every withheld turn end since the person last heard from the item shares are used up at `now`, or
+ * "Still waiting" was raised since the person's last prompt. */
+const waitedOut = (state: BackgroundState, now: number) => state.sincePersonPrompt?.stillWaitingAt !== undefined || allowanceUsed(state, now);
+const allowanceUsed = (state: BackgroundState, now: number) => state.sincePersonPrompt?.firstWithheldAt !== undefined && now >= state.sincePersonPrompt.firstWithheldAt + ALLOWANCE_MS;
+/** Why the agent may not state a wait now: only while a background shell or watcher of its session runs, and within the 60
+ * minutes since the person's last prompt. */
+export const waitRefusal = (state: BackgroundState | undefined, now: number) => !state?.tasks.some(runsBesidePrompt) ? NOTHING_TO_WAIT_ON : waitedOut(state, now) ? WAITED_OUT : undefined;
+/** How the turn end that `state` has just recorded is shown, when nothing else keeps the item working (AGENT-07f). The wait the
+ * agent stated in this turn holds it while a shell or watcher runs. In a turn the person did not start, once a finish was raised
+ * since the person's last prompt, a turn end with a shell or watcher still running raises nothing now, and one with none running
+ * is due in 3 minutes. Past the 60 minutes, the finish is raised at once. */
+export function turnEndOf(state: BackgroundState): TurnEnd {
+  const beside = state.tasks.some(runsBesidePrompt);
+  if (state.wait && beside && !waitedOut(state, state.observedAt)) return 'held';
+  if (state.turnStartedBy === 'background') {
+    if (beside && state.sincePersonPrompt?.finishedAt !== undefined && !allowanceUsed(state, state.observedAt)) return 'already-finished';
+    if (!beside && (state.sincePersonPrompt?.finishedAt !== undefined || state.sincePersonPrompt?.firstWithheldAt !== undefined) && !allowanceUsed(state, state.observedAt)) return 'finish-due';
+  }
+  return 'finished';
+}
+/** How many shells and watchers hold the turn end on the agent's stated wait now; 0 when it is not held. */
+export const holdingTasks = (state: BackgroundState | undefined) => state?.turnEnded && state.wait?.heldAt !== undefined ? state.tasks.filter(runsBesidePrompt).length : 0;
+/** The finish a held, withheld or due turn end raises at `now`: `finished` 3 minutes after the last shell or watcher ended (or
+ * after the due turn end) without a new turn; `still-waiting` 3 minutes after the stated minutes have passed since the hold
+ * began, or the 60 minutes since the first withheld turn end, whichever comes first; `finished` for a turn end that raised
+ * nothing, also once those 60 minutes plus 3 have passed. */
+export function releaseDue(state: BackgroundState, now: number): 'finished' | 'still-waiting' | undefined {
+  if (!state.turnEnded) return undefined;
+  const wait = state.wait;
+  if (wait?.heldAt !== undefined) {
+    if (!state.tasks.some(runsBesidePrompt) && now >= Math.max(wait.heldAt, state.besideEndedAt ?? wait.heldAt) + AGENT_WAIT_QUIET_MS) return 'finished';
+    const end = Math.min(wait.heldAt + wait.minutes * 60_000, (state.sincePersonPrompt?.firstWithheldAt ?? wait.heldAt) + ALLOWANCE_MS);
+    return now >= end + AGENT_WAIT_QUIET_MS ? 'still-waiting' : undefined;
+  }
+  const withheldFrom = state.sincePersonPrompt?.withheldFrom;
+  if (withheldFrom !== undefined) {
+    if (!state.tasks.some(runsBesidePrompt) && now >= Math.max(withheldFrom, state.besideEndedAt ?? withheldFrom) + AGENT_WAIT_QUIET_MS) return 'finished';
+    return allowanceUsed(state, now - AGENT_WAIT_QUIET_MS) ? 'finished' : undefined;
+  }
+  const due = state.sincePersonPrompt?.finishDueFrom;
+  return due !== undefined && now >= due + AGENT_WAIT_QUIET_MS ? 'finished' : undefined;
 }
 
 /** A shell or a watcher runs beside the prompt: it may never end, ends without a hook, and wakes the

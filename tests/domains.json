@@ -1,0 +1,168 @@
+{
+  "schema": {
+    "domains": "The test chunks. `paths` are globs over repository paths of source and unit-test files; `e2e` are globs over spec names (the file name in tests/e2e without .spec.ts). A glob that starts with ! removes what it matches from that chunk. Every *.test.ts that scripts/test.mjs runs and every tests/e2e/*.spec.ts belongs to exactly one chunk; scripts/test-domains.test.ts fails otherwise, and when a glob matches nothing.",
+    "runEverything": "Changed files that make --changed run every unit test and every e2e chunk: shared code most of the app runs through, the build and test setup, e2e helpers and shared renderer CSS.",
+    "always": "Unit tests that read files across the whole tree (design tokens, emoji, renderer imports, the calendar's seams, vendor names, attention notes, this manifest); they run with every --changed and --domain selection.",
+    "selectsNothing": "Changed files outside every chunk that --changed runs nothing for: prose, licences and CI configuration. Any other file that no unit test imports and no chunk holds makes --changed run everything."
+  },
+  "runEverything": [
+    "packages/core/**",
+    "src/graph/**",
+    "packages/workspace-service/{server,protocol,resources,sqlite-store}.ts",
+    "src/resource-plugins/builtins.ts",
+    "scripts/build.mjs",
+    "scripts/test.mjs",
+    "scripts/test-e2e.mjs",
+    "scripts/test-domains.mjs",
+    "tests/domains.json",
+    "package.json",
+    "package-lock.json",
+    "playwright.config.ts",
+    "tsconfig.json",
+    ".nvmrc",
+    "tests/e2e/!(*.spec).ts",
+    "tests/visual/**",
+    "apps/desktop/renderer/{styles.css,tokens.css,pixel-theme.css,styles/**,index.html}"
+  ],
+  "always": [
+    "apps/desktop/renderer/design-tokens.test.ts",
+    "src/resource-plugins/pixel-glyphs.test.ts",
+    "apps/desktop/renderer-imports.test.ts",
+    "packages/core/advent/seams.test.ts",
+    "packages/remote-boxes/vendor-names.test.ts",
+    "packages/core/attention-notes.test.ts",
+    "scripts/test-domains.test.ts"
+  ],
+  "selectsNothing": [
+    "docs/**",
+    "*.md",
+    "LICENSE",
+    "prototype/**",
+    ".github/**",
+    ".gitignore"
+  ],
+  "domains": {
+    "attention": {
+      "paths": [
+        "packages/workspace-service/{attention*,needs-me*,triage*,standup*,reminder*,blocking*}",
+        "packages/core/{attention*,completion-attention*,needs-me*,mute-project*,standup*,reminders*}",
+        "packages/mcp/{attention*,needs-me*,mute-project*,badges*}",
+        "apps/desktop/renderer/{attention-*,use-attention*,offscreen-attention*,rail-*,reminder*,standup-*,mark-clock*,mute-cover*,completion-notice*,notification-settings*}",
+        "apps/desktop/{notifications*,keep-awake*}"
+      ],
+      "e2e": ["attention", "needs-me-*", "rail-*", "triage", "mute-project", "standup", "notifications", "mac-notifications", "offscreen-attention", "reminders", "blocking", "dock-badge", "note-badges"]
+    },
+    "agents": {
+      "paths": [
+        "src/agents/**",
+        "packages/session-runtime/**",
+        "packages/workspace-service/{agent*,session*,subagent*,activity-summaries*,journaled-hooks*,goals*,runtime-callers*,launcher*,architecture-requests*}",
+        "packages/core/{agent-*,subagent-*,last-line*,runtime*,claude-settings*,working-directories*}",
+        "packages/mcp/{agent*,subagents*,goals*,nodes-send*}",
+        "src/resource-plugins/items/{agent-session,terminal-session,claude-artifact}/**",
+        "src/resource-plugins/claude-artifact*",
+        "apps/desktop/renderer/{agent-*,terminal*,native-terminal*,session-*,subagents*,skill-picker*,coffee-pointer*,use-coffee-cup*,working-mark*,recording-*,actions-tool*}",
+        "apps/desktop/{agent-installation*,session-*,assistive-technology*,xterm-render-guard*,pasted-images*}"
+      ],
+      "e2e": ["agent*", "terminal*", "sheep-states", "working-animal", "skills", "recordings", "session-*", "codex*", "subagent-handoff", "pending-session-stop", "stop-confirm", "summaries", "archive-claude", "claude-artifacts", "architecture-artifacts", "working-directories"]
+    },
+    "map": {
+      "paths": [
+        "src/graph/**",
+        "apps/desktop/renderer/**",
+        "!apps/desktop/renderer/advent/**",
+        "!apps/desktop/renderer/{attention-*,use-attention*,offscreen-attention*,rail-*,reminder*,standup-*,mark-clock*,mute-cover*,completion-notice*,notification-settings*}",
+        "!apps/desktop/renderer/{agent-*,terminal*,native-terminal*,session-*,subagents*,skill-picker*,coffee-pointer*,use-coffee-cup*,working-mark*,recording-*,actions-tool*}",
+        "!apps/desktop/renderer/{github-inbox*,box-*,use-boxes*,remote-boxes-*,todo-*,provider-settings*,connection-*,secrets-settings*}",
+        "!apps/desktop/renderer/{settings*,first-run*,setup-steps*,recovery-*,error-*,service-health*,update-notice*,use-updates*,local-diagnostics*,performance*,plugin-*,installed-plugins*}",
+        "packages/workspace-service/{map-undo*,plots*,tidy*,apply-at-head*,create-at-head*,create-in-context*,item-titles*,attach-titles*,project-summaries*,stale-revision*,link-upgrade*}",
+        "packages/core/{map-undo*,below-map*,bundle-layout*,connections*,context-menu*,control*,convert*,hidden-items*,item-*,node-rework*,nodes-send*,placement*,related-items*,revision-policy*,tidy*,archive-deletion*,authorship*,command-reach*,resource-creation*}",
+        "packages/mcp/{plots*,item-links*,existing-item*,revision-free*}"
+      ],
+      "e2e": ["visual", "map-*", "item-*", "card-*", "zoom-*", "connections", "menu-*", "undermap-*", "biomes", "spatial", "far-zoom", "trackpad-pan", "snap-grid", "collision", "click-tolerance", "ground-ring", "minimap", "plots*", "tidy-undo", "implied-links", "hover-*", "context-menu", "command-menu", "panel-right-click", "copy-url", "size-default", "below-map", "layered-snapshots", "snapshot-apply", "neighborhood-appearance", "appearance", "color-picker", "combobox", "editable-cut", "overlay-focus", "chrome-dock", "state-language", "task-selection", "lifecycle", "shortcuts", "expanded-resize", "view-header-layout", "double-click-web", "url-creation", "external-url-drop", "open-on-web", "performance", "desktop", "workspace", "window-placement", "dashboards", "move-to-project"]
+    },
+    "github": {
+      "paths": [
+        "src/resource-plugins/items/{github-*,code-review}/**",
+        "src/resource-plugins/comment-indicator*",
+        "src/pull-requests/**",
+        "packages/provider-runtime/{github*,git-*,comparison-*,request-budget*}",
+        "packages/workspace-service/{pr-*,review*,assignments*,auto-deploy*,auto-review*,github-*,merge-rollouts*,optimistic-writes*,poll-cadence*,request-volume*,rollout*,show-ship-*,workflow-*}",
+        "packages/mcp/{pr-*,review-*,rework*,rollout-*}",
+        "apps/desktop/renderer/github-inbox*"
+      ],
+      "e2e": ["pr-*", "pull-requests", "reviews", "review-*", "workflow-reviews", "rollout*", "auto-deploy-*", "github-*", "assignments"]
+    },
+    "boxes": {
+      "paths": [
+        "packages/remote-boxes/**",
+        "src/resource-plugins/items/remote-box/**",
+        "scripts/box-live*",
+        "packages/workspace-service/box-*",
+        "packages/core/box-*",
+        "packages/mcp/box-*",
+        "apps/desktop/renderer/{box-*,use-boxes*,remote-boxes-*}"
+      ],
+      "e2e": ["remote-boxes"]
+    },
+    "notes": {
+      "paths": [
+        "src/resource-plugins/items/{note,todo,text-file,advent}/**",
+        "src/resource-plugins/{note,todo}.*",
+        "packages/core/advent/**",
+        "packages/core/todo*",
+        "packages/workspace-service/{todo-*,text-file-*,file-candidates*}",
+        "packages/mcp/{note*,todo-*}",
+        "apps/desktop/renderer/advent/**",
+        "apps/desktop/renderer/todo-*",
+        "docs/advent-calendar.md"
+      ],
+      "e2e": ["notes", "todo*", "text-editor", "advent-*"]
+    },
+    "integrations": {
+      "paths": [
+        "src/resource-plugins/items/{linear,slack,notion,web-link,video,bookmark}*/**",
+        "src/resource-plugins/{notion-*,slack-*,web-link*,web-page*,url-attachment*}",
+        "packages/provider-runtime/{linear*,slack*,notion*,connections*}",
+        "packages/workspace-service/{linear*,slack*,notion*,video-*,connection*,provider-*}",
+        "packages/core/provider-resolution*",
+        "apps/desktop/{video-file*,embedded-sites*,browser-url*}",
+        "apps/desktop/renderer/{provider-settings*,connection-*,secrets-settings*}"
+      ],
+      "e2e": ["linear", "slack", "notion", "web-links", "video-*", "provider-connections", "connection-status"]
+    },
+    "shell": {
+      "paths": [
+        "packages/{platform,diagnostics,desktop-update,workspace-backup}/**",
+        "apps/desktop/*.ts",
+        "!apps/desktop/{notifications*,keep-awake*}",
+        "!apps/desktop/{agent-installation*,session-*,assistive-technology*,xterm-render-guard*,pasted-images*}",
+        "!apps/desktop/{video-file*,embedded-sites*,browser-url*}",
+        "apps/desktop/renderer/{settings*,first-run*,setup-steps*,recovery-*,error-*,service-health*,update-notice*,use-updates*,local-diagnostics*,performance*}",
+        "packages/workspace-service/{app-settings-*,settings-*,service-health*,shutdown*,updates*,local-rpc*,server*,protocol*,sqlite-store*,recovery-gate*,lifecycle*,cpu-profile*,default-directory*,recent-directories*,secret*}",
+        "packages/core/{settings*,updates*,home-path*,secret-names*}",
+        "packages/mcp/secrets*",
+        "scripts/*",
+        "!scripts/box-live*"
+      ],
+      "e2e": ["settings*", "diagnostics", "updates", "project-*", "first-run", "error-screen"]
+    },
+    "plugins": {
+      "paths": [
+        "packages/{mcp,plugin-sdk}/**",
+        "!packages/mcp/{attention*,needs-me*,mute-project*,badges*}",
+        "!packages/mcp/{agent*,subagents*,goals*,nodes-send*}",
+        "!packages/mcp/{plots*,item-links*,existing-item*,revision-free*}",
+        "!packages/mcp/{pr-*,review-*,rework*,rollout-*}",
+        "!packages/mcp/{box-*,note*,todo-*,secrets*}",
+        "src/mcp/**",
+        "src/resource-plugins/*.ts",
+        "!src/resource-plugins/{builtins.ts,claude-artifact*,comment-indicator*,notion-*,slack-*,web-link*,web-page*,url-attachment*,note.*,todo.*}",
+        "examples/**",
+        "packages/workspace-service/{plugin-*,resources*}",
+        "apps/desktop/renderer/{plugin-*,installed-plugins*}"
+      ],
+      "e2e": ["plugins", "example-plugin", "plugin-compatibility"]
+    }
+  }
+}

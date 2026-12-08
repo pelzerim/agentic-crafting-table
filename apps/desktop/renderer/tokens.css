@@ -180,6 +180,8 @@
   --act-needs-me-edge-good: #5f9c70;
   --act-needs-me-fill-bad: #3f2624;
   --act-needs-me-edge-bad: #cc7a72;
+  /* The line inside a note's Needs me frame, so the frame reads on any paper (STATE-02). */
+  --act-needs-me-keyline: var(--act-deep);
   --act-session-lost-edge: #6f7785;
   --act-error: #f0b8a1;
   --act-error-bg: #402225;
@@ -207,7 +209,7 @@
   --act-tone-violet: #d8c2f1;
   --act-tone-red: #f0aaa4;
   --act-tone-coral: #f29b7a;
-  /* Needs me outcomes (STATE-02): the tier mark and reason words of a good or bad signal. */
+  /* Needs me outcomes (STATE-02): the tier mark, reason words and card frame of a good or bad signal. */
   --act-outcome-good: var(--act-tone-green);
   --act-outcome-bad: var(--act-tone-red);
 
@@ -634,6 +636,7 @@
   --act-needs-me-edge-good: #4f8a60;
   --act-needs-me-fill-bad: #f7e0dc;
   --act-needs-me-edge-bad: #b3625a;
+  --act-needs-me-keyline: var(--act-raised);
   --act-session-lost-edge: #a4abb8;
   --act-error: #9e3720;
   --act-error-bg: #f9e2dc;

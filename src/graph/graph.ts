@@ -22,6 +22,8 @@ export interface GraphNode {
   hiddenAt?: string;
   /** What Show and Hide call the item, e.g. "validation agent"; it stays when the item is shown. */
   hideLabel?: string;
+  /** The drawn item the host hid this one for, such as the rollout a validation agent checks; Needs me requests of a hidden agent go there. */
+  hiddenFor?: string;
   /** A muted project: its place on the map is covered and it raises no Needs me, counts or
    * notifications. Display only; nothing it runs is paused. Project nodes only. */
   mutedAt?: string;
@@ -62,6 +64,10 @@ export interface GraphNode {
   /** Durable unread cycle, separate from the underlying attention/status. */
   attentionVersion?: number;
   attentionSeenVersion?: number;
+  /** The cycle whose source asked for the notification sound; a later cycle without one is quiet. */
+  attentionSoundVersion?: number;
+  /** When this agent last raised its Needs me request, and at which level; the reducer limits the next one by it. */
+  agentRequestRaised?: { at: string; level: 'review' | 'error' };
   /** When the current unread cycle was raised; Needs me shows it as an age. */
   attentionAt?: string;
   /** Last event per source prevents replayed completions from alerting again. */

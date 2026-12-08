@@ -1403,7 +1403,7 @@ edge at about 8 px a second, legs at about six frames a second, turns at each en
 the way it walks. It eats: the tufts at its mouth and behind it are gone, come back as
 stubs a little way back and stand again once it has passed; at each turn the grass behind
 it is whole again. Everything moves in 2 px steps; nothing is tweened. The grass belongs to
-the item and the amber frame is about me (STATE-02), so a card that works and needs me
+the item and the Needs me frame is about me (STATE-02), so a card that works and needs me
 shows both, and nothing in the mark is amber; on an Asking me card the grass and the sheep
 are drawn over the thick frame's bottom band. On a light note paper the sheep is drawn dark
 so it can be seen. The sheep needs an 8 px band inside the bottom edge that nothing the card
@@ -1509,9 +1509,30 @@ and shorten/skip camera transitions. Keyboard focus and action alternatives must
 support opening, moving, connecting, and managing items.
 
 **CARD-CUES — Card status cues.** A card's status cues keep a fixed priority (the
-plugin's order). When the row runs out of width a cue never truncates: later cues
-first switch to their glyph plus leading count (“3” with the comment glyph), or the
-glyph alone; the full label stays in the tooltip and accessible name. The type
+plugin's order). A cue label is never cut to a stub: each shows its full label, its
+leading count (“3” with the comment glyph), its leading whole words and “…”
+(“Validated…”, never inside a word, at least five letters, or two Chinese, Japanese or
+Korean characters, and never ending in a bare number, so never “A…”, “Auto…” or “1…”),
+or its glyph alone; the full label stays in the
+tooltip and accessible name. A cue that shows no words shows its glyph, even where its
+type draws another mark before its label (the rollout's jobs summary). The row measures
+the labels in its own font against its own width: every cue starts at its smallest form
+(count or glyph), then, first cue first, each takes the widest form that still fits, so
+a later shorter label uses width an earlier longer one could not; a row that gets wider
+or narrower is fitted again before it is drawn, and every row is fitted again when a font
+finishes loading, so for a frame after a font swap a row may still show its earlier
+forms. The reference,
+open counts and the queued mark keep their own width first. On a card whose row stays one
+line (pull request, Linear, agent items) the Needs me reason leads the row and takes what
+the cues' smallest forms leave of its line, ending in “…” where it is longer. A type may
+let its row wrap and give one cue a line of its own in its stylesheet (the rollout's
+third cue under a hairline); that cue is fitted alone against the row's width, so it too
+shows whole words or its glyph. In such a row a Needs me reason has the first line to
+itself and ends in “…” after a whole word where it is longer; the other cues follow on
+the next line, fitted against its full width, and the cue with a line of its own comes
+last and shows only where the card has room for all of it, never cut through. Without a
+reason a rollout card shows its state cues on the first line and its third cue on the
+next. A card whose cues fit is drawn exactly as before. The type
 eyebrow is dropped on cards shorter than 80 px. A collapsed card's title takes every
 line the card has left under its other rows (type eyebrow, summary, fields, status
 cues) and only the last line that fits ends in “…”; it never shows fewer than two
@@ -1652,10 +1673,41 @@ it. An ended or idle mark has no animal and no hat. No change to layout, hit are
 **ADVENT-08 — Day 2, Snow.** Square 2 or 4 px flakes in `--act-advent-flake` fall over the ground and the links, behind the
 cards: about one flake per 9,000 square pixels of map view, at most 200, 10–22 px a second with a slight sway, at most 30
 frames a second. One canvas in the map's viewport between the links and the cards (React Flow's edge label layer), kept over
-the visible map; project titles, plot signs and cards stay above it; no layout, no pointer. A pan carries the flakes with
+the visible map; project titles, plot signs and cards stay above it; no layout, and the canvas takes no pointer events. A pan carries the flakes with
 the ground, drawn again in the frame of the pan, and a flake that leaves one side of the window comes back on the
 opposite side; a zoom leaves them where they are on the window. None on
 the Undermap, while an item is open or while the window is hidden; under reduced motion a few big flakes lie still.
+The snow meets the pointer while it is over the ground or a link; over a card, a title or anything else above the snow the
+flakes are behind it, so they ignore it there. A falling flake that would pass over the cursor that shows is pushed sideways
+around it, starting 8 px before it reaches it and keeping 1 px off it, at most 120 px a second, never upwards, and falls
+on. The cursor is the one the map shows on that target (`cursorOver`), each a convex outline from its hot spot
+(`SNOW.cursors`): over the ground the open hand (`cursor: grab`, and `grabbing` while the map pans), about 16 px with the hot
+spot in its middle, or the candy cane while that gift draws there and the map is not panning, its drawn cells, about
+32 × 28 px from the hot spot at its tip; over a link the arrow, about 12 × 18 px from its tip, also while the cane draws,
+since the cane is not shown over links. A link drawn by hand shows the pointing hand, and a held mouse button the closed
+fist; the snow uses the arrow's outline and the open hand's there. A flake goes round on its own side
+of the outline unless that side lies past the edge of the window. While a pile lies on the pointer, falling flakes go
+around it too.
+Once the pointer has stayed within 3 px of where it stopped for 0.6 s it rests: small (2 px) flakes that reach its top
+settle on a base of six 2 px columns on the cursor's topmost row, starting 6 px left of the hot spot on the hand (its
+fingertips, 8 px above the hot spot) and 4 px left of it on the arrow and the cane (their tips), at most 6 of them; a settled flake rolls one column
+a frame towards a neighbouring column more than 2 px lower, and off the base's end unless it lies on the base, so the pile
+is a small heap at most about 8 px high. Big flakes go around. While the pile has room, a small flake that is within 48 px
+above the base and 28 px beside it is steered towards a column of its own (from its sway phase) at most 15 px a second, its
+sway kept, so the pile catches what falls close to it and nothing further away; the snow elsewhere is unchanged. At this
+density a pile fills slowly: measured over 100 seeded runs (1200 × 780 view, pointer at 600, 600), under the open hand the first
+flake settles after a median 9 s (worst 46 s), three after 33 s (worst 93 s) and the full six after 72 s (worst 170 s); the
+arrow and the cane are within a few seconds of that; 15 s after the pointer came to rest, the falling snow above it is no denser than anywhere else. While the
+pointer trembles within its 3 px, the pile and the outline stay where the rest began, up to 3 px from the tip. A change
+of the map's size starts the snow again, and a pile goes with it. When the pointer moves more than 3 px, leaves the ground or the window, the settled flakes fall on from where
+they lay; they are the same flakes, so the count stays as above. A pan lets them fall on from where they lay on the window
+(they do not go with the ground first) and starts the rest delay again; the still pointer stays in the flakes' way. A card
+brought under a still pointer by a pan, or placed there, counts once the pointer moves; until then a pile may gather behind
+it, out of sight. A zoom keeps the pile. No pile forms where it would reach above the top of the
+window. Two passive window listeners, one for the pointer's moves and one for it leaving the
+window, follow it while the snow falls and go with the snow (`followPointer`). The map's place on the window is read when
+the pointer comes onto the ground or a link from elsewhere, never on a move over the ground or on a frame. Under reduced
+motion there are no listeners, no going around and no pile.
 
 **ADVENT-D03 — Day 3, Christmas tree.** As in [the Advent calendar document](advent-calendar.md): an item type
 (`advent.christmas-tree`, package `advent`) that stands on the map as a block-built pixel tree with no card face
@@ -1924,11 +1976,16 @@ grouping and never a second concept. The mapping is one constant next to the rea
 
 | Tier | Meaning | Reasons | Shape | Card frame | Counted |
 | --- | --- | --- | --- | --- | --- |
-| Asking me | Something is stopped until I act | `input` (question, permission, rollout gate, job approval), `error` | Bright diamond | 2 px bright amber | Yes |
-| My turn | Work waits on me; nothing is stopped | `review`, `assigned`, `checks-failing`, `comment`, `validation` | Amber triangle | 1 px amber | Yes |
-| Finished | For my information | `finished`, `approved` | Dim dot | None; the type edge stays | No |
+| Asking me | Something is stopped until I act | `input` (question, permission, rollout gate, job approval), `error` | Bright diamond | 2 px, bright amber when neutral | Yes |
+| My turn | Work waits on me; nothing is stopped | `review`, `assigned`, `checks-failing`, `comment`, `validation` | Amber triangle | 1 px, amber when neutral; 2 px when it went well | Yes |
+| Finished | For my information | `finished`, `approved` | Dim dot | 1 px, dim amber when neutral; 2 px when it went well | No |
 
-An item with several reasons takes its highest tier.
+An item with several reasons takes its highest tier. Every card in Needs me wears its tier's
+frame in the colour of its corner mark (Outcome, below): green when it went well, red when it
+went badly, the tier's amber otherwise. A green frame is 2 px in every tier, as wide as the
+amber one of Asking me, on the card and as a far-zoom icon's ring. Earlier and seen items have no frame, nor does a card
+under a muted project's closed cover. An item that draws itself instead of a card has no frame,
+only the corner mark.
 
 **Outcome.** Beside the tier, each signal has an **outcome** that says whether what raised it
 went well: **good** (“Rollout finished”, “PR approved”, “Agent finished”, “Review loop clean”,
@@ -1946,7 +2003,7 @@ workflow review report are neutral (“Review ready” may hold findings), a wor
 whose /review trigger is unconfirmed is neutral, and everything else uses the default. Data
 saved before outcomes existed reads the defaults. Wherever a Needs me reason is shown in
 words, the words and the tier mark beside them carry the outcome: the Needs me sheet's
-rows, the card's corner mark and reason words, the project column's rows and their tooltip,
+rows, the card's corner mark, reason words and frame, the project column's rows and their tooltip,
 a dashboard's Needs me rows and its hover preview, the open item's frame bar, and the reason
 in an Atlas item's hover tooltip (its tier words stay amber). Each reason
 phrase takes its own outcome (several reasons stay separate phrases joined by a spaced dot);
@@ -1970,7 +2027,9 @@ dashboards, the Atlas footer, the project plate), the column icon's numbered mar
 dashboard's plot chips, the Atlas marks (a merged badge and its number too) and its overview
 chips, and the rail slot: its shape, fill, edge and number (`--act-needs-me-fill-good` /
 `-bad`, `--act-needs-me-edge-good` / `-bad`, the number in `--act-ink-on-outcome` on the
-outcome colour). The rail at zero is unchanged. Stay as they were: card frames, the words of
+outcome colour). The rail at zero is unchanged. A card's frame takes its corner mark's outcome at rest, on hover
+and focus, and as the ring of a far-zoom icon; its width stays the tier's, except that a green frame is 2 px in every tier. A note can be as light or dark as the frame, so its frame has a 1 px keyline just inside
+(`--act-needs-me-keyline`). Stay as they were: the words of
 group headings such as “Asking me · N” and of dashboard section headings, the frame bar's tier
 name, the Dock badge (it cannot be coloured), Earlier entries (history), a seen row that still
 waits (dimmed) and a muted project's rows (muted ink). Marks and edges keep at least 3:1, and
@@ -2007,8 +2066,8 @@ the tier, and where the card has a second line it says the first reason and its 
 words (“Needs permission to push · 1m”): in the summary slot, or in place of the provider
 cue labels, whose cues stay as icons. Small cards and icons keep shape and frame only. The
 open item's frame bar names tier and reason next to Mark seen. Because a 2 px edge means
-Asking me, **hover and an open item no longer thicken the edge**: both lift the face and
-brighten the 1 px edge; selection stays the separate light rectangle.
+Asking me, or in green that something went well, **hover and an open item no longer thicken the edge**: both lift the face and
+brighten the edge; selection stays the separate light rectangle.
 
 **Amber is exclusive to Needs me**: `--act-attention` (My turn and umbrella),
 `--act-attention-asking` (brighter) and `--act-attention-finished` (dim). Needs me is not only
@@ -2026,6 +2085,67 @@ tiers are named “Asking me”, “My turn”, “Finished”, and counts read 
 are retired. A broken provider connection says “Not connected”, never “Needs attention”.
 Not built: a “Not confirmed” mark for unknown activity, counting Undermap items, tier
 marks on to-do rows, new sounds and the arrival blink.
+
+**NEEDS-ME-AGENT-REQUEST — An agent raises Needs me.** An agent launched from the table puts
+a request in Needs me with the MCP tool `needs_me_raise` (`sentence`, `level`, `sound`)
+and takes it back with `needs_me_withdraw`. The request goes on the item that stands for the
+agent in Needs me, one shared rule (`shownFor` in `src/graph/archive.ts`): the agent's own
+item while it is drawn; while the host keeps it hidden (`hiddenAt`), the item it was hidden
+for (`hiddenFor`, set from `hidden.for` when the host creates it, or by `node.hide` with
+`for` from the host): a rollout validation agent's rollout, a box setup agent's agent item.
+That item must be drawn outside a muted project (MAP-25); when it is not, a drawn alias of it
+outside a muted project stands in. An agent below the map or archived, hidden for nothing
+drawn, in a muted project or of a type the map does not draw now is refused (“nobody would
+see the request”), so a request never shows nowhere. No item can be named, and a session not
+launched from the table is refused. A validation agent hidden before `hiddenFor` existed is
+given its rollout from its saved validation at the next validation pass, unless it is archived:
+an archived agent has no session that could raise a request. A validation pass sends at most one
+envelope of commands (`MAXIMUM_COMMANDS_PER_ENVELOPE`); what does not fit goes out in the next
+pass, in the same order. The tool builds the
+shared `attention.set` command with the source `agent-request:<the agent's node id>`
+(`packages/core/needs-me-request.ts`), applied as that agent and revision-free like its own
+status, so every surface shows it through `attentionDetails` like any other signal, and its
+row and notification open the item it sits on. One source per agent keeps it apart from the
+item's own attention (a rollout's passed or failed mark) and from another agent's request:
+neither replaces the other. The rules below are the reducer's (`checkedAgentRequest`, then `recordAgentRequest`), so they
+hold for the tool and for an `attention.set` the agent writes itself, through any transport:
+only the agent raises its own request source (the person or the host may clear it); it raises
+it only on the item that stands for it, and withdraws it wherever it is. `level` is a reason:
+`review` is My turn with a neutral (amber) outcome, for a large piece of work that is done
+and worth a look; `error` is Asking me with a bad (red) outcome, for something the agent
+watches, such as a rollout, that went wrong and needs the person now; no other reason, no
+outcome and no raise as seen. The `sentence` is the reason's words in the Needs me sheet row,
+the card, the project column and its tooltip, the frame bar and the macOS notification's body
+(where it takes the place of the agent's last line): one plain line, control and format
+characters and line breaks turned into spaces except what an emoji sequence needs (a joiner
+only between two emoji, tags only in a flag's subdivision sequence of 2 to 6 tag letters or
+digits ended by its cancel tag), at
+most 3 marks from the general combining-diacritical blocks on a letter (a script's own
+marks, such as Burmese or Hebrew cantillation, stay) and at most 8 marks of any kind on one
+letter, no trailing period, at most 48 characters as a person sees
+them (a joined emoji or a letter with its marks counts once; the note length) and at most 288
+UTF-16 code units; an empty or longer one is refused, never cut. Every note, and the sentence of
+an agent's stated wait (AGENT-07f), is cleaned and bounded the same way; a longer note is cut. Each
+request is a new cycle, so it alerts again even when the last was seen; a new request
+replaces the agent's previous one wherever that sits, also on an item it stood for before it
+was shown or hidden again. An agent raises at most one a minute, timed by the reducer's clock
+(`agentRequestRaised` on the agent's item, not anything the agent sends), except an `error`
+right after a `review`, whether that review is still shown or not. It clears as any Needs me
+entry does (Seen, Mark seen, opening for a checked type); once seen it does not come back with
+the next cycle on the item, such as a finished turn, and it waits nowhere (the project
+column's waiting count leaves it out). When the agent is archived or deleted, its request ends
+once seen; one not seen yet stays until it is, so an alert raised while nobody looked is not
+lost. `sound` is allowed only with an agent's own `error` request; no other source asks for a
+sound. **Agent sound:** Settings → Notifications → **Let agents ask for a sound**
+(`notifications.agentRequestSound`, off by default). Off: the request's notification
+follows Play a sound like any other. On: the notification of an `error` request that asked
+for a sound plays the macOS notification sound even when Play a sound is off; it still shows
+only when Show notifications and Needs me updates would show it. No new sound is added. A
+banner quotes a request, and plays its sound, only when that request raised the alert; a
+newer cycle of the item's own, or of another agent's request, is announced in its own words,
+which lead the banner's body before older unread reasons.
+The shared agent guide (both providers) says to use the tool, if the agent has it, sparingly:
+when large work is done, or something watched failed; not for progress.
 
 **Ticket references on cards.** A card whose title leads with a
 ticket reference and “ · ” (“BIL-128 · Plan changes”; Linear tickets today, by pattern and
@@ -2119,10 +2239,26 @@ found again. Each keeps a snapshot of its title, reasons, trigger notes and proj
 was raised and seen, recorded once per attention cycle (resource and version) by
 the workspace service in SQLite; it keeps the newest 100. Earlier shows only the
 latest entry per item, and none for an item that currently needs you again. The list shows 10 and
-loads 10 more each time it is scrolled to the end. Earlier rows are one compact
+loads 10 more each time it is scrolled to the end; each load reads the list again from the newest entry, so a page never mixes two orders. Earlier rows are one compact
 line (title · stored trigger reason, or the category label for entries recorded
 before reasons were stored, then “Seen 14:02”, a weekday within a week, else the date);
-project and full times are in the row's tooltip. A “Loading earlier…” row marks
+the row has no tooltip, its project and full times show when it opens. Resting the pointer on an Earlier row
+(250 ms, as a rail slot opens) or moving keyboard focus into it opens that row in place:
+the stored reason in full, the item's current summary or what its agent last said (by
+the same rule a current row uses, measured against the stored reason), and the project, raised and seen times, plus “Marked
+done” when it is. An archived or deleted item shows only what the entry stored, with its
+state. Only one row is open at a time, and it folds as soon as the pointer or focus
+leaves; the pointer entering any other row of the sheet closes one opened by focus at once. Focus
+that lands on a row opens it, also when the sheet opens with focus on its first row
+and only Earlier rows are listed. The opened part lies over the rows below it, or
+above it when there is more room there, is cut to the sheet when neither side holds
+it, and lets the pointer through, so no row moves under the pointer and a click lands
+on the line it was aimed at; the rows it lies over hide their Map buttons while it is
+open, except a row the pointer or focus is in. Passing over rows or scrolling the wheel opens none of them, and folding Earlier
+forgets the open row.
+It keeps Earlier's quiet ink (no tier mark, no outcome colour), is not animated, and is
+not announced: the button keeps its name and carries the same text as its description.
+At rest the list looks exactly as before. A “Loading earlier…” row marks
 the page end while more exist, and a failed page shows “Couldn't load earlier”
 with Retry in its place. Opening an Earlier entry
 reveals the item (travelling to Undermap if needed); an archived item explains
@@ -2162,6 +2298,8 @@ off, an agent that startup recovery (AGENT-06) resumes raises no banner or sound
 continuation turn and the wait after it, until it next starts a turn. A permission request,
 question or error still banners (Asking me other than “Agent waiting”), and its Needs me rows still
 appear. The main process learns which items from the recovery it starts, kept in memory only.
+**Let agents ask for a sound** (`notifications.agentRequestSound`, off by default; NEEDS-ME-AGENT-REQUEST):
+on, an agent's urgent request that asked for a sound plays it even when sound is off.
 Do not replay saved unread events at startup or repeated provider polls. Attention
 that arrives for the open item while ACT is focused and visible is acknowledged at
 once; while ACT is in the background it stays unread until marked seen. Clicking
@@ -2554,7 +2692,11 @@ uses, from one source in the session supervisor: a Claude turn end (the Stop hoo
 new Codex completion, and, after a start or a Resume, the agent saying it is ready (its
 SessionStart, or Codex's ready). A turn end that still reports the agent's own background
 work running (shells, subagents, workflows) is not finished: the turn that work wakes is
-waited for, however long that work runs, and the armed message is held (QUEUE-07). One
+waited for, however long that work runs, and the armed message is held (QUEUE-07). A turn
+end held on the agent's stated wait (AGENT-07f, also on a watcher alone) is not finished
+while the hold lasts; when the hold is released, that same turn end counts as finished and
+the armed message goes on it, without waiting for a new turn, unless that turn end
+still reports a shell of the agent's running, as above. One
 exception: a message the service marks to go with background work (`sendWithBackgroundWork`,
 only ever set by the service, on a moved subagent's note, AGENT-HANDOFF-01) treats such a
 turn end as finished, with the same settle and quiet times, never while the agent asks, starts
@@ -2579,8 +2721,9 @@ acts on any more); the session is not
 running: "Session stopped. Resume to send; the first armed message goes when Claude is
 ready."; or the agent runs on a box this computer cannot reach: "Box disconnected. Armed
 messages wait and send after it reconnects and Claude ends a turn."; or its last turn end
-reported background work still running (QUEUE-06): "Goes when Claude's background work ends ·
-3 running". A held message stays
+reported background work still running, or is held on the agent's stated wait (QUEUE-06,
+AGENT-07f): "Goes when Claude's background work ends · 3 running"; when a hold is released the
+held turn end is finished and the armed message goes. A held message stays
 armed and its row says "Armed · held"; nothing is marked failed for a hold. Keys the person
 types while the agent asks never end that hold by themselves (a digit can be part of a
 free-text answer): it ends with the agent's next turn signal. After a box
@@ -2762,7 +2905,8 @@ tasks stays working. Its summary names what it waits on, e.g. “Waiting on 2 su
 or “Waiting on 1 subagent · 1 workflow”; other kinds read “teammate(s)” or “background
 task(s)”. **Background shells and Monitor watchers do not count**: they
 run beside the prompt, may never end and end without any signal, so an item that left
-only those behind is finished and idle like any other ended turn, and they are left out
+only those behind is finished and idle like any other ended turn (how often that pings and
+the wait an agent may state are AGENT-07f), and they are left out
 of the “Waiting on” summary when other work is outstanding. If one of them wakes the
 agent, its new turn makes the item working again. It returns to idle, “Ready for your next prompt”, with the normal
 finished Needs me, at the first main-thread Stop that reports no work in flight,
@@ -2792,6 +2936,89 @@ busy teammate, or within seconds of the five minutes elapsing. A teammate that
 picks up a tool afterwards returns the item to working and “Waiting on 1
 teammate”, replacing an idle-prompt Needs me but never a permission prompt, a
 question or an error. Rows stored before this rule are read by it unchanged.
+
+**AGENT-07f — Waiting on a background shell or watcher.** Two rules keep an agent that
+only waits on a shell or watcher (a test suite, a rollout it watches) from pinging the
+person at every turn end, without letting a never-ending shell (a dev server) keep an
+item working: the item is working only on the agent's stated word, and only while such a
+shell or watcher of its process session really runs, as the Stop and SubagentStop
+background task snapshots and the launches in tool hooks report it.
+
+- **A stated wait.** Only for a result the agent will act on (a test run, a build, a
+  rollout it watches), never for a server or watcher it merely left running: the shared
+  guide and the tool's description say so, since nothing in the hooks tells the two
+  apart. A turn the person started may be held too. During a turn a Claude agent may call `background_wait` with
+  `sentence`, what it waits for in one plain line of at most 48 characters, and `minutes`,
+  a whole number from 1 to 60. It is refused when no background shell or watcher of its
+  session runs, and it acts only on the caller's own item; a box agent has it under the
+  same own-item limit. If that turn ends with nothing else outstanding while a shell or
+  watcher still runs, the turn end is **held**: the item stays working with the summary
+  “Waiting: <sentence>”, raises no finished Needs me, banner or sound, and Claude's
+  idle-prompt notification does not raise Needs me. The hold ends with the next turn,
+  whoever starts it; an agent that still waits states it again before that turn ends.
+  It is released once no shell or watcher has run for **3 minutes** and no new turn has
+  started: the item becomes idle with the normal finished Needs me. All holds between
+  one prompt of the person and the next share one allowance of **60 minutes**, counted
+  from the first turn end that was held or raised nothing since the person last heard from
+  the item; restating a wait does not renew it. An “Agent finished” or “Still waiting”
+  the person hears starts the allowance afresh: the person has heard in between. So a job
+  that wakes the agent every 50 minutes while its shell keeps running gives one entry
+  per 100 minutes: the wake at 100 minutes is withheld, heard at 163, the one at 150
+  shares that allowance, the one at 200 starts the next. At
+  the latest, 3 minutes after the stated minutes since the hold began or after the
+  allowance, whichever comes first (so within 63 minutes of the first held turn end), the
+  item becomes idle with a neutral (amber) entry in My turn, “Still waiting:
+  <sentence>”, so a hung suite is seen: a wait that outlived what the agent said needs a
+  look, and unlike Finished, My turn banners by default. The next finish replaces it.
+  Once the allowance is used up, a later `background_wait` before the person's next prompt
+  is refused with a text that says so, and the turns that follow end as below.
+- **One ping per stretch.** A stretch runs from one prompt of the person to the next;
+  a turn is not the person's when Claude's UserPromptSubmit `source` is `system`,
+  `loop_wakeup`, `schedule_wakeup` or `poll_event` (a teammate's message, a background
+  result, a wakeup), or, without a `source`, when the prompt consists wholly of complete
+  task-notification or teammate-message blocks. Only such a prompt hook makes a turn
+  Claude Code's own: a turn whose start no prompt hook told (its hook lost to a timeout
+  or a restarting service, or a Stop hook that continued the turn) is the person's. These
+  `source` values are observed in Claude Code's code, not documented in its hook
+  reference, so every other value, a missing one with any other prompt, and a message the
+  table sends from the queue (typed into the terminal) count as the person's: a wrong
+  guess pings once more, never silences. To verify the live values, the service log has
+  one line per Stop, without the prompt text:
+  `agent-turn-end item=<item id> source=<source as received, or none> prompt-hook=<yes|no> started-by=<person|background> decided=<finished|held|already-finished|finish-due|outstanding>`
+  (`prompt-hook` says whether a prompt hook started the turn; `outstanding` means
+  subagents or teammates keep the item working). A turn the person did not
+  start that ends while a shell or watcher runs raises no new finished Needs me at once if
+  one was already raised in this stretch: it is raised once, 3 minutes after no shell or
+  watcher runs any more, or at the latest 63 minutes after the first turn end since the
+  person last heard from the item that was held or raised nothing, whichever comes first;
+  past those 60 minutes such a turn end raises it at once. One that ends with none
+  running, after the stretch already pinged or held, raises it once 3 minutes pass without
+  a new turn; it too starts those 60 minutes, which a new turn does not reset, so wakeups
+  closer together than 3 minutes are still heard, and past the 60 minutes such a turn end
+  raises it at once. The first turn end of a stretch pings as AGENT-07b says. So for any run of
+  turn ends between two prompts of the person, the person hears from the item no later
+  than 63 minutes after the first turn end that was held or kept silent, and the last
+  finish is never swallowed.
+
+Only hooks say that a shell or watcher ended: Claude normally wakes the agent with a task
+notification, which ends the hold, but one that ends without any hook (a watcher that stops
+quietly, a box that is offline) leaves the hold to its stated minutes plus 3. The release
+reads the service's clock against the hooks' times, so a clock set back delays it by the
+jump. The tool's runtime operation, `agent.wait`, takes the item it acts on from its caller's
+binding: an agent's MCP tools and a box agent reach only their own item, while the person's
+window, like other own-item operations, could name any item and has no use for it.
+Only an item still held, or still idle after a due turn end, is released. A process that is
+gone (lost in a restart, or exited) and an archived item end their wait without a finish:
+the lost or ended state stays as it is and no “Still waiting” is raised for a dead process.
+Asking me (a question, a permission prompt, an error) is never held back. Subagents and
+busy teammates keep the item working as AGENT-07b says; the hold applies when they are
+done. To the prompt queue a held item reads as working, as its card does, whatever holds
+it: the shells and watchers that hold the turn end count as its background work
+(QUEUE-06), so an armed message waits (“Goes when … background work ends · N running”)
+and goes at the turn end after the release; Send now still types at once, and that
+prompt, being the person's, ends the hold. A validation agent whose turn end is held is working, not idle,
+so its “No report” clock does not run. Codex items have no background task snapshots and
+do not get the tool.
 
 **AGENT-07d — Busy helpers.** A working Claude item carries the number of
 subagents and teammates it has busy right now as `helpers`, an optional whole number on
@@ -3162,6 +3389,22 @@ The provider retains native first-use
 confirmation and permission behavior. Apply changed defaults to the next launch or
 resume, not an already-running process; retries retain the frozen original argv.
 Expose the same settings through MCP with revision checks.
+
+**AGENT-09a — Remote Control session names.** With Remote Control on, a Claude agent started or resumed
+by the table names its remote session, so it is found in the Claude apps by what it does: the title of its
+item on the map as it is at that launch (`Validate · <rollout>`, a moved subagent's description, `Fix F1 ·
+#42`). Two first launches whose title is terse say what they do instead: an architecture overview
+`Explaining architecture of <owner/repo>#<number>` (a host launch may supply this label), a skill run
+`Running skill <name>`; their resumes take the item title. The name is one plain line: format characters
+dropped, control characters and runs of whitespace made one space, trimmed, at most 80 characters. It is passed as one argument,
+`--remote-control=<name>`, so Claude never reads the following argument or the opening prompt as the
+name and a name starting with `-` is never a flag. A creation default (“Claude session”) or an empty
+name passes the bare flag and Claude names the session, as does a Claude whose help does not show
+`--remote-control [name]`. `--name` is not passed: the CLI's own name stays with AGENT-07b. The table
+does not rename a running remote session when the item is renamed; the next resume takes the new
+title. Whether Claude carries the name AGENT-07b sends a running session over to its remote session
+is not known.
+Remote Control off, a box agent and a launch without permission prompts pass no name.
 
 **BOX-RUNTIME-01 — A session belongs to a supervisor.** Every session runs on one
 supervisor: `local`, the one on this computer, or another one named by an id and reached
@@ -3547,7 +3790,7 @@ tool or operation added later is refused until it is listed (a test fails while 
 neither allowed nor denied). Every request checks again that the item is the person's
 placement on that box. Allowed, each only for that item: `box_status`, `box_resize`,
 `box_disk_grow`, `box_idle_set`; `goal_set`, `goal_status`, `goal_stop`; `secrets_list`,
-`secrets_request`; `workspace_read`, which answers the item itself and nothing else of the
+`secrets_request`; `needs_me_raise`, `needs_me_withdraw`; `workspace_read`, which answers the item itself and nothing else of the
 map (no other item, no to-do, no view); `workspace_apply` with `node.update` of its own
 status fields (summary, activity, attention, its note, last line) and `attention.set` on
 itself, the actor always the item; `workspace_run` for its own `agent.context` and
@@ -5312,7 +5555,13 @@ The validations and their reports stay on the rollout, and the card still offers
 validation agent: it brings the agent back from the archive onto the map, stopped and
 resumable like any stopped agent. An agent shown on the map is never retired; hiding it
 again makes it eligible again. A held agent (a question or permission prompt) is not idle
-and is not retired.
+and is not retired. An agent started hidden for a validation that has been in the archive for
+14 days (`ARCHIVED_VALIDATION_AGENT_KEPT_MS`, counted from its own `archivedAt`) is deleted by the
+same pass, as a delete from the archive does: its item, its links and its session item go,
+whether or not its rollout is still on the table. Its validations, verdicts and reports stay on
+the rollout; a validation whose agent is gone lists as before and no longer offers Show
+validation agent. An agent a person put on the map (shown, so no longer hidden) is never
+deleted by this rule, archived or not.
 
 **Rollout colours.** In the rollout view warm hues mean something is wrong or waits for you:
 amber for a concerns verdict, a concern check, a worse metric, a stuck blocker and an approval
@@ -5474,7 +5723,10 @@ two minutes count from when that work ended. A validation that hears nothing fro
 15 minutes (no report since it was requested, the last report or Ask to report) also
 becomes No report, whatever the agent seems to be doing, since agents report progress
 at least every 2 minutes; at the speed it was requested with that silence is 6 minutes for
-Quick and 30 for Slow and critical (VALIDATION-SPEED). **Ask to report** re-prompts that agent, and a late report,
+Quick and 30 for Slow and critical (VALIDATION-SPEED). Both rules also end a validation whose
+rollout is archived, below the map or deleted: such a rollout is not read, so nothing else happens
+to it (no events, no automatic validation, no Needs me change, no repaint); the validation only
+becomes No report, and its hidden agent can then retire. **Ask to report** re-prompts that agent, and a late report,
 progress or final, is still accepted. Validations and the rollout's transitions (attempt started, gate
 waiting, gate approved by you in the app or on GitHub, run completed, one job snapshot
 per attempt) are stored locally (`rollout_validations`, `rollout_events`) and survive
@@ -6183,7 +6435,11 @@ another approver) is reported in its own status, so **Auto deploy** takes the pl
 cue there. In every other state (Ongoing, Queued, Failed, Passed …) the state cue stays and
 **Auto deploy** takes the place of the jobs summary, the cue that yields because the phase pips
 already show how far the rollout is; a verdict that needs you, a validation under way or the running
-jobs keep the third place, so Failed, Concerns and validation failures read as before. Halted,
+jobs keep the third place, so Failed, Concerns and validation failures read as before: on its own
+line under the hairline, with the state and **Auto deploy** on the line above. A rollout auto
+deploy is done with (its run completed with success, each of its checks passed and no gate
+remains) drops the cue while the record stays armed for the pull request's other rollouts: its
+card reads **Passed** with its jobs summary, as without auto deploy. Halted,
 stopped, done or no record: the cards are as without auto deploy. Arming, Stop and a halt or done
 repaint the cards at once from the saved read, without waiting for the next provider poll. The
 open rollout view keeps its own status chip (**Waiting approval**, which still jumps to the gate)

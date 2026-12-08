@@ -59,6 +59,20 @@
   box-shadow: 0 4px 0 var(--act-undermap-card-drop),inset 0 0 0 999px var(--act-undermap-card-wash);
 }
 
+/* A far-zoom icon keeps the Undermap drop and wash under its Needs me or lost-session ring (cards.css). */
+.map-area[data-layer=below] .map-card.compact[data-tier]:not([data-takeover]) {
+  box-shadow: inset 0 0 0 calc(1px / var(--map-zoom)) var(--needs-me-frame),0 4px 0 var(--act-undermap-card-drop),inset 0 0 0 999px var(--act-undermap-card-wash);
+}
+
+.map-area[data-layer=below] .map-card.compact[data-tier=asking]:not([data-takeover]),
+.map-area[data-layer=below] .map-card.compact[data-tier][data-outcome=good]:not([data-takeover]) {
+  box-shadow: inset 0 0 0 calc(2px / var(--map-zoom)) var(--needs-me-frame),0 4px 0 var(--act-undermap-card-drop),inset 0 0 0 999px var(--act-undermap-card-wash);
+}
+
+.map-area[data-layer=below] .map-card.compact[data-session-lost]:not([data-tier],[data-takeover]) {
+  box-shadow: inset 0 0 0 calc(1px / var(--map-zoom)) var(--act-session-lost-edge),0 4px 0 var(--act-undermap-card-drop),inset 0 0 0 999px var(--act-undermap-card-wash);
+}
+
 .map-area[data-layer=below] .project-neighborhood-title {
   color: var(--act-undermap-ink);
 }

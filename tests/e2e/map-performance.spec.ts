@@ -206,3 +206,71 @@ test('map performance: 500 items with project dashboards, pan/zoom across the th
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+for (const cues of [false, true]) test(`map performance: 500 items ${cues ? 'with' : 'without'} status cue rows, zoom through the sizes where cards grow`, async ({}, testInfo) => {
+  test.setTimeout(90_000);
+  const fixture = denseMap(500, { cues }), directory = await mkdtemp(join(tmpdir(), 'craft-dense-cues-'));
+  const store = new SqliteStore(join(directory, 'workspace.sqlite'));
+  try {
+    await store.update(() => fixture); await store.writeView('desktop', { camera: { x: 40, y: 40, zoom: .55 } });
+    const settings = store.readSettings(); store.writeSettings({ expectedRevision: settings.revision, value: { ...settings.value, mapDashboards: { enabled: false, belowZoom: .45 } } });
+  } finally { store.close(); }
+  const scrollbars = process.platform === 'darwin' ? ['-AppleShowScrollBars', 'WhenScrolling'] : [];
+  const app = await electron.launch({ args: ['.', '--force-device-scale-factor=1', '--disable-lcd-text', '--force-color-profile=srgb', ...scrollbars], env: { ...process.env, ACT_TEST_DATA_DIR: directory } });
+  const phases: Record<string, unknown> = {};
+  try {
+    const page = await app.firstWindow();
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1600, 1000));
+    await expect(page.getByText('Desktop connected')).toBeVisible();
+    await expect(page.locator('[data-item-id^="item-"]')).toHaveCount(500);
+    await page.mouse.move(800, 500);
+    // Per zoom step: the cue fits it ran, and the label rows that appeared or whose cue forms changed.
+    const formChanges = () => page.evaluate(() => {
+      const store = window as unknown as { cueForms?: Map<string, string> }, before = store.cueForms ?? new Map<string, string>(), now = new Map<string, string>();
+      for (const row of document.querySelectorAll('.item-indicators.indicator-labels'))
+        now.set(row.closest('[data-item-id]')?.getAttribute('data-item-id') ?? '', [...row.querySelectorAll(':scope > [data-indicator]')].map(cue => `${cue.getAttribute('data-short') ?? 'full'}:${cue.textContent}`).join('|'));
+      store.cueForms = now;
+      return { rows: [...now].filter(([id, forms]) => before.get(id) !== forms).length, fits: window.craftingPerformance.snapshot().metrics['map.cue-fit'].count };
+    });
+    // Small Command-wheel zoom steps from 0.55 past 1 and back: every step changes every card's width and data.
+    const zooms: number[] = [], steps: { fits: number; changedRows: number }[] = [];
+    await formChanges();
+    await page.keyboard.down('Meta');
+    for (const delta of [-1, 1]) for (let step = 0; step < 14; step++) {
+      await page.mouse.wheel(0, delta * 40);
+      await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+      if (delta === -1 && step === 0) await page.evaluate(() => window.craftingPerformance.reset());
+      const fitsBefore = steps.reduce((sum, entry) => sum + entry.fits, 0), changes = await formChanges();
+      steps.push({ fits: changes.fits - fitsBefore, changedRows: changes.rows });
+      zooms.push(Number(await page.locator('.map-area').getAttribute('data-zoom')));
+      if (delta === -1 && step === 13) phases.labelledCues = await page.locator('.item-indicators.indicator-labels > [data-indicator]').count();
+    }
+    await page.keyboard.up('Meta');
+    phases.zooms = zooms;
+    phases.cueSteps = steps;
+    phases.navigation = await page.evaluate(() => window.craftingPerformance.snapshot());
+    const navigation = phases.navigation as Awaited<ReturnType<Window['craftingPerformance']['snapshot']>>;
+    expect(Math.max(...zooms)).toBeGreaterThan(1);
+    // Frame intervals are reported, not gated: zooming 500 full cards misses the frame budget with or without cue rows.
+    // The cue rows' cost is gated by count: a row is fitted only when it starts showing labels or its width crosses a point
+    // where its forms change, so a zoom step fits no more rows than it changes. Fit time has a loose bound only.
+    const fit = navigation.metrics['map.cue-fit'];
+    if (cues) {
+      expect(phases.labelledCues).toBeGreaterThan(20);
+      expect(fit.count).toBeGreaterThan(0);
+      for (const [index, entry] of steps.entries()) expect(entry.fits, `zoom step ${index} to ${zooms[index]}`).toBeLessThanOrEqual(entry.changedRows);
+      expect(fit.p95).toBeLessThan(1);
+      expect(fit.total).toBeLessThan(zooms.length * 20);
+    } else expect(fit.count).toBe(0);
+    // Room checks have their own metric, outside the fit count: none of these cards has a cue on a line of its own.
+    expect(navigation.metrics['map.cue-room']?.count).toBe(0);
+  } finally {
+    const path = testInfo.outputPath('map-performance.json'); await writeFile(path, JSON.stringify({ fixture: { items: 500, projects: 10, links: 1250, cues }, phases }, null, 2));
+    await testInfo.attach('map-performance', { path, contentType: 'application/json' });
+    console.log(`Cue map performance report: ${path}`);
+    await exitWithoutShutdown(app);
+    const client = await connectWorkspace(directory).catch(() => undefined);
+    if (client) { const ended = once(client, 'disconnected', { signal: AbortSignal.timeout(5000) }); await client.call('admin.shutdown'); await ended; client.close(); }
+    await rm(directory, { recursive: true, force: true });
+  }
+});

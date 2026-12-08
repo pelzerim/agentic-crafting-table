@@ -179,3 +179,10 @@ test('a box caller can neither add nor see an Advent item type, nor place an ite
   assert.deepEqual(read.result.state.nodes.map(node => node.id), ['own']);
   assert.ok(read.result.state.resources.every(resource => !resource.pluginId.startsWith('advent.')));
 });
+
+test('AGENT-07f: a box agent states its own background wait and no other item’s', () => {
+  const wait = (nodeId: string, agentNodeId: string) => ask('runtime.run', { action: 'agent.wait', nodeId, arguments: { agentNodeId, sentence: 'The suite', minutes: 10 } });
+  assert.deepEqual(wait('own', 'own').args, { action: 'agent.wait', nodeId: 'own', arguments: { agentNodeId: 'own', sentence: 'The suite', minutes: 10 } });
+  assert.throws(() => wait('local', 'local'), /only on its own item/);
+  assert.throws(() => wait('own', 'local'), /only on its own item/);
+});

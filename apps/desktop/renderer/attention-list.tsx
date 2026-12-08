@@ -1,6 +1,6 @@
 import { BadgeChips } from './badge-chips.tsx';
 import { mapBadges } from '../../../src/graph/badges.ts';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { WorkspaceState } from '../../../packages/core/control.ts';
 import type { AttentionHistoryEntry } from '../../../packages/workspace-service/sqlite-store.ts';
 import { NEEDS_ME, attentionAge, attentionReceipt, attentionCounts, attentionLabel, attentionReasons, attentionTierInfo, attentionTiers, needsMeButton, orderAttention } from '../../../src/graph/attention.ts';
@@ -9,7 +9,8 @@ import { isArchived, isBelow } from '../../../src/graph/archive.ts';
 import { agentSaid } from '../../../packages/core/last-line.ts';
 import { RailPanel } from './rail-panel.tsx';
 import type { PanelSize } from './rail-panel.tsx';
-import { useRailTool } from './rail-state.ts';
+import { RailDwell, useRailTool } from './rail-state.ts';
+import { AttentionHistoryPages } from './attention-history-pages.ts';
 import { shortcutKey, useWorkspaceShortcuts } from './shortcuts.ts';
 import { ItemIcon } from './icons.tsx';
 import { TierCounts, TierMark } from './ui/tier-mark.tsx';
@@ -24,7 +25,6 @@ const short = (at: number) => {
   const time = date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
   return days <= 0 ? time : days < 7 ? `${date.toLocaleDateString(undefined, { weekday: 'short' })} ${time}` : date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 };
-const PAGE = 10;
 const PANEL_WIDTH = 400;
 const words = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}#]+/gu) ?? [];
 /** The summary without the parts that only repeat the reason shown above it. */
@@ -32,6 +32,8 @@ const freshSummary = (summary: string, reasons: string[]) => {
   const said = new Set(reasons.flatMap(words));
   return summary.split(' · ').filter(part => !words(part).every(word => said.has(word))).join(' · ');
 };
+/** What the agent last said, or its recap, wins over its status summary; either drops the parts that only repeat the reason. */
+const rowSummary = (node: WorkspaceState['nodes'][number] | undefined, reasons: string[]) => agentSaid(node) ?? freshSummary(node?.summary.trim() ?? '', reasons);
 const FOCUSABLE = 'button:not(:disabled),[href],[tabindex]:not([tabindex="-1"])';
 /** Groups the person folded in Needs me, remembered on this Mac only. */
 const FOLDED_KEY = 'craft.needsMe.folded';
@@ -61,19 +63,10 @@ const covers = (panel: DOMRect, card: DOMRect) => {
 
 /** Seen Needs me cycles, newest first; scrolling to the end loads the next page. */
 function useAttentionHistory(refresh: string) {
-  const [history, setHistory] = useState<{ entries: AttentionHistoryEntry[]; more: boolean }>({ entries: [], more: false });
-  const [failed, setFailed] = useState<{ offset: number; limit: number }>();
-  const loaded = useRef(0), request = useRef(0);
-  const load = useCallback(async (offset: number, limit: number) => {
-    const token = ++request.current; setFailed(undefined);
-    const page = await window.craftingTable.attentionHistory(offset, limit).catch(() => undefined);
-    if (token !== request.current) return;
-    if (!page) { setFailed({ offset, limit }); return; }
-    setHistory(old => { const entries = offset ? [...old.entries.slice(0, offset), ...page.entries] : page.entries; loaded.current = entries.length; return { entries, more: page.more }; });
-  }, []);
-  useEffect(() => { void load(0, Math.max(PAGE, loaded.current)); }, [refresh, load]);
-  return { ...history, failed: Boolean(failed), retry: () => { if (failed) void load(failed.offset, failed.limit); },
-    next: () => { if (history.more && !failed) void load(history.entries.length, PAGE); } };
+  const [pages] = useState(() => new AttentionHistoryPages((offset, limit) => window.craftingTable.attentionHistory(offset, limit), view => setView(view)));
+  const [view, setView] = useState(pages.view);
+  useEffect(() => { void pages.reload(); }, [refresh, pages]);
+  return { ...view, retry: () => void pages.retry(), next: () => void pages.next() };
 }
 
 interface AttentionRowsProps { items: AttentionItem[]; muted?: AttentionItem[];
@@ -151,15 +144,22 @@ function AttentionRows({ items, muted = [], counting, state, reveal, locate, hig
     if (!end.current || !history.more || history.failed) return;
     const observer = new IntersectionObserver(entries => { if (entries.some(entry => entry.isIntersecting)) next.current(); });
     observer.observe(end.current); return () => observer.disconnect();
-  }, [history.more, history.entries.length, history.failed]);
+  }, [history.more, history.loads, history.failed]);
   const earlier = (entry: AttentionHistoryEntry) => {
     const node = nodes.get(entry.nodeId) ?? (entry.resourceId ? state.nodes.find(node => node.resourceId === entry.resourceId && !isArchived(node, state.nodes)) ?? state.nodes.find(node => node.resourceId === entry.resourceId) : undefined);
-    return { node, status: !node ? 'Deleted · no longer on your table' : isArchived(node, state.nodes) ? 'Archived' : isBelow(node, state.nodes) ? 'In Undermap' : undefined };
+    const live = node && !isArchived(node, state.nodes) ? node : undefined;
+    return { node, live, status: !node ? 'Deleted · no longer on your table' : !live ? 'Archived' : isBelow(live, state.nodes) ? 'In Undermap' : undefined };
   };
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 30_000); return () => clearInterval(timer); }, []);
-  // What the agent last said, or its recap, wins over its status summary; either drops the parts that only repeat the reason.
-  const summaries = new Map([...items, ...muted].map(item => { const node = nodes.get(item.node.id); return [item.identity, agentSaid(node) ?? freshSummary(node?.summary.trim() ?? '', item.details)]; }));
+  const summaries = new Map([...items, ...muted].map(item => [item.identity, rowSummary(nodes.get(item.node.id), item.details)]));
+  // An Earlier row opens once the pointer rests on it, or at once for keyboard focus; the pointer's row wins.
+  const [pointedEarlier, setPointedEarlier] = useState<string>(), [focusedEarlier, setFocusedEarlier] = useState<string>(), earlierDwellKey = useRef<string>(undefined);
+  const [earlierDwell] = useState(() => new RailDwell(() => setPointedEarlier(earlierDwellKey.current)));
+  useEffect(() => () => earlierDwell.dispose(), [earlierDwell]);
+  // A row that left the list, or a folded Earlier, holds nothing open.
+  const shownEarlier = new Set(folded.has('earlier') ? [] : history.entries.map(entry => entry.key));
+  const openEarlier = [pointedEarlier, focusedEarlier].find(key => key && shownEarlier.has(key));
   const inspected = [...items, ...(mutedOpen ? muted : [])].filter(item => !folded.has(item.tier)).find(item => item.identity === (hovered ?? focused))?.node.id;
   useEffect(() => { highlight(inspected); return () => highlight(undefined); }, [inspected, highlight]);
   useEffect(() => {
@@ -169,11 +169,11 @@ function AttentionRows({ items, muted = [], counting, state, reveal, locate, hig
     return () => setOccluded(false);
   }, [inspected, setOccluded]);
   useEffect(() => {
-    const clear = () => { setHovered(undefined); setFocused(undefined); };
+    const clear = () => { setHovered(undefined); setFocused(undefined); earlierDwell.leave(); setPointedEarlier(undefined); setFocusedEarlier(undefined); };
     window.addEventListener('blur', clear); return () => window.removeEventListener('blur', clear);
-  }, []);
+  }, [earlierDwell]);
   const row = (item: AttentionItem, muted = false) => <div key={item.identity} className="attention-row" data-tier={item.tier} data-outcome={muted ? undefined : item.outcome}
-      onPointerEnter={() => { setHovered(item.identity); setFocused(undefined); }} onPointerLeave={() => setHovered(undefined)}
+      onPointerEnter={() => { setHovered(item.identity); setFocused(undefined); setFocusedEarlier(undefined); }} onPointerLeave={() => setHovered(undefined)}
       onPointerDown={() => setFocused(undefined)}
       onMouseDown={event => { if (event.button === 1) event.preventDefault(); }}
       onAuxClick={event => { if (event.button !== 1) return; event.preventDefault(); openWeb?.(item.node.id); dismiss(item.node.id); }}
@@ -198,21 +198,58 @@ function AttentionRows({ items, muted = [], counting, state, reveal, locate, hig
         <PixelGlyph name="moon" /><span>Muted · {muted.length}</span><PixelGlyph name="chevron" /></button>
       {mutedOpen && muted.map(item => row(item, true))}
     </div>}
-    {(history.entries.length > 0 || history.failed) && <div className="attention-earlier" role="group" aria-label="Earlier" data-folded={folded.has('earlier') || undefined}>
-      <h3><button type="button" className="attention-fold" aria-expanded={!folded.has('earlier')} title={folded.has('earlier') ? 'Expand Earlier' : 'Collapse Earlier'} onClick={() => toggle('earlier')}>
+    {(history.entries.length > 0 || history.failed) && <div className="attention-earlier" role="group" aria-label="Earlier" data-folded={folded.has('earlier') || undefined} onWheel={() => earlierDwell.leave()}>
+      <h3><button type="button" className="attention-fold" aria-expanded={!folded.has('earlier')} title={folded.has('earlier') ? 'Expand Earlier' : 'Collapse Earlier'} onClick={() => { earlierDwell.leave(); setPointedEarlier(undefined); toggle('earlier'); }}>
         <span>Earlier</span><PixelGlyph name="chevron" /></button></h3>
-      {!folded.has('earlier') && history.entries.map(entry => { const { node, status } = earlier(entry), open = () => { if (!node) return; if (isArchived(node, state.nodes)) { unavailable('This item is archived or unavailable. Restore it from Archive to show it on the map.'); return; } reveal(node.id); close(); };
+      {!folded.has('earlier') && history.entries.map(entry => { const { node, live, status } = earlier(entry), open = () => { if (!node) return; if (!live) { unavailable('This item is archived or unavailable. Restore it from Archive to show it on the map.'); return; } reveal(node.id); close(); };
         const seen = `${entry.outcome === 'seen' ? 'Seen' : 'Cleared'} ${short(entry.seenAt)}`;
-        return <div key={entry.key} className="attention-row" data-gone={!node || undefined}>
+        const reasons = entry.notes?.length ? entry.notes : entry.reasons.map(reason => attentionReasons[reason]);
+        // An archived or deleted item shows only what the entry stored; a live one adds what it is doing now.
+        const summary = live && rowSummary(live, reasons);
+        const recordLine = [entry.project, entry.raisedAt ? `Raised ${when(entry.raisedAt)}` : '', `${entry.outcome === 'seen' ? 'Seen' : 'Cleared'} ${when(entry.seenAt)}`, live?.completedAt ? 'Marked done' : ''].filter(Boolean).join(' · ');
+        return <div key={entry.key} className="attention-row" data-gone={!node || undefined}
+          onPointerEnter={event => { earlierDwellKey.current = entry.key; earlierDwell.enter(event.clientX, event.clientY); setFocusedEarlier(key => key === entry.key ? key : undefined); }}
+          onPointerMove={event => { earlierDwellKey.current = entry.key; earlierDwell.move(event.clientX, event.clientY); }}
+          onPointerLeave={() => { earlierDwell.leave(); setPointedEarlier(key => key === entry.key ? undefined : key); }}
+          onPointerDown={() => earlierDwell.click()}
+          onFocusCapture={event => { if (event.target.matches(':focus-visible')) setFocusedEarlier(entry.key); }}
+          onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocusedEarlier(key => key === entry.key ? undefined : key); }}>
           <button className="attention-entry" aria-label={`Open earlier ${entry.title}`} disabled={!node} onClick={open}
-            title={[entry.project, entry.raisedAt ? `Raised ${when(entry.raisedAt)}` : '', `${entry.outcome === 'seen' ? 'Seen' : 'Cleared'} ${when(entry.seenAt)}`].filter(Boolean).join(' · ')}>
-            <strong>{entry.title}</strong><span>· {(entry.notes?.length ? entry.notes : entry.reasons.map(reason => attentionReasons[reason])).join(' · ')}{status ? ` · ${status}` : ''}</span>
+            aria-description={[reasons.join(' · '), status, summary, recordLine].filter(Boolean).join(' · ')}>
+            <strong>{entry.title}</strong><span>· {reasons.join(' · ')}{status ? ` · ${status}` : ''}</span>
             <small className="attention-time">{seen}</small>
           </button>
-          {node && !isArchived(node, state.nodes) && <div className="attention-actions"><Button size="sm" className="attention-locate" aria-label={`Go to earlier ${entry.title} on map`} title="Show on map" onClick={() => locate(node.id)}><PixelGlyph name="crosshair" /></Button></div>}
+          {live && <div className="attention-actions"><Button size="sm" className="attention-locate" aria-label={`Go to earlier ${entry.title} on map`} title="Show on map" onClick={() => locate(live.id)}><PixelGlyph name="crosshair" /></Button></div>}
+          {openEarlier === entry.key && <EarlierDetail reasons={reasons} status={status} summary={summary} said={Boolean(summary && agentSaid(live))} recordLine={recordLine} />}
         </div>; })}
       {folded.has('earlier') ? null : history.failed ? <p className="attention-more-error" role="alert">Couldn't load earlier<Button size="sm" onClick={history.retry}>Retry</Button></p>
         : history.more && <div ref={end} className="attention-more" role="status"><i aria-hidden="true" />Loading earlier…</div>}
     </div>}
   </>;
+}
+
+/** An open Earlier row's full reason, what its item is doing now and its stored record. It is drawn over the
+ * rows below, or above when there is more room there, and lets the pointer through, so no row moves under the
+ * pointer. Where neither side has room for all of it, it is cut to the sheet. */
+function EarlierDetail({ reasons, status, summary, said, recordLine }: { reasons: string[]; status?: string; summary?: string; said: boolean; recordLine: string }) {
+  const ref = useRef<HTMLDivElement>(null), reason = reasons.join(' · ');
+  useLayoutEffect(() => {
+    const detail = ref.current, row = detail?.parentElement?.getBoundingClientRect(), sheet = detail?.closest('.rail-panel-body')?.getBoundingClientRect();
+    if (!detail || !row || !sheet) return;
+    detail.style.maxHeight = '';
+    const height = detail.offsetHeight, below = sheet.bottom - row.bottom, above = row.top - sheet.top;
+    const up = height > below && above > below, room = Math.max(0, up ? above : below);
+    detail.toggleAttribute('data-above', up);
+    if (height > room) detail.style.maxHeight = `${room}px`;
+    const lies = detail.getBoundingClientRect();
+    const covered = [...detail.parentElement!.parentElement!.querySelectorAll<HTMLElement>(':scope > .attention-row')]
+      .filter(other => { const box = other.getBoundingClientRect(); return other !== detail.parentElement && box.bottom > lies.top && box.top < lies.bottom; });
+    for (const other of covered) other.toggleAttribute('data-covered', true);
+    return () => { for (const other of covered) other.removeAttribute('data-covered'); };
+  }, [reason, status, summary, recordLine]);
+  return <div ref={ref} className="attention-earlier-detail" aria-hidden="true">
+    <span className="attention-earlier-reason"><AttentionPhrases details={reasons} outcomes={[]} />{status && ` · ${status}`}</span>
+    {summary && <span className="attention-earlier-summary" data-said={said || undefined}>{summary}</span>}
+    <small>{recordLine}</small>
+  </div>;
 }

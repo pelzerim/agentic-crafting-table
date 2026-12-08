@@ -293,6 +293,7 @@ test('Explain architecture launches one connected Claude session from the frozen
     assert.equal(launched.state, 'launched'); assert.equal(fake.launches.length, 1);
     const { request, hosted } = fake.launches[0];
     assert.equal(request.pluginId, 'agent.session'); assert.equal(request.projectId, 'project'); assert.equal(request.title, 'Architecture · #42');
+    assert.equal(hosted.remoteControlName, 'Explaining architecture of fixture/billing#42', 'its Remote Control session says what it does and for which pull request');
     assert.deepEqual(request.connection && { otherId: request.connection.otherId, kind: request.connection.kind, sourceIsNew: request.connection.sourceIsNew }, { otherId: 'pr', kind: 'context', sourceIsNew: false });
     assert.equal(request.data.provider, 'claude'); assert.equal(request.data.cwd, join(f.directory, 'isolated'));
     assert.deepEqual(trusted, [[join(f.directory, 'isolated'), 0]], 'its folder is trusted for Claude before the session starts');

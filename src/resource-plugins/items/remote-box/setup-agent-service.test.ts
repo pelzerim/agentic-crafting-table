@@ -20,7 +20,7 @@ test('BOX-SETUP-AGENT-02, -08: the service starts the box setup agent hidden, un
     const started = await service.start({ requestId: 'r', nodeId: 'setup-node', resourceId: 'res', title: 'Box setup agent', placedBy: 'agent-1' }, { boxId: 'box-1', prompt: 'Fix it', environment: { [SETUP_AGENT_VARIABLES[0]]: 'person' }, tools: ['box_setup_status'] });
     assert.equal(started.sessionId, 'session-1');
     const [request, hosted] = launches[0];
-    assert.deepEqual(request.hidden, { label: 'box setup agent' }); assert.equal(request.pluginId, 'agent.session'); assert.equal(request.placedBy, 'agent-1');
+    assert.deepEqual(request.hidden, { label: 'box setup agent', for: 'agent-1' }); assert.equal(request.pluginId, 'agent.session'); assert.equal(request.placedBy, 'agent-1');
     // It works in an empty folder of its own under the data folder, never in the person's project.
     // Where Claude may show it: as given, resolved (the temp folder is behind a link here), and from the home folder as ~.
     const [folder, ...others] = service.folders('box-1');

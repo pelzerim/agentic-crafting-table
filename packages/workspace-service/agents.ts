@@ -24,9 +24,10 @@ import { isAbsolute } from 'node:path';
 import { skillListSchema, skillRunSchema } from '../core/skills.ts';
 import { isArchived, isBelow } from '../../src/graph/archive.ts';
 import { agentReadiness, isPermissionPrompt } from './rollout-validation.ts';
-import { BACKGROUND_STALE_MS, backgroundSummary, outstanding, teammateKey } from './agent-background.ts';
+import { AGENT_WAIT_MAX_MINUTES, BACKGROUND_STALE_MS, backgroundSummary, outstanding, releaseDue, teammateKey, turnEndOf, waitRefusal } from './agent-background.ts';
+import { ATTENTION_NOTE_LENGTH, ATTENTION_NOTE_UNITS, plainLine, visibleCharacters } from '../../src/graph/attention.ts';
 import { agentScene, sceneChanges } from './agent-scene.ts';
-import type { BackgroundState, BackgroundTask } from './agent-background.ts';
+import type { BackgroundState, BackgroundTask, TurnEnd } from './agent-background.ts';
 import { attachPublishedArtifact } from './agent-artifacts.ts';
 import { applyAtHead } from './apply-at-head.ts';
 import { pendingName } from './agent-names.ts';
@@ -54,7 +55,9 @@ export const hookSchema = z.object({ nodeId: z.string().min(1).max(200), process
   lastMessage: z.string().max(2000).optional(), taskId: z.string().min(1).max(200).optional(), model: z.string().min(1).max(200).optional(), previousModel: z.string().min(1).max(200).optional(), effort: z.string().regex(EFFORT).optional(), interrupt: z.boolean().optional(), worktree: z.boolean().optional(),
   notificationType: z.string().max(100).optional(), toolName: z.string().max(500).optional(), recipient: z.string().min(1).max(64).optional(), agentId: z.string().min(1).max(200).optional(), teammate: z.string().min(1).max(200).optional(),
   backgroundTasks: z.array(z.object({ id: z.string().min(1).max(200), type: z.string().max(100), status: z.string().max(100).optional(), name: z.string().min(1).max(64).optional() })).max(100).optional(),
-  launched: z.object({ id: z.string().min(1).max(200), kind: z.literal('subagent') }).optional(), permissionMode: z.enum(PERMISSION_MODES).optional(),
+  launched: z.object({ id: z.string().min(1).max(200), kind: z.enum(['subagent', 'shell', 'monitor']) }).optional(), permissionMode: z.enum(PERMISSION_MODES).optional(),
+  promptedBy: z.enum(['person', 'background']).optional(),
+  promptSource: z.string().max(40).optional(),
   artifact: z.object({ url: z.string().max(2048).refine(url => Boolean(parseClaudeArtifactUrl(url)), 'Not a claude.ai artifact URL'), title: z.string().trim().min(1).max(200).optional() }).optional(),
 });
 type HookEvent = z.infer<typeof hookSchema>;
@@ -75,6 +78,12 @@ export interface HostedAgents {
   /** Where a launch without a project folder starts. */
   fallbackDirectory(): string;
 }
+/** A value as one word of the service log, whatever a hook caller sent. */
+const logWord = (value: string) => value.replace(/[^\w.-]/g, '_').slice(0, 40);
+/** One line per turn end, without the prompt: the item, the `source` its prompt hook carried, whether a prompt hook started the
+ * turn, who the rule took to start it and what the turn end became. Grep `agent-turn-end` to read what Claude Code sends. */
+export const turnEndLine = (nodeId: string, state: BackgroundState | undefined, decided: string) =>
+  `agent-turn-end item=${logWord(nodeId)} source=${logWord(state?.turnPromptSource ?? 'none')} prompt-hook=${state?.turnPromptSource === undefined ? 'no' : 'yes'} started-by=${state?.turnStartedBy ?? 'person'} decided=${decided}`;
 export class AgentCoordinator {
   private directory: string;
   private options: RuntimeOptions;
@@ -103,6 +112,8 @@ export class AgentCoordinator {
     if (!this.placements) throw new Error('Agents cannot run on a box here.');
     this.placements.check(state, nodeId, data);
   }
+  /** Where the one diagnostic line per turn end goes (AGENT-07f): the service log, beside its other hook bookkeeping. */
+  diagnostic: (line: string) => void = line => { process.stderr.write(`${line}\n`); };
   constructor(directory: string, options: RuntimeOptions, control: WorkspaceControl, sessions: SessionCoordinator, context: AgentContextCoordinator, changed: () => Promise<void>, observations: Observations) {
     this.directory = directory; this.options = options; this.control = control; this.sessions = sessions; this.context = context; this.changed = changed;
     this.observations = observations;
@@ -125,7 +136,7 @@ export class AgentCoordinator {
    * A permission prompt the person answered in the terminal, with no hook after
    * it, is repaired the same way; readiness requires that answer. */
   async settleQuiet(now = Date.now) {
-    const state = await this.control.read(), commands: WorkspaceCommand[] = [];
+    const state = await this.control.read(), commands: WorkspaceCommand[] = [], marks: [string, { turnEnd?: TurnEnd; released?: 'finished' | 'still-waiting' }][] = [];
     for (const node of state.nodes) {
       const session = node.activity === 'working' || node.beside || node.pose ? findById(state.resources, node.resourceId) : undefined;
       // A window that ran out (a quiet helper, a command's hold) changes the scene without any hook; the update below replaces it
@@ -136,14 +147,37 @@ export class AgentCoordinator {
         if (scene) commands.push({ type: 'node.update', id: node.id, ...scene });
       }
       const prompted = node.attention === 'input' && node.attentionNote === 'Agent needs permission';
-      if (!prompted && (node.activity !== 'working' || node.attention === 'input')) continue;
       const resource = findById(state.resources, node.resourceId);
       if (resource?.data.provider !== 'claude' || typeof resource.data.sessionId !== 'string') continue;
-      const sessionId = resource.data.sessionId, waiting = this.waitingInBackground(sessionId, now());
+      const sessionId = resource.data.sessionId, stated = this.observations.agentBackground(sessionId);
+      // A held or due finish is raised by the clock alone (AGENT-07f): no hook comes when nothing happens. A process that is gone
+      // (lost, exited) or an archived item is never released: its wait ends with it.
+      const waits = stated?.wait !== undefined || stated?.sincePersonPrompt?.finishDueFrom !== undefined || stated?.sincePersonPrompt?.withheldFrom !== undefined;
+      if (node.archivedAt || node.pose === 'ended') {
+        if (waits) this.observations.observeBackground(sessionId, { observedAt: now(), endWait: true });
+        if (node.archivedAt) continue;
+      }
+      // The hold's own stored state decides, not what another path last wrote to the item; work still outstanding keeps it.
+      const held = Boolean(stated?.turnEnded && stated.wait?.heldAt !== undefined);
+      const release = stated && node.pose !== 'ended' && !outstanding(stated, now()).length && !prompted && node.attention !== 'input' && node.attention !== 'error' ? releaseDue(stated, now()) : undefined;
+      if (release && stated) {
+        const from = stated.wait?.heldAt ?? stated.sincePersonPrompt?.withheldFrom ?? stated.sincePersonPrompt?.finishDueFrom;
+        const eventId = `claude:${sessionId}:${from}:${release}`;
+        // A wait that outlived what the agent said needs a look: My turn, neutral, in the completion source the next finish replaces.
+        commands.push({ type: 'node.update', id: node.id, ...this.settled([]) }, ...release === 'finished' ? completionAttention(node, eventId, 'Agent finished')
+          : node.attentionEvents?.completion === eventId ? [] : [{ type: 'attention.set' as const, id: node.id, source: 'completion', reason: 'review' as const, note: `Still waiting: ${stated.wait!.sentence}`, outcome: 'neutral' as const, eventId }]);
+        marks.push([sessionId, { released: release }]);
+        continue;
+      }
+      if (held && !prompted) continue;
+      if (!prompted && (node.activity !== 'working' || node.attention === 'input')) continue;
+      const waiting = this.waitingInBackground(sessionId, now());
       if (prompted ? !isPermissionPrompt(this.observations.agentObservation(sessionId)?.event) : waiting.length) continue;
       const background = prompted ? undefined : this.observations.agentBackground(sessionId);
       if (background?.turnEnded && !background.waking && background.tasks.length) {
-        commands.push({ type: 'node.update', id: node.id, ...this.settled([]) }, ...completionAttention(node, `claude:${sessionId}:${background.observedAt}`, 'Agent finished'));
+        const ended = this.turnEnd(node, sessionId, background, now());
+        commands.push(...ended.commands);
+        if (ended.mark) marks.push([sessionId, { turnEnd: ended.mark }]);
         continue;
       }
       const readiness = await agentReadiness(this.sessions, state, { nodeId: node.id, sessionId }, sessionId => this.observations.agentObservation(sessionId), now);
@@ -151,8 +185,39 @@ export class AgentCoordinator {
       commands.push({ type: 'node.update', id: node.id, ...(prompted ? this.settled(waiting) : { activity: 'idle', summary: 'Ready for your next prompt' }) });
     }
     if (!commands.length) return;
-    try { await this.control.dispatch({ commandId: randomUUID(), expectedRevision: state.revision, actor: { kind: 'system', id: 'agent-quiet' }, commands }); await this.changed(); }
-    catch (error) { if ((error as { code?: string }).code !== 'REVISION_CONFLICT') throw error; }
+    try {
+      await this.control.dispatch({ commandId: randomUUID(), expectedRevision: state.revision, actor: { kind: 'system', id: 'agent-quiet' }, commands });
+      for (const [sessionId, mark] of marks) this.observations.observeBackground(sessionId, { observedAt: now(), ...mark });
+      await this.changed();
+    } catch (error) { if ((error as { code?: string }).code !== 'REVISION_CONFLICT') throw error; }
+  }
+  /** A turn end that nothing else keeps working (AGENT-07f): held on the agent's stated wait, withheld because a finish was already raised, due later, or finished. `mark`
+   * is recorded once the commands are applied; a hold already recorded is not recorded again. */
+  private turnEnd(node: WorkspaceState['nodes'][number], sessionId: string, background: BackgroundState, at: number): { commands: WorkspaceCommand[]; mark?: TurnEnd } {
+    const ended = turnEndOf(background);
+    if (ended === 'held') {
+      const summary = `Waiting: ${background.wait!.sentence}`;
+      return { commands: node.activity === 'working' && node.attention === 'none' && node.summary === summary ? [] : [{ type: 'node.update', id: node.id, activity: 'working', attention: 'none', summary }],
+        ...(background.wait!.heldAt === undefined ? { mark: ended } : {}) };
+    }
+    return { commands: [{ type: 'node.update', id: node.id, ...this.settled([]) }, ...(ended === 'finished' ? completionAttention(node, `claude:${sessionId}:${background.observedAt}`, 'Agent finished') : [])], mark: ended };
+  }
+  /** The agent states what it waits for in this turn (AGENT-07f): at its turn end the item stays working on that sentence while a
+   * background shell or watcher of its session runs. Refused without one. */
+  async backgroundWait(nodeId: string, input: unknown, now = Date.now()) {
+    const args = z.object({ agentNodeId: z.string().min(1).max(200), sentence: z.string().max(500), minutes: z.number() }).strict().parse(input);
+    if (args.agentNodeId !== nodeId) throw new Error('An agent states only its own wait.');
+    if (!Number.isInteger(args.minutes) || args.minutes < 1 || args.minutes > AGENT_WAIT_MAX_MINUTES) throw new Error(`Say how many minutes you expect to wait, a whole number from 1 to ${AGENT_WAIT_MAX_MINUTES}.`);
+    const sentence = plainLine(args.sentence), length = visibleCharacters(sentence).length;
+    if (!sentence) throw new Error('Say in a few words what you wait for.');
+    if (length > ATTENTION_NOTE_LENGTH) throw new Error(`Keep the sentence to ${ATTENTION_NOTE_LENGTH} characters; this one has ${length}.`);
+    if (sentence.length > ATTENTION_NOTE_UNITS) throw new Error(`The sentence is too long: keep it to ${ATTENTION_NOTE_LENGTH} plain characters.`);
+    const state = await this.control.read(), resource = findById(state.resources, findById(state.nodes, nodeId)?.resourceId);
+    if (resource?.data.provider !== 'claude' || typeof resource.data.sessionId !== 'string') throw new Error('Only a Claude agent reports its background shells and watchers, so only Claude can wait this way.');
+    const refusal = waitRefusal(this.observations.agentBackground(resource.data.sessionId), now);
+    if (refusal) throw new Error(refusal);
+    this.observations.observeBackground(resource.data.sessionId, { observedAt: now, turnEnded: false, wait: { sentence, minutes: args.minutes } });
+    return { waiting: sentence, minutes: args.minutes };
   }
   async savedSessions(query: string, offset: number, provider = 'claude', cursor?: string) { return agentProvider(provider).discover(await this.control.read(), query, offset, cursor); }
   async models(provider: unknown) { return agentProvider(provider).models(); }
@@ -459,7 +524,7 @@ export class AgentCoordinator {
     const known = turnEnded === undefined && event.event !== 'SessionStart' ? this.observations.agentBackground(event.processSessionId)
       : this.observations.observeBackground(event.processSessionId, { observedAt: event.observedAt, snapshot: event.backgroundTasks, launched: event.launched, turnEnded, poked: !turnEnded && TEAM_TOOLS.includes(event.toolName ?? ''), ...(event.recipient ? { recipient: event.recipient } : {}),
         ...(event.toolName === 'Bash' && event.event === 'PreToolUse' ? { shell: 'start' as const } : event.toolName === 'Bash' && event.event === 'PostToolUse' ? { shell: 'end' as const } : {}),
-        ...(event.event === 'SessionStart' && event.model ? { model: { to: event.model } } : {}), ...(event.permissionMode ? { permissionMode: event.permissionMode } : {}), ...(['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse'].includes(event.event) ? { worktree: event.worktree === true } : {}) });
+        ...(event.promptedBy ? { promptedBy: event.promptedBy } : {}), ...(event.promptSource ? { promptSource: event.promptSource } : {}), ...(event.event === 'SessionStart' && event.model ? { model: { to: event.model } } : {}), ...(event.permissionMode ? { permissionMode: event.permissionMode } : {}), ...(['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse'].includes(event.event) ? { worktree: event.worktree === true } : {}) });
     return known ? outstanding(known, event.observedAt) : [];
   }
   /** Where an item stands once nothing asks for the person: its outstanding background work, or ready. */
@@ -492,7 +557,8 @@ export class AgentCoordinator {
       const prompted = background.turnEnded && node.attention === 'input' && node.attentionNote === 'Agent needs permission' && !others;
       const answered = prompted && (recorded ? last?.event === event.event && last.observedAt === event.observedAt
         : isPermissionPrompt(last?.event) && (recorded = this.observations.observeAgent(event.processSessionId, event.observedAt, event.event)));
-      const waiting = outstanding(background, event.observedAt), summary = backgroundSummary(waiting) ?? 'Claude is working';
+      const hold = background.turnEnded && background.wait?.heldAt !== undefined ? `Waiting: ${background.wait.sentence}` : undefined;
+      const waiting = outstanding(background, event.observedAt), summary = backgroundSummary(waiting) ?? hold ?? 'Claude is working';
       if (!answered && (!stopped || !background.turnEnded || node.activity !== 'working' || node.attention !== 'none' || node.summary === summary)) return {};
       try {
         await this.control.dispatch({ commandId: randomUUID(), expectedRevision: state.revision, actor: { kind: 'provider', id: event.processSessionId }, commands: [{ type: 'node.update', id: node.id, ...(answered ? this.settled(waiting, tracked) : { summary }) }] });
@@ -522,9 +588,13 @@ export class AgentCoordinator {
       if (!background.turnEnded || background.waking || summary === backgroundSummary(before)) return {};
       const resting = node.activity === 'idle' && (node.attention === 'none' || (node.attention === 'input' && node.attentionNote === 'Agent waiting'));
       if (!(node.activity === 'working' && node.attention === 'none') && !(summary && resting)) return {};
-      const commands: WorkspaceCommand[] = summary ? [{ type: 'node.update', id: node.id, activity: 'working', attention: 'none', summary }]
-        : [{ type: 'node.update', id: node.id, ...this.settled([]) }, ...completionAttention(node, `claude:${event.processSessionId}:${event.observedAt}`, 'Agent finished')];
-      try { await this.control.dispatch({ commandId: randomUUID(), expectedRevision: state.revision, actor: { kind: 'provider', id: event.processSessionId }, commands }); await this.changed(); return {}; }
+      const ended = summary ? undefined : this.turnEnd(node, event.processSessionId, { ...background, observedAt: event.observedAt }, event.observedAt);
+      const commands: WorkspaceCommand[] = ended ? ended.commands : [{ type: 'node.update', id: node.id, activity: 'working', attention: 'none', summary: summary! }];
+      try {
+        if (commands.length) await this.control.dispatch({ commandId: randomUUID(), expectedRevision: state.revision, actor: { kind: 'provider', id: event.processSessionId }, commands });
+        if (ended?.mark) this.observations.observeBackground(event.processSessionId, { observedAt: event.observedAt, turnEnd: ended.mark });
+        await this.changed(); return {};
+      }
       catch (error) { if ((error as { code?: string }).code !== 'REVISION_CONFLICT') throw error; }
     }
     throw new Error('Agent status changed concurrently; a newer observation will reconcile it');
@@ -584,8 +654,12 @@ export class AgentCoordinator {
           this.observations.observeBackground(event.processSessionId, { observedAt: event.observedAt, launched: event.launched, ...(event.toolName === 'Bash' ? { shell: 'end' as const } : {}) });
         return { ignored: true };
       }
-      const waiting = this.background(event), waitingSummary = event.event === 'Stop' ? backgroundSummary(waiting) : undefined;
-      if (waiting.length && event.event === 'Notification' && event.notificationType === 'idle_prompt') return {};
+      const waiting = this.background(event), outstandingSummary = event.event === 'Stop' ? backgroundSummary(waiting) : undefined, known = this.observations.agentBackground(event.processSessionId);
+      // A turn end nothing else keeps working is held on the agent's stated wait, withheld because a finish was already raised, due later or finished (AGENT-07f).
+      const ended: TurnEnd | undefined = event.event === 'Stop' && !outstandingSummary ? known ? turnEndOf(known) : 'finished' : undefined;
+      const waitingSummary = outstandingSummary ?? (ended === 'held' ? `Waiting: ${known!.wait!.sentence}` : undefined);
+      const held = Boolean(known?.turnEnded && known.wait?.heldAt !== undefined);
+      if ((waiting.length || held) && event.event === 'Notification' && event.notificationType === 'idle_prompt') return {};
       // A goal met at or after the agent's last turn end is why it idles: its end, not the idle notice, speaks for the item.
       const goal = resource.data.goal as { state?: string; endedAt?: string } | undefined;
       if (event.event === 'Notification' && event.notificationType === 'idle_prompt' && goalMetSince(goal, node.turnEndedAt)) return {};
@@ -598,9 +672,10 @@ export class AgentCoordinator {
       const attentionNote = event.event === 'PermissionRequest' || event.notificationType === 'permission_prompt' ? 'Agent needs permission' : event.event === 'PreToolUse' && inputNeeded ? 'Agent asked a question'
         : event.notificationType === 'idle_prompt' ? 'Agent waiting' : event.event === 'StopFailure' ? 'Agent hit an error' : undefined;
       // The line the agent ended its turn on stays on the node until the next prompt starts a turn.
-      const lastLine = event.event === 'Stop' && !waitingSummary ? agentLastLine(redactSecrets(event.lastMessage ?? '')) ?? null : event.event === 'UserPromptSubmit' ? null : undefined;
+      const lastLine = event.event === 'Stop' && !outstandingSummary ? agentLastLine(redactSecrets(event.lastMessage ?? '')) ?? null : event.event === 'UserPromptSubmit' ? null : undefined;
       const turnEndedAt = event.event === 'Stop' ? new Date(event.observedAt).toISOString() : undefined;
-      const next = waitingSummary ? { activity: 'working', attention: 'none', summary: waitingSummary } as const : {
+      const next = waitingSummary ? { activity: 'working', attention: 'none', summary: waitingSummary,
+        ...(ended === 'held' && lastLine !== undefined && (lastLine ?? undefined) !== node.lastLine ? { lastLine } : {}), ...(ended === 'held' && turnEndedAt !== node.turnEndedAt ? { turnEndedAt } : {}) } as const : {
         activity: working ? 'working' : 'idle', attention: inputNeeded ? 'input' : event.event === 'StopFailure' ? 'error' : event.event === 'SessionEnd' ? node.attention : 'none', ...(attentionNote ? { attentionNote } : {}),
         summary: inputNeeded ? 'Waiting for your input' : working ? 'Claude is working' : event.event === 'StopFailure' ? 'Claude reported an error' : event.event === 'SessionEnd' ? 'Conversation closed' : 'Ready for your next prompt',
         ...(lastLine !== undefined && (lastLine ?? undefined) !== node.lastLine ? { lastLine } : {}),
@@ -613,9 +688,12 @@ export class AgentCoordinator {
       if ((event.event !== 'Notification' || inputNeeded) && (node.activity !== next.activity || node.attention !== next.attention || (attentionNote && !waitingSummary && node.attentionNote !== attentionNote) || event.event === 'SessionEnd' || (waitingSummary && node.summary !== waitingSummary) || 'lastLine' in next || 'recap' in next || 'turnEndedAt' in next))
         commands.push({ type: 'node.update', id: node.id, ...next, ...sceneChanges(node, agentScene({ activity: next.activity, attention: next.attention, attentionNote: 'attentionNote' in next ? next.attentionNote : undefined }, this.observations.agentBackground(event.processSessionId), event.observedAt, { ended: event.event === 'SessionEnd' }), event.observedAt) });
       // A turn end read after its goal was met (a box's journal read on return) is already told by "Goal met".
-      if (event.event === 'Stop' && !waitingSummary && !goalMetSince(goal, event.observedAt)) commands.push(...completionAttention(node, `claude:${event.processSessionId}:${event.observedAt}`, 'Agent finished'));
+      if (ended === 'finished' && !goalMetSince(goal, event.observedAt)) commands.push(...completionAttention(node, `claude:${event.processSessionId}:${event.observedAt}`, 'Agent finished'));
       try {
-        if (commands.length) { await this.control.dispatch({ commandId: randomUUID(), expectedRevision: state.revision, actor: { kind: 'provider', id: event.processSessionId }, commands }); await this.changed(); }
+        if (commands.length) await this.control.dispatch({ commandId: randomUUID(), expectedRevision: state.revision, actor: { kind: 'provider', id: event.processSessionId }, commands });
+        if (ended && known) this.observations.observeBackground(event.processSessionId, { observedAt: event.observedAt, turnEnd: ended });
+        if (event.event === 'Stop') this.diagnostic(turnEndLine(node.id, known, ended ?? 'outstanding'));
+        if (commands.length) await this.changed();
         return ['SessionStart', 'UserPromptSubmit'].includes(event.event) ? { context: await this.context.prepare(node.id), ...(sessionTitle ? { sessionTitle } : {}) } : {};
       } catch (error) { if ((error as { code?: string }).code !== 'REVISION_CONFLICT') throw error; }
     }

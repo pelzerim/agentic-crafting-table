@@ -15,7 +15,7 @@ function fixture() {
 }
 
 test('old settings default to background notifications; invalid modes are rejected', () => {
-  assert.deepEqual(settingsSchema.parse({}).notifications, { mode: 'background', needsMe: true, announcements: true, sound: true, dockBadge: true, countFinished: false, seenOnOpen: [], reminders: 'sound', startupResumes: true });
+  assert.deepEqual(settingsSchema.parse({}).notifications, { mode: 'background', needsMe: true, announcements: true, sound: true, dockBadge: true, countFinished: false, seenOnOpen: [], reminders: 'sound', startupResumes: true, agentRequestSound: false });
   assert.equal(settingsSchema.parse({ notifications: { mode: 'off' } }).notifications.reminders, 'sound', 'older settings read sound');
   assert.equal(settingsSchema.safeParse({ notifications: { reminders: 'loud' } }).success, false);
   assert.equal(settingsSchema.safeParse({ notifications: { mode: 'sometimes' } }).success, false);
@@ -198,4 +198,44 @@ test('reminders notify whatever the Needs me mode, with or without sound, or onl
   assert.equal(subject.reminder(notice), false);
   assert.deepEqual(shown, [[notice.key, false], [notice.key, true]]);
   assert.deepEqual(closed, [notice.key, notice.key], 'an earlier banner for the same day is replaced');
+});
+
+test('NEEDS-ME-AGENT-REQUEST: an agent request is the banner body; its sound plays only when the person allows agents to ask for one', () => {
+  const sounds: [string, string, boolean | undefined][] = []; let focused = false;
+  const subject = new DesktopNotifications({ show: (notice, silent) => sounds.push([notice.title, notice.body, silent]), close: () => {} }, () => focused);
+  subject.preferences = { ...settingsSchema.parse({}).notifications, sound: false };
+  assert.equal(subject.preferences.agentRequestSound, false, 'off by default');
+  const request = (version: number, reason: string, note: string, extra = {}) => node(version, { attention: 'none', lastLine: 'Watching the rollout.', attentionSources: { 'agent-request:validator': reason, 'provider:github.rollout': 'finished' }, attentionNotes: { 'agent-request:validator': note, 'provider:github.rollout': 'Rollout finished' }, ...extra });
+  subject.snapshot(snapshot([]));
+  subject.snapshot(snapshot([request(1, 'error', 'Rollout failed in eu-west', { attentionSoundVersion: 1 })], 2));
+  subject.preferences.agentRequestSound = true;
+  subject.snapshot(snapshot([request(2, 'error', 'Rollout failed again', { attentionSoundVersion: 2 })], 3));
+  subject.snapshot(snapshot([request(3, 'error', 'Rollout still failing', { attentionSoundVersion: 2 })], 4));
+  subject.snapshot(snapshot([request(4, 'review', 'Refactor done, ready to look', { attentionSoundVersion: 4 })], 5));
+  assert.deepEqual(sounds, [
+    ['Asking me · Agent', 'Rollout failed in eu-west', undefined],
+    ['Asking me · Agent', 'Rollout failed again', false],
+    ['Asking me · Agent', 'Rollout still failing', undefined],
+    ['My turn · Agent', 'Refactor done, ready to look', undefined],
+  ]);
+  subject.preferences.mode = 'off';
+  subject.snapshot(snapshot([request(5, 'error', 'Rollout failed', { attentionSoundVersion: 5 })], 6));
+  assert.equal(sounds.length, 4, 'the sound never brings a banner the person turned off');
+});
+
+test('NEEDS-ME-AGENT-REQUEST: a banner quotes the request only when that request raised it, and otherwise leads with what just changed', () => {
+  const shown: [string, string, boolean | undefined][] = [];
+  const subject = new DesktopNotifications({ show: (notice, silent) => shown.push([notice.title, notice.body, silent]), close: () => {} }, () => false);
+  subject.preferences = { ...settingsSchema.parse({}).notifications, agentRequestSound: true };
+  const rollout = (version: number, extra: Record<string, unknown>) => ({ id: 'rollout', resourceId: 'rollout-r', title: 'Deploy web', position: { x: 0, y: 0 }, attentionVersion: version, ...extra });
+  const v1 = { 'agent-request:v1': 'review' }, v1Notes = { 'agent-request:v1': 'V1 checks done, take a look' }, v1Events = { 'agent-request:v1': 'e1' };
+  subject.snapshot(snapshot([]));
+  subject.snapshot(snapshot([rollout(1, { attentionSources: v1, attentionNotes: v1Notes, attentionEvents: v1Events })], 2));
+  subject.snapshot(snapshot([rollout(2, { attentionSoundVersion: 2, attentionSources: { ...v1, 'agent-request:v2': 'error' }, attentionNotes: { ...v1Notes, 'agent-request:v2': 'Error rate up after deploy' }, attentionEvents: { ...v1Events, 'agent-request:v2': 'e2' } })], 3));
+  subject.snapshot(snapshot([rollout(3, { attentionSoundVersion: 2, attentionSources: { ...v1, 'agent-request:v2': 'error', 'provider:github.rollout': 'finished' }, attentionNotes: { ...v1Notes, 'agent-request:v2': 'Error rate up after deploy', 'provider:github.rollout': 'Rollout failed' }, attentionOutcomes: { 'provider:github.rollout': 'bad' }, attentionEvents: { ...v1Events, 'agent-request:v2': 'e2', 'provider:github.rollout': 'run-2' } })], 4));
+  assert.deepEqual(shown, [
+    ['My turn · Deploy web', 'V1 checks done, take a look', undefined],
+    ['Asking me · Deploy web', 'Error rate up after deploy', false],
+    ['Asking me · Deploy web', 'Rollout failed · Error rate up after deploy · V1 checks done, take a look', undefined],
+  ]);
 });

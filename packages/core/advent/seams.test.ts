@@ -10,7 +10,7 @@ const ADVENT_FOLDERS = ['packages/core/advent/', 'apps/desktop/renderer/advent/'
 /** Every file outside those folders that mentions the calendar, with how many of its lines do: the seams to cut on removal.
  * The colour and glyph blocks are bounded by comments; the generated bundle lists follow `bundled/plugins.json`. */
 const SEAMS: Readonly<Record<string, number>> = {
-  'apps/desktop/main.ts': 3,
+  'apps/desktop/main.ts': 2,
   'apps/desktop/renderer/direct-edge.tsx': 3,
   'apps/desktop/renderer/inline-editor.tsx': 12,
   'apps/desktop/renderer/project-map.tsx': 24,
@@ -34,6 +34,7 @@ const SEAMS: Readonly<Record<string, number>> = {
   'src/resource-plugins/pixel-glyphs.ts': 4,
   'src/resource-plugins/registry.ts': 1,
   'src/resource-plugins/types.ts': 2,
+  'tests/domains.json': 7,
   'tests/e2e/item-picker.spec.ts': 1,
 };
 const MENTION = /advent|christmas|santa/i;

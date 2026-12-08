@@ -20,6 +20,17 @@ export const isHidden = (node: Pick<GraphNode, 'hiddenAt'>) => Boolean(node.hidd
 export function isDrawn(node: GraphNode, nodes: readonly GraphNode[]): boolean {
   return !isHidden(node) && !isOffMap(node, nodes);
 }
+/** The item that stands for a node in Needs me (NEEDS-ME-AGENT-REQUEST): the node itself while it is drawn; for a node the host
+ * keeps hidden while it works, the item it was hidden for (`hiddenFor`); either one, or failing that a drawn alias of it, as long
+ * as it is drawn outside a muted project (MAP-25). Otherwise none. */
+export function shownFor<T extends GraphNode>(nodes: readonly T[], id: string): T | undefined {
+  const node = findById(nodes, id);
+  if (!node) return undefined;
+  const item = isDrawn(node, nodes) ? node : isHidden(node) && !isOffMap(node, nodes) ? findById(nodes, node.hiddenFor) : undefined;
+  if (!item) return undefined;
+  const seen = (candidate: T) => isDrawn(candidate, nodes) && !findById(nodes, candidate.projectId)?.mutedAt;
+  return seen(item) ? item : item.resourceId ? nodes.find(alias => alias.resourceId === item.resourceId && seen(alias)) : undefined;
+}
 /** The hidden item an item's menu offers to show: the most recently hidden labelled item linked to it directly, archived or not. */
 export function hiddenPartner<T extends GraphNode>(nodes: readonly T[], links: readonly GraphLink[], id: string): T | undefined {
   const partners = new Set(links.flatMap(link => link.sourceId === id ? [link.targetId] : link.targetId === id ? [link.sourceId] : []));

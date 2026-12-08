@@ -313,12 +313,17 @@
 .rv .rv-rung-link{font-size:var(--act-fs-ui)}
 .rv .rv-queue-hint{margin:0;max-width:760px;padding-top:10px;border-top:1px dashed var(--rv-line);font-size:var(--act-fs-ui);color:var(--rv-faint)}
 
-/* Map card lines: state and jobs summary, then one line under a hairline. */
-.map-card .item-indicators.indicator-labels:has(>[data-indicator=rollout-jobs]){flex-wrap:wrap;row-gap:3px;margin-top:2px}
+/* Map card lines: state and jobs summary (or Auto deploy in its place), then one line under a hairline. */
+.map-card .item-indicators.indicator-labels:has(>:is([data-indicator=rollout-jobs],[data-indicator=rollout-line],[data-indicator=rollout-verdict],[data-indicator=rollout-validating],[data-indicator=rollout-validated])){flex-wrap:wrap;row-gap:3px;margin-top:2px}
+/* A Needs me reason has the first line to itself; the state cues follow on the next, the third-place cue under them. */
+.map-card .item-indicators.indicator-labels:has(>:is([data-indicator=rollout-jobs],[data-indicator=rollout-line],[data-indicator=rollout-verdict],[data-indicator=rollout-validating],[data-indicator=rollout-validated]))>.card-reason{flex-basis:100%;max-width:none}
 .map-card .item-indicators>[data-indicator=rollout-jobs]{color:var(--act-ink-dim)}
 .map-card .item-indicators>[data-indicator=rollout-jobs] svg{display:none}
 .map-card .item-indicators>[data-indicator=rollout-jobs]::before{content:"·";margin-right:4px;color:var(--act-ink-faint)}
-.map-card .item-indicators>:is([data-indicator=rollout-line],[data-indicator=rollout-verdict],[data-indicator=rollout-validating],[data-indicator=rollout-validated]){flex-basis:100%;padding-top:3px;border-top:1px solid var(--act-line)}
+/* Without its words the jobs summary shows its clock glyph, not a lone dot. */
+.map-card .item-indicators>[data-indicator=rollout-jobs][data-short=glyph] svg{display:block}
+.map-card .item-indicators>[data-indicator=rollout-jobs][data-short=glyph]::before{content:none}
+.map-card .item-indicators>:is([data-indicator=rollout-line],[data-indicator=rollout-verdict],[data-indicator=rollout-validating],[data-indicator=rollout-validated]){flex-basis:100%;flex-shrink:1;padding-top:3px;border-top:1px solid var(--act-line)}
 .map-card .item-indicators>[data-indicator=rollout-validating]{color:var(--act-info)}
 .map-card[data-map-size=small] .item-indicators>:is([data-indicator=rollout-line],[data-indicator=rollout-validating],[data-indicator=rollout-validated]){display:none}
 .map-card[data-map-size=small] .item-indicators>[data-indicator=rollout-verdict]{flex-basis:auto;padding-top:0;border-top:0}

@@ -5,7 +5,7 @@ import { useItemResize } from './item-resize.ts';
 import { itemResizeLimits, resolveMapSize } from '../../../packages/core/item-map-sizes.ts';
 import type { ItemMapSizes } from '../../../packages/core/item-map-sizes.ts';
 import { agentSaid } from '../../../packages/core/last-line.ts';
-import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { cloneElement, createContext, isValidElement, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Background, EdgeLabelRenderer, Handle, MarkerType, Position, ReactFlow, ReactFlowProvider, ViewportPortal, useReactFlow, useViewport } from '@xyflow/react';
 import type { Node, Viewport } from '@xyflow/react';
@@ -49,7 +49,9 @@ import { boxWaitsShown } from '../../../packages/core/settings.ts';
 import type { BoxWait, CloudTurn } from '../../../src/resource-plugins/items/remote-box/card.ts';
 import { leadPose, markLabel } from './grazing.ts';
 import { queuedMarkLabel } from './agent-messages-view.ts';
-import { fitIndicators } from './card-indicators.ts';
+import { flushSync } from 'react-dom';
+import { applyCueFitsWith, cuesBelowCard, fitCueRow, watchCueRow } from './card-indicators.ts';
+import type { CueForm } from './card-indicators.ts';
 import { fitTitle, releaseTitle } from './title-fit.ts';
 import { edgeTypes } from './direct-edge.tsx';
 import { InlineTitle } from './inline-title.tsx';
@@ -430,7 +432,7 @@ function CardFace({ data }: { data: CardData }) {
   const paper = data.paper !== undefined && !expanded, paperColor = paper ? paperPaint(data.paper) : undefined;
   return <><article ref={surface} className={`map-card tone-${data.tone} ${paper ? 'paper-card' : ''} ${working ? 'working-card' : ''} ${data.tiny && !expanded ? 'tiny-card' : ''} ${data.showFullTitle ? 'full-title-card' : ''} ${data.mapSize && data.mapSize.height > 48 ? 'map-profile-card' : ''} ${expanded ? 'expanded' : ''} ${item.completedAt && !expanded ? 'done-card' : ''} ${compact ? 'compact' : data.height < 65 ? 'small-card' : ''}`}
     role={data.viewSurface ? "region" : undefined} aria-label={paper ? `${data.typeName}: ${item.title}` : `${item.title}${quiet ? `, ${quiet.toLowerCase()}` : ''}${data.badges?.length ? `, badges ${data.badges.map(entry => entry.text).join(', ')}` : ''}`} title={marked && markTitle !== 'Working' ? markTitle : quiet} data-paper={paper ? data.paper : undefined} data-paper-tone={paperColor?.dark ? 'dark' : undefined} data-writer={paper && data.paperWriter ? 'agent' : undefined} data-item-id={data.viewSurface ? undefined : item.id} data-expanded-item-id={data.viewSurface ? item.id : undefined} data-view-open={data.viewOpen || undefined} data-world-x={item.position.x} data-world-y={item.position.y}
-    data-tight-title={data.height < 60 || undefined} data-preview="false" data-resizing={data.resizing} data-dragging={data.dragging} data-completed={Boolean(item.completedAt)} data-map-size={data.mapSize?.size} data-blocked={data.blocked ? true : undefined} data-link-end={data.linkEnd || undefined} data-selected={data.selected || undefined} data-tier={need && !expanded ? need.tier : undefined} data-session-lost={sessionLost(item) || undefined} data-cracks={cracks || undefined} data-takeover={need && compact && !expanded && data.takeover || undefined}
+    data-tight-title={data.height < 60 || undefined} data-preview="false" data-resizing={data.resizing} data-dragging={data.dragging} data-completed={Boolean(item.completedAt)} data-map-size={data.mapSize?.size} data-blocked={data.blocked ? true : undefined} data-link-end={data.linkEnd || undefined} data-selected={data.selected || undefined} data-tier={need && !expanded ? need.tier : undefined} data-outcome={need && !expanded ? need.outcome : undefined} data-session-lost={sessionLost(item) || undefined} data-cracks={cracks || undefined} data-takeover={need && compact && !expanded && data.takeover || undefined}
     data-dimmed={data.far && !expanded && !attention && (Boolean(item.completedAt) || cue?.stage === 'done') || undefined}
     onMouseDown={event => { if (event.button === 1 && (!data.viewSurface || data.needsMe)) event.preventDefault(); }}
     onAuxClick={event => {
@@ -446,7 +448,7 @@ function CardFace({ data }: { data: CardData }) {
     {done && !attention && !compact && <span className="done-check" role="img" aria-label="Done" title="Done" style={{ width: data.attentionSize, height: data.attentionSize }}>
       <svg viewBox="0 0 8 8" aria-hidden="true" shapeRendering="crispEdges"><path fill="currentColor" d="M6 1h1v2H6v1H5v1H4v1H3V5H2V4H1V3h1v1h1v1h1V4h1V3h1Z" /></svg></span>}
     {badge ? <span className="status-badge" role="img" style={{ fontSize: data.attentionSize * 1.25 }} data-indicator={badge.id} data-tone={badge.tone} title={badge.label} aria-label={badge.label}><StatusGlyph icon={badge.icon} tone={badge.tone} /></span>
-      : !expanded && (item.indicators?.length || ticket || data.counts || data.queued) ? <CardIndicators cues={item.indicators ?? []} counts={data.counts} queued={data.queued} icons={cueIcons} width={data.width - (data.height < 65 ? 54 : 28)} reference={ticket?.reference} reason={reason} reasonLength={need ? need.details[0].length + (age ? age.length + 3 : 0) : 0} /> : null}
+      : !expanded && (item.indicators?.length || ticket || data.counts || data.queued) ? <CardIndicators cues={item.indicators ?? []} counts={data.counts} queued={data.queued} icons={cueIcons} reference={ticket?.reference} reason={reason} reasonText={need ? `${need.details[0]}${age ? ` · ${age}` : ''}` : undefined} size={data.mapSize?.size} /> : null}
     {paper ? compact ? <span className="paper-fold" aria-hidden="true" /> : <PaperFace title={item.title} text={data.paperText!} width={data.width} height={data.height} grow={data.mapSize?.growLines} mode={data.paperMode!} paper={data.paper!} writer={data.paperWriter ? { name: data.paperWriter, at: data.paperWrittenAt ?? '' } : undefined} expanded={paperOpen} expand={setPaperOpen} onHeight={setPaperHeight}
       actions={{ write: (patch, base) => paperWrite(item.id, patch, base), discard: () => paperDiscard(item.id),
         done: () => { surface.current?.closest<HTMLElement>('.react-flow__node')?.focus({ preventScroll: true }); select(item.id); }, openUrl: url => paperOpenUrl(url) }} />
@@ -518,14 +520,40 @@ function CompletionToggle({ done, toggle, children }: { done: boolean; toggle():
       else if (event.key === 'Enter') event.stopPropagation();
     }}>{children}</button>;
 }
-/** In priority order, when the row runs out of width, count labels shrink to icon plus number and other labels truncate.
- * While the card needs me the row leads with the `reason` in words; the cues follow in whatever form still fits. */
-function CardIndicators({ cues, counts, queued, icons, width, reference, reason, reasonLength = 0 }: { cues: NonNullable<MapItem['indicators']>; counts?: MapCount[]; queued?: { count: number; armed: number }; icons: boolean; width: number; reference?: string; reason?: React.ReactNode; reasonLength?: number }) {
+applyCueFitsWith(flushSync);
+/** In priority order, cues keep their full labels while the row holds them; the rest show a count, leading whole words or the
+ * glyph alone, measured in the row (CARD-CUES). While the card needs me the row leads with the `reason` in words; the cues follow
+ * in whatever form still fits. */
+function CardIndicators({ cues, counts, queued, icons, reference, reason, reasonText = '', size = '' }: { cues: NonNullable<MapItem['indicators']>; counts?: MapCount[]; queued?: { count: number; armed: number }; icons: boolean; reference?: string; reason?: React.ReactNode; /** The reason's words, which change what it leaves the cues. */ reasonText?: string; /** The card's map size, which can hide cues. */ size?: string }) {
   const lead = icons ? undefined : reason, tag = icons ? undefined : reference;
-  // The reference is never shortened: the cue labels give way first.
-  const room = width - (tag ? tag.length * REFERENCE_CHAR + 7 : 0) - (lead ? reasonLength * REASON_CHAR + 7 : 0) - (counts ? countsWidth(counts) + 7 : 0) - (queued ? String(queued.count).length * 6 + 18 : 0);
-  const forms = icons ? undefined : fitIndicators(cues.map(cue => cue.label), Math.max(0, room));
-  return <div className={`item-indicators ${icons ? 'indicator-icons' : 'indicator-labels'}${lead ? ' card-reason-row' : ''}`} aria-label="Item status">{tag && <span className="card-reference">{tag}</span>}{lead}{cues.map((cue, index) => <span key={cue.id} role="img" data-indicator={cue.id} data-tone={cue.tone} data-short={forms?.[index].short ? forms[index].text === cue.label ? 'truncated' : 'count' : undefined} title={cue.label} aria-label={cue.label}>
+  const row = useRef<HTMLDivElement>(null), labels = cues.map(cue => cue.label), key = labels.join('\n');
+  const [fitted, setFitted] = useState<{ key: string; forms: CueForm[]; reasonWords?: string }>();
+  const refit = useRef(() => {});
+  // A change of width or font is the shared observer's: a render for any other reason (zoom, attention size) fits nothing.
+  const otherParts = `${tag ?? ''}\n${lead ? reasonText : ''}\n${counts?.map(entry => entry.count).join() ?? '-'}\n${queued?.count ?? '-'}\n${size}`;
+  refit.current = () => {
+    if (icons || !row.current) return;
+    const started = performance.now(), fit = fitCueRow(row.current, labels, lead ? reasonText : ''), fitKey = `${key}\n${otherParts}`;
+    performanceMetrics.record('map.cue-fit', performance.now() - started);
+    setFitted(previous => previous?.key === fitKey && previous.reasonWords === fit.reasonWords && previous.forms.every((form, index) => form.text === fit.forms[index].text && form.form === fit.forms[index].form) ? previous : { key: fitKey, ...fit });
+  };
+  const [belowCard, setBelowCard] = useState('');
+  const checkRoom = useRef(() => {});
+  checkRoom.current = () => {
+    if (icons || !row.current) return;
+    const started = performance.now(), below = cuesBelowCard(row.current);
+    if (below) performanceMetrics.record('map.cue-room', performance.now() - started);
+    setBelowCard(below?.join('\n') ?? '');
+  };
+  useLayoutEffect(() => refit.current(), [icons, key, otherParts]);
+  useLayoutEffect(() => checkRoom.current(), [icons, fitted]);
+  useLayoutEffect(() => icons || !row.current ? undefined : watchCueRow(row.current, () => refit.current(), () => checkRoom.current()), [icons]);
+  const current = !icons && fitted?.key === `${key}\n${otherParts}` ? fitted : undefined, forms = current?.forms, outOfRoom = belowCard.split('\n');
+  // The whole sentence stays in the tooltip and in what a screen reader reads, whatever width shortens what is drawn.
+  const shownLead = isValidElement<{ title?: string }>(lead) ? current?.reasonWords
+    ? cloneElement(lead, { title: reasonText }, <span aria-hidden="true">{current.reasonWords}</span>, <span className="card-reason-whole">{reasonText}</span>)
+    : cloneElement(lead, { title: reasonText }) : lead;
+  return <div ref={row} className={`item-indicators ${icons ? 'indicator-icons' : 'indicator-labels'}${lead ? ' card-reason-row' : ''}`} aria-label="Item status">{tag && <span className="card-reference">{tag}</span>}{shownLead}{cues.map((cue, index) => <span key={cue.id} role="img" data-indicator={cue.id} data-tone={cue.tone} data-short={forms && forms[index].form !== 'full' ? forms[index].form : undefined} data-below-card={outOfRoom.includes(cue.id) ? true : undefined} title={cue.label} aria-label={cue.label}>
     <ItemIcon icon={cue.icon} size={8} />{forms?.[index].text !== '' && <span>{forms ? forms[index].text : cue.label}</span>}</span>)}{counts && <OpenCounts counts={counts} />}{queued && <QueuedMark queued={queued} />}</div>;
 }
 /** An agent's queued messages: the queue mark and their count, in the pending tone while one is armed (QUEUE-13). */
@@ -533,15 +561,11 @@ function QueuedMark({ queued }: { queued: { count: number; armed: number } }) {
   const label = queuedMarkLabel(queued);
   return <span className="card-agent-messages" role="img" data-armed={queued.armed ? true : undefined} aria-label={label} title={label}><ItemIcon icon="queue" size={8} /><span>{queued.count}</span></span>;
 }
-/** Layout pixels the open counts take in the cue row. */
-const countsWidth = (counts: MapCount[]) => counts.length ? counts.reduce((sum, entry) => sum + String(entry.count).length * 6 + 6, 4) : 16;
 /** One number per severity in its colour; nothing left open reads as a quiet check. */
 function OpenCounts({ counts }: { counts: MapCount[] }) {
   const label = counts.length ? `${counts.map(entry => `${entry.count} ${entry.tone}`).join(', ')} open` : 'Nothing open';
   return <span className="card-counts" role="img" aria-label={label} title={label}>{counts.length ? counts.map(entry => <b key={entry.tone} data-tone={entry.tone}>{entry.count}</b>) : <ItemIcon icon="check" size={8} />}</span>;
 }
-/** Screen pixels a character takes in the cue row: the reason's 10px semibold text, the reference's 10px mono. */
-const REASON_CHAR = 5.8, REFERENCE_CHAR = 6.1;
 /** Line two: the Needs me tiers and working, each a mark, a number and its word; zeros omitted. */
 function ProjectHeader({ header }: { header?: HeaderData }) {
   if (!header || !(header.asking + header.turn + header.finished + header.working)) return null;

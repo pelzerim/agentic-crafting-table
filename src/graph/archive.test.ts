@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { archiveNode, isArchived, restoreNode, visibleGraph } from './archive.ts';
+import { archiveNode, isArchived, restoreNode, shownFor, visibleGraph } from './archive.ts';
 import type { GraphLink, GraphNode } from './graph.ts';
 
 const nodes: GraphNode[] = [
@@ -45,4 +45,21 @@ test('archive retries keep the original timestamp and reject unknown nodes', () 
   assert.throws(() => archiveNode(nodes, 'missing', 't1'), /does not exist/);
   assert.throws(() => restoreNode(nodes, 'missing'), /does not exist/);
   assert.throws(() => archiveNode(nodes, 'agent', ''), /timestamp/);
+});
+
+test('NEEDS-ME-AGENT-REQUEST: the item that stands for a node is drawn and in a project that is not muted, or a drawn alias of it', () => {
+  const at = '2026-12-07T10:00:00.000Z', place = { position: { x: 0, y: 0 } };
+  const nodes: GraphNode[] = [
+    { id: 'loud', title: 'Loud', ...place }, { id: 'quiet', title: 'Quiet', ...place, mutedAt: at },
+    { id: 'rollout', title: 'Deploy', ...place, resourceId: 'r', projectId: 'loud' },
+    { id: 'agent', title: 'Validator', ...place, resourceId: 'a', projectId: 'loud', hiddenAt: at, hiddenFor: 'rollout' },
+  ];
+  const changed = (changes: Record<string, Partial<GraphNode>>, extra: GraphNode[] = []) => [...nodes.map(node => ({ ...node, ...changes[node.id] })), ...extra];
+  assert.equal(shownFor(nodes, 'agent')?.id, 'rollout');
+  assert.equal(shownFor(changed({ rollout: { projectId: 'quiet' } }), 'agent'), undefined, 'a muted project shows nothing');
+  assert.equal(shownFor(changed({ agent: { hiddenAt: undefined, projectId: 'quiet' } }), 'agent'), undefined, 'nor the agent itself there');
+  const alias = { id: 'rollout-2', title: 'Deploy', ...place, resourceId: 'r', projectId: 'loud' };
+  assert.equal(shownFor(changed({ rollout: { belowAt: at } }, [alias]), 'agent')?.id, 'rollout-2', 'a drawn alias of the item hidden for stands in');
+  assert.equal(shownFor(changed({ rollout: { projectId: 'quiet' } }, [alias]), 'agent')?.id, 'rollout-2', 'as does an alias in a project that is not muted');
+  assert.equal(shownFor(changed({ rollout: { belowAt: at } }), 'agent'), undefined);
 });

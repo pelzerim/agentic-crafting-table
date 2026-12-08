@@ -78,8 +78,37 @@ export function followedConversation(directory: string, processSessionId: string
 /** How Claude Code names the start of a conversation it moved to while running. Compaction keeps its session id. */
 const SWITCH_SOURCES: Partial<Record<string, ConversationSwitch['kind']>> = { clear: 'new', fork: 'fork', resume: 'resume' };
 
-type HookFields = { event: string | undefined; permissionMode?: PermissionMode; switched?: ConversationSwitch; endReason?: string; lastMessage?: string; notificationType?: string; toolName?: string; recipient?: string; agentId?: string; teammate?: string; taskId?: string; model?: string; previousModel?: string; effort?: string; interrupt?: true; worktree?: true;
-  backgroundTasks?: { id: string; type: string; status?: string; name?: string; label?: string }[]; launched?: { id: string; kind: 'subagent' }; artifact?: ReturnType<typeof publishedArtifact> };
+/** The UserPromptSubmit `source` values Claude Code's code sends for a turn it starts itself (background work, a teammate's
+ * message, a scheduled wakeup); observed in Claude Code, not in its hook reference. */
+const BACKGROUND_SOURCES = new Set(['system', 'loop_wakeup', 'schedule_wakeup', 'poll_event']);
+const OPENING = /^\s*<(task-notification|teammate-message)(?:\s[^>]*)?>/;
+/** Whether a prompt is made wholly of these blocks, opened and closed, as Claude Code delivers them when it sends no `source`.
+ * Read block by block, in time linear in the prompt. */
+function delivered(prompt: string) {
+  let rest = prompt;
+  do {
+    const opening = OPENING.exec(rest);
+    if (!opening) return false;
+    const closing = `</${opening[1]}>`, end = rest.indexOf(closing, opening[0].length);
+    if (end < 0) return false;
+    rest = rest.slice(end + closing.length);
+  } while (rest.trim());
+  return true;
+}
+/** Who started a turn (AGENT-07f): the person, typing in the terminal or through the table's queue, or Claude Code itself. Only
+ * the values above count as background; any other value, or, without one, a prompt that is not wholly delivered task
+ * notifications or teammate messages, is the person's: a wrong guess pings once more, never silences. Nothing else of the
+ * prompt leaves the session. */
+function promptedBy(event: Input): 'person' | 'background' {
+  if (event.source !== undefined && event.source !== null) return BACKGROUND_SOURCES.has(String(event.source)) ? 'background' : 'person';
+  return delivered(text(event.prompt) ?? '') ? 'background' : 'person';
+}
+
+/** The prompt's `source` as received, one bounded word for the service log, `none` when absent: the live values settle what
+ * Claude Code sends (AGENT-07f). */
+const promptSource = (event: Input) => event.source === undefined || event.source === null ? 'none' : String(event.source).replace(/[^\w.-]/g, '_').slice(0, 40);
+type HookFields = { event: string | undefined; promptedBy?: 'person' | 'background'; promptSource?: string; permissionMode?: PermissionMode; switched?: ConversationSwitch; endReason?: string; lastMessage?: string; notificationType?: string; toolName?: string; recipient?: string; agentId?: string; teammate?: string; taskId?: string; model?: string; previousModel?: string; effort?: string; interrupt?: true; worktree?: true;
+  backgroundTasks?: { id: string; type: string; status?: string; name?: string; label?: string }[]; launched?: { id: string; kind: 'subagent' | 'shell' | 'monitor' }; artifact?: ReturnType<typeof publishedArtifact> };
 
 /** Fields of a Claude Code hook payload that the table uses. Turns inside a
  * subagent carry `agent_id` and are not the item's own state. Two of them still
@@ -103,7 +132,9 @@ export function hookFields(event: Input, nativeSessionId: string): HookFields | 
   if (agentId && name === 'PostToolUse') return { event: 'SubagentToolUse', agentId };
   if (agentId && name !== 'SubagentStop') return;
   const response = event.tool_response as Input | undefined;
-  const launched = name === 'PostToolUse' && ['Agent', 'Task'].includes(String(event.tool_name)) && response?.status === 'async_launched' && text(response.agentId);
+  const subagent = name === 'PostToolUse' && ['Agent', 'Task'].includes(String(event.tool_name)) && response?.status === 'async_launched' && text(response.agentId);
+  const shell = name === 'PostToolUse' && event.tool_name === 'Bash' && text(response?.backgroundTaskId), watcher = name === 'PostToolUse' && event.tool_name === 'Monitor' && text(response?.taskId);
+  const launched = subagent ? { id: subagent, kind: 'subagent' as const } : shell ? { id: shell, kind: 'shell' as const } : watcher ? { id: watcher, kind: 'monitor' as const } : undefined;
   const backgroundTasks = Array.isArray(event.background_tasks) ? event.background_tasks.slice(0, 100).flatMap(task => {
     const entry = task as Input | undefined, id = text(entry?.id), type = text(entry?.type), status = text(entry?.status);
     const teammate = type === 'teammate' && TEAMMATE_NAME.test(text(entry?.description) ?? '') ? text(entry?.description) : undefined;
@@ -125,7 +156,7 @@ export function hookFields(event: Input, nativeSessionId: string): HookFields | 
   const permissionMode = !agentId && isPermissionMode(event.permission_mode) ? event.permission_mode : undefined;
   return {
     event: name, ...(permissionMode ? { permissionMode } : {}), ...(name === 'SessionEnd' && limited(event.reason) ? { endReason: limited(event.reason) } : {}), ...(lastMessage ? { lastMessage } : {}), ...(text(event.notification_type) ? { notificationType: text(event.notification_type)!.slice(0, 100) } : {}), ...(text(event.tool_name) ? { toolName: text(event.tool_name)!.slice(0, 500) } : {}), ...(recipient ? { recipient } : {}),
-    ...(name === 'SubagentStop' && agentId ? { agentId } : {}), ...(backgroundTasks ? { backgroundTasks } : {}), ...(launched ? { launched: { id: launched, kind: 'subagent' as const } } : {}),
+    ...(name === 'SubagentStop' && agentId ? { agentId } : {}), ...(backgroundTasks ? { backgroundTasks } : {}), ...(launched ? { launched } : {}), ...(name === 'UserPromptSubmit' ? { promptedBy: promptedBy(event), promptSource: promptSource(event) } : {}),
     ...(artifact ? { artifact } : {}), ...(taskId ? { taskId } : {}), ...(model ? { model } : {}), ...(previousModel ? { previousModel } : {}), ...(effort ? { effort } : {}),
     ...(name === 'PostToolUseFailure' && event.is_interrupt === true ? { interrupt: true as const } : {}), ...(WORKTREE.test(text(event.cwd) ?? '') ? { worktree: true as const } : {}),
   };

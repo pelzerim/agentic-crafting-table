@@ -3,6 +3,27 @@
 Releases are Git tags (`vX.Y.Z`); `npm run update` moves a checkout to the newest one. Entries contributed by others name
 their pull request and author.
 
+## 0.31.0 — 2026-12-08
+
+### Needs me
+- **One “Agent finished” while an agent waits**: an agent woken by a teammate or a background result while its test suite still runs no longer pings again at each turn end. An agent can say what it waits for and for how long (up to an hour); its item then stays working with that sentence, and you hear from it 3 minutes after the work ended, or with “Still waiting” once its time plus 3 minutes is up.
+- **Agents can ask for you**: an agent puts its own item in Needs me with one short sentence that shows in the list, on the card and in the notification. Amber (My turn) when a large piece of work is done and worth a look, red (Asking me) when something it watches, such as a rollout, went wrong. An agent kept off the map, such as a rollout's validation agent, raises it on the rollout it checks, beside the rollout's own mark. A new request replaces the last one, also on another item, and agents are told to use it sparingly; the app holds them to it, at most one a minute, except red straight after amber. A seen request does not stay waiting, and ends when its agent is archived or deleted. A request never goes into a muted project.
+- **Sound for urgent requests**: Settings → Notifications → **Let agents ask for a sound** (off by default) lets an agent's red request play the notification sound, even when Play a sound is off.
+- **Card frames in the outcome colour**: every map card in Needs me now wears a frame in the colour of its corner mark: green when it went well (Agent finished, PR approved, Rollout finished), red when it went badly (Checks failing, Validation failed, an error), the tier's amber otherwise (dim amber for Finished). Finished cards get a frame, where they had none. A green frame is 2 px, as wide as the amber one of Asking me; My turn and plain Finished stay 1 px, on hover, focus and as a far-zoom icon's ring. Earlier and seen items stay without one, and so does an item that draws itself instead of a card.
+- **Earlier rows open on hover**: rest the pointer on an Earlier row, or move keyboard focus to it, and it opens in place with the full reason, what the item is doing now, its project and when it was raised and seen. It folds when you move on, and no row moves under the pointer.
+
+### Agents
+- **Named Remote Control sessions**: a Claude agent started with Remote Control shows up in the Claude apps under its title on the map, such as “Validate · Checkout rollout”, instead of a name made from the computer's; an architecture overview reads “Explaining architecture of owner/repo#42” and a skill run “Running skill review”.
+
+### Map
+- **A finished rollout drops Auto deploy**: once a rollout under auto deploy has deployed and passed its validations, its card reads Passed with its duration again, while the pull request and its other rollouts still show Auto deploy.
+- **Card cues stay readable**: a status cue on a map card no longer shrinks to a stub like “Q…”. It shows its whole label, its count, its first whole words with “…”, or its glyph alone, first cue first, with the full label in its tooltip. A rollout that auto deploy follows keeps its verdict on its own line again.
+- **Something for December**: one of the surprises now notices the pointer, and does something when it keeps still.
+
+### Rollouts
+- **Validations of an archived rollout end**: a validation still waiting when its rollout was archived, sent to the Undermap or deleted now ends as No report by the usual rules, so its hidden validation agent is archived instead of staying open.
+- **Archived validation agents are cleared away**: a validation agent the app started hidden is deleted 14 days after it was archived. Its validations, verdicts and reports stay on the rollout. An agent you put on the map and left there is never deleted this way.
+
 ## 0.30.0 — 2026-12-07
 
 ### Agents

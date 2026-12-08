@@ -229,6 +229,22 @@ test('a validating agent that ended its turn with background work still running 
   } finally { f.close(); }
 });
 
+test('AGENT-07f: a validating agent held on its stated wait is working, not idle', async () => {
+  const f = await fixture();
+  try {
+    await f.run({ operation: 'trigger', sourceResourceId: 'rollout-r', value: 'direct', requestId: randomUUID() });
+    await f.run({ ...report('V1', 1), agentNodeId: 'direct' });
+    f.store.observeBackground('direct-session', { observedAt: f.now(), launched: { id: 'window', kind: 'shell' } });
+    f.store.observeBackground('direct-session', { observedAt: f.now(), wait: { sentence: 'The wait window', minutes: 30 } });
+    f.store.observeBackground('direct-session', { observedAt: f.now(), snapshot: [{ id: 'window', type: 'shell', status: 'running' }], turnEnded: true });
+    f.store.observeBackground('direct-session', { observedAt: f.now(), turnEnd: 'held' });
+    await f.apply([{ type: 'node.update', id: 'direct', activity: 'working', attention: 'none', summary: 'Waiting: The wait window' }]);
+    const state = async () => (await f.run({ operation: 'list' }) as any).validations[0].state;
+    await f.validations.reconcile(); f.tick(10 * 60_000); await f.validations.reconcile();
+    assert.equal(await state(), 'running', 'ten minutes held at the prompt; an idle agent would have had No report after two');
+  } finally { f.close(); }
+});
+
 test('the idle clock starts when the agent reached its idle prompt, so a validation already abandoned before a restart ends on the first pass', async () => {
   const f = await fixture();
   try {

@@ -1955,7 +1955,7 @@
   cursor: grabbing;
 }
 
-/* Hover lifts the face and brightens the edge; it never thickens it (a 2px edge means Asking me). */
+/* Hover lifts the face and brightens the edge; it never thickens it (a 2px edge means Asking me, or in green that it went well). */
 .map-card:not(.expanded):hover,
 .react-flow__node:focus-visible .map-card:not(.expanded) {
   --card-edge: var(--tone);
@@ -1967,40 +1967,64 @@
   --card-edge: var(--tone);
 }
 
-/* STATE-02: the frame is about me. Asking me: 2px bright amber. My turn: 1px amber.
-   Finished: no frame, the type edge stays. The tier shape in the corner slot says the same. */
-.map-card[data-tier=turn]:not(.expanded),
-.map-card[data-tier=turn]:not(.expanded):is(:hover,:has(:focus-visible)),
-.react-flow__node:focus-visible .map-card[data-tier=turn]:not(.expanded) {
-  --card-edge: var(--act-attention);
+/* STATE-02: the frame is about me. Asking me: 2px, My turn and Finished: 1px, and 2px in any tier when it went well.
+   Its colour is the outcome of the tier shape in the corner slot: green went well, red went badly, neutral keeps the tier's amber. */
+.map-card[data-tier=asking] {
+  --needs-me-frame: var(--act-attention-asking);
+}
+
+.map-card[data-tier=turn] {
+  --needs-me-frame: var(--act-attention);
+}
+
+.map-card[data-tier=finished] {
+  --needs-me-frame: var(--act-attention-finished);
+}
+
+.map-card[data-tier][data-outcome=good] {
+  --needs-me-frame: var(--act-outcome-good);
+}
+
+.map-card[data-tier][data-outcome=bad] {
+  --needs-me-frame: var(--act-outcome-bad);
+}
+
+.map-card[data-tier]:not(.expanded),
+.map-card[data-tier]:not(.expanded):is(:hover,:has(:focus-visible)),
+.react-flow__node:focus-visible .map-card[data-tier]:not(.expanded) {
+  --card-edge: var(--needs-me-frame);
 }
 
 .map-card[data-tier=asking]:not(.expanded),
 .map-card[data-tier=asking]:not(.expanded):is(:hover,:has(:focus-visible)),
-.react-flow__node:focus-visible .map-card[data-tier=asking]:not(.expanded) {
-  --card-edge: var(--act-attention-asking);
+.react-flow__node:focus-visible .map-card[data-tier=asking]:not(.expanded),
+.map-card[data-tier][data-outcome=good]:not(.expanded),
+.map-card[data-tier][data-outcome=good]:not(.expanded):is(:hover,:has(:focus-visible)),
+.react-flow__node:focus-visible .map-card[data-tier][data-outcome=good]:not(.expanded) {
   --card-edge-width: 2px;
 }
 
-.map-card[data-tier=asking]:not(.expanded)::after {
+.map-card[data-tier=asking]:not(.expanded)::after,
+.map-card[data-tier][data-outcome=good]:not(.expanded)::after {
   -webkit-mask-box-image-source: var(--pixel-panel-border-thick);
 }
 
 /* A far-zoom icon wears the frame as a ring that stays 2px or 1px on screen; under 16px it is dropped. */
-.map-card.compact[data-tier=asking]:not([data-takeover]) {
-  box-shadow: inset 0 0 0 calc(2px / var(--map-zoom)) var(--act-attention-asking);
+.map-card.compact[data-tier]:not([data-takeover]) {
+  box-shadow: inset 0 0 0 calc(1px / var(--map-zoom)) var(--needs-me-frame);
 }
 
-.map-card.compact[data-tier=turn]:not([data-takeover]) {
-  box-shadow: inset 0 0 0 calc(1px / var(--map-zoom)) var(--act-attention);
+.map-card.compact[data-tier=asking]:not([data-takeover]),
+.map-card.compact[data-tier][data-outcome=good]:not([data-takeover]) {
+  box-shadow: inset 0 0 0 calc(2px / var(--map-zoom)) var(--needs-me-frame);
 }
 
 /* A session lost to a restart: a quiet grey frame, never amber. It asks nothing, so any tier on the item wins. */
-.map-card[data-session-lost]:not(.expanded):not([data-tier=asking],[data-tier=turn]) {
+.map-card[data-session-lost]:not(.expanded):not([data-tier]) {
   --card-edge: var(--act-session-lost-edge);
 }
 
-.map-card.compact[data-session-lost]:not([data-tier=asking],[data-tier=turn],[data-takeover]) {
+.map-card.compact[data-session-lost]:not([data-tier],[data-takeover]) {
   box-shadow: inset 0 0 0 calc(1px / var(--map-zoom)) var(--act-session-lost-edge);
 }
 
@@ -2061,18 +2085,6 @@
 .card-reason[data-outcome=bad],
 .item-indicators>.card-reason[data-outcome=bad] {
   color: var(--act-outcome-bad);
-}
-
-.item-indicators.card-reason-row>.card-reason {
-  display: block;
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.item-indicators.card-reason-row>.card-reason {
-  flex-shrink: 2;
 }
 
 .map-card .item-close,
@@ -2614,8 +2626,35 @@
   font-weight: inherit;
 }
 
-.item-indicators>span[data-short=truncated] {
-  flex-shrink: 100;
+/* The row fits each cue's label before it is drawn (CARD-CUES), so a cue never shrinks into a stub. */
+.item-indicators.indicator-labels>span[data-indicator] {
+  flex-shrink: 0;
+}
+
+/* A cue on a line of its own that would end below the card is left out whole, keeping its place so nothing above it moves. */
+.item-indicators>[data-below-card] {
+  visibility: hidden;
+}
+
+/* The reason grows to its own width from nothing, so a long one never takes a line of its own in a wrapping row:
+ * it shares the cues' line and ends in "…" where the cues' smallest forms begin. */
+/* A shortened reason's whole sentence, read by screen readers and not drawn. */
+.card-reason-whole {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.item-indicators.card-reason-row>.card-reason {
+  display: block;
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: max-content;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .item-indicators svg {

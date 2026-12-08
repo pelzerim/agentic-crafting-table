@@ -18,7 +18,7 @@ import { isOffMap } from '../../src/graph/archive.ts';
 import { clip } from '../../src/pull-requests/review-findings.ts';
 import { titleTag } from '../../src/resource-plugins/items/github-pull-request/show-ship.ts';
 import type { JsonObject, JsonValue } from '../../src/resource-plugins/types.ts';
-import { armRecord, AUTO_DEPLOY_SETTINGS_VIEW, autoDeployEvents, CATCH_UP_LABEL, CATCH_UP_LABELS, decide, declined, FIX_ATTEMPTS, observe, PHASE_LABEL, REBASE_ATTEMPTS, phaseTrack, recordKey, seedCatchUp, settle, statusLine, takeoverRefusal, trackNext } from '../../src/resource-plugins/items/github-rollout/auto-deploy.ts';
+import { armRecord, AUTO_DEPLOY_SETTINGS_VIEW, autoDeployEvents, CATCH_UP_LABEL, CATCH_UP_LABELS, decide, declined, FIX_ATTEMPTS, observe, PHASE_LABEL, REBASE_ATTEMPTS, phaseTrack, recordKey, rolloutDone, seedCatchUp, settle, statusLine, takeoverRefusal, trackNext } from '../../src/resource-plugins/items/github-rollout/auto-deploy.ts';
 import type { AutoDeployDecision, AutoDeployFacts, AutoDeployRecord, AutoDeploySettings, CatchUp, FindingSendFacts, LinkedReviewFacts, PullFacts, RolloutFacts } from '../../src/resource-plugins/items/github-rollout/auto-deploy.ts';
 import { speedChoices, speedOf, storedSpeed, thoroughest } from '../../src/resource-plugins/items/github-rollout/validation-speed.ts';
 import type { ValidationSpeed } from '../../src/resource-plugins/items/github-rollout/validation-speed.ts';
@@ -67,9 +67,11 @@ function followed(state: WorkspaceState, record: AutoDeployRecord) {
 /** Whether a record follows the rollout resource: its own rollout's, or one its pull request on the map follows. */
 const followsRollout = (state: WorkspaceState, record: AutoDeployRecord, rolloutResourceId: string | undefined) => record.pullResourceId
   ? Boolean(pullNode(state, record)) && followed(state, record).some(rollout => rollout.resourceId === rolloutResourceId) : record.rolloutResourceId === rolloutResourceId;
-/** Whether an armed auto deploy follows the rollout resource, from the stored records and the map. */
-export const autoDeployFollowing = (storage: Pick<PluginStorage, 'list'>, state: WorkspaceState, rolloutResourceId: string) =>
-  storage.list(AUTO_DEPLOY_COLLECTION).map(entry => entry.value as unknown as AutoDeployRecord).some(record => record.state === 'armed' && followsRollout(state, record, rolloutResourceId));
+/** Whether an armed auto deploy follows the rollout resource and is not done with it, from the stored records, the map and, given
+ * `rollout`, what each followed node of the resource reads as. */
+export const autoDeployFollowing = (storage: Pick<PluginStorage, 'list'>, state: WorkspaceState, rolloutResourceId: string, rollout?: (node: Node) => RolloutFacts, now = Date.now()) =>
+  storage.list(AUTO_DEPLOY_COLLECTION).map(entry => entry.value as unknown as AutoDeployRecord).some(record => record.state === 'armed' && followsRollout(state, record, rolloutResourceId)
+    && !(rollout && followed(state, record).some(node => node.resourceId === rolloutResourceId && rolloutDone(record, rollout(node), now))));
 /** `from: 'here'` takes over rollouts already running (from a rollout, or a merged pull request's), with `catchUp` for what already deployed. */
 export const autoDeployInput = z.discriminatedUnion('operation', [
   z.object({ operation: z.literal('status') }).strict(),

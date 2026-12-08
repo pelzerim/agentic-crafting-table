@@ -23,6 +23,7 @@ import { BOX_DIRECTORY, BOX_HOME, isBoxFolder } from '../remote-boxes/install.ts
 import { BOX_SUPERVISOR_DIRECTORY } from '../remote-boxes/link.ts';
 import { launchFolder } from './agent-hook-event.ts';
 import { SETUP_AGENT_VARIABLES } from '../remote-boxes/setup-agent-environment.ts';
+import { agentSession } from '../../src/resource-plugins/items/agent-session/definition.ts';
 
 export type ClaudeCapability = AgentCapability;
 const requiredFlags = ['--append-system-prompt', '--session-id', '--resume', '--mcp-config', '--plugin-dir', '--system-prompt-snapshot'];
@@ -35,6 +36,19 @@ export function supportsClaudeAutoMode(help: string) {
 export const supportsClaudeEffort = (help: string) => /(^|\s)--effort\b/m.test(help);
 /** Whether this Claude takes `--agent`, from its help; `--agents` alone is another option. */
 export const supportsClaudeAgent = (help: string) => /(^|\s)--agent(?![\w-])/m.test(help);
+/** Whether this Claude takes a session name as the optional value of `--remote-control`, from its help. */
+export const supportsClaudeRemoteControlName = (help: string) => /(^|\s)--remote-control \[name\]/m.test(help);
+/** Characters of a Remote Control session name. */
+export const REMOTE_CONTROL_NAME_LENGTH = 80;
+/** An item title as a Remote Control session name, one line: format characters dropped, control characters and runs of whitespace one space. */
+export const remoteControlName = (title: string) =>
+  [...title.replace(/\p{Cf}/gu, '').replace(/[\p{Cc}\s]+/gu, ' ').trim()].slice(0, REMOTE_CONTROL_NAME_LENGTH).join('').trim();
+/** The Remote Control session name of a launch: its label if it has one, else the item title; a creation default names nothing (''). */
+export function remoteSessionName(input: { title: string; label?: string; defaults: readonly string[] }) {
+  if (input.label !== undefined) return remoteControlName(input.label);
+  const title = remoteControlName(input.title);
+  return input.defaults.includes(title) ? '' : title;
+}
 export function probeClaude(): Promise<ClaudeCapability> {
   if (!capability) capability = (async () => {
     const env = { ...process.env, PATH: await sessionPath() };
@@ -43,7 +57,7 @@ export function probeClaude(): Promise<ClaudeCapability> {
     const exec = promisify(execFile);
     const [version, help] = await Promise.all([exec(executable, ['--version'], { timeout: 5000, env }), exec(executable, ['--help'], { timeout: 5000, env })]);
     if (requiredFlags.some(flag => !help.stdout.includes(flag))) throw new Error('This Claude Code version lacks required native launch/resume features. Update Claude Code and retry.');
-    return { executable: realpathSync(executable), version: version.stdout.trim().slice(0, 100), remoteControl: help.stdout.includes('--remote-control'), autoMode: supportsClaudeAutoMode(help.stdout), effort: supportsClaudeEffort(help.stdout), agent: supportsClaudeAgent(help.stdout) };
+    return { executable: realpathSync(executable), version: version.stdout.trim().slice(0, 100), remoteControl: help.stdout.includes('--remote-control'), autoMode: supportsClaudeAutoMode(help.stdout), effort: supportsClaudeEffort(help.stdout), agent: supportsClaudeAgent(help.stdout), remoteControlName: supportsClaudeRemoteControlName(help.stdout) };
   })().catch(error => { capability = undefined; throw error; });
   return capability;
 }
@@ -140,11 +154,16 @@ export function prepareClaude(input: ClaudePreparation): PreparedSession {
   const verbose = expanded && !permission.arguments.includes('--verbose') ? ['--verbose'] : [];
   const customSettings = permission.arguments.some(argument => argument === '--settings' || argument.startsWith('--settings='));
   const remoteControl = launchSettings.remoteControl && !unprompted;
+  const skillLabel = input.skill ? `Running skill ${input.skill.name}` : undefined, label = resumed ? undefined : input.hosted?.remoteControlName ?? skillLabel;
+  // The plugin registry is not part of a launch, so the creation defaults come from the agent session definition itself.
+  const named = remoteSessionName({ title: resumedNode?.title ?? request.title, label, defaults: agentSession.activityTitle?.defaults ?? [] });
+  // Bound to the flag in one argument, so Claude never reads the next argument or the prompt as the name.
+  const sessionName = capability.remoteControlName === true ? named : '';
   const sessionSettings = { showThinkingSummaries: true, ...(!expanded && { verbose: false }), ...(!remoteControl && { disableRemoteControl: true }), ...(unprompted && { skipDangerousModePermissionPrompt: true }) };
   const settingsArgs = remoteControl && customSettings ? [] : ['--settings', JSON.stringify(sessionSettings)];
   const args = [resumed || input.native ? '--resume' : '--session-id', nativeSessionId, ...(fields.model === 'native' ? [] : ['--model', fields.model]), '--append-system-prompt', context.systemPrompt,
     '--system-prompt-snapshot', 'off', '--mcp-config', mcpConfig, '--plugin-dir', pluginDirectory, '--allowedTools', 'mcp__crafting_table', ...permission.arguments,
-    '--permission-mode', unprompted ? 'bypassPermissions' : permission.mode, ...verbose, ...settingsArgs, ...(remoteControl ? ['--remote-control'] : []), ...(agentType ? ['--agent', agentType] : [])];
+    '--permission-mode', unprompted ? 'bypassPermissions' : permission.mode, ...verbose, ...settingsArgs, ...(remoteControl ? [sessionName ? `--remote-control=${sessionName}` : '--remote-control'] : []), ...(agentType ? ['--agent', agentType] : [])];
   // The same conversation, bindings and options, without an opening prompt: how a goal starts this process again.
   const continueArgs = ['--resume', ...args.slice(1)];
   if (!resumed && !input.native && !input.blank) args.push('--', input.skill?.prompt ?? input.hosted?.prompt ?? launchContext.initialPrompt);

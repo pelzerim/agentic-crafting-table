@@ -912,6 +912,53 @@ real-model analysis or an authenticated artifact viewer.
 | Scheduled or manually enabled integration run | Credentialed provider smoke tests and bounded agent evaluations; no default production targets |
 | Before release | Packaged macOS installation/launch, native module loading, update/migration, terminal/CLI checks, offline/reconnect, manual pointer/trackpad/accessibility pass |
 
+### Test tiers
+
+The unit tests and e2e specs fall into nine chunks, defined once in `tests/domains.json`:
+attention, agents, map, github, boxes, notes, integrations, shell and plugins.
+`scripts/test-domains.test.ts` fails when a test or spec is in no chunk or in several.
+`npm test -- --domain a,b` and `npm run test:e2e -- a,b` run chunks.
+
+`--changed <base>` selects from the files changed since `<base>`, including staged, unstaged and
+untracked ones. For unit tests it runs every unit test of the chunks that hold a changed file,
+and the tests that import or read the file, directly or through other files. It finds those
+by scanning relative and workspace-package imports, plus literal paths read beside the test
+(`new URL('…', import.meta.url)`, `join(import.meta.dirname, '…')`). For e2e it runs the chunks
+whose globs hold a changed file or spec. This side is coarse on purpose. The manifest's
+`always` tests, which read across the whole tree, join every selection. It runs everything
+when a changed file is in the manifest's run-everything list (`packages/core`, `src/graph`,
+the service's server, protocol, resources and store, the plugin builtins, the build and test
+setup, e2e helpers, shared renderer CSS) or when it cannot place a file: no test imports or
+reads it and no chunk holds it, or it imports a module by a computed name. Neither side comes
+out empty while code changed: when no unit test was selected for a changed file, every unit
+test runs, and when a changed file is in no chunk, every e2e chunk runs. It prints which it
+ran and why.
+
+| Tier | Commands |
+| --- | --- |
+| After each fix | `npm run typecheck`; `npm test -- --changed main`; `npx playwright test tests/e2e/<spec>.spec.ts` for the specs that cover the change (after `npm run build`) |
+| Before a merge to main | `npm run check`; `npm run test:e2e -- --changed main`; `npm run test:e2e -- map` |
+| Before a release | `ACT_PROPERTY_SEEDS=300 npm run check`, `npm run test:runtime`, `npm run test:desktop`, `npm run test:visual`, `npm run test:performance`, then packaging and `npm run test:package` |
+
+What the lower tiers can miss, and the rule that covers each:
+
+- **Another domain's screenshots.** Renderer files belong to the map chunk unless their name
+  says which domain they belong to. A change to a shared card, frame, cue row or view header
+  can therefore break, say, the github chunk's pull request baselines while `--changed` runs
+  only map. Shared renderer CSS is in the run-everything list, and the map chunk runs before
+  every merge. When a change draws something other domains also draw, run `npm run test:visual`
+  before the merge.
+- **Seed-specific failures.** The AGENT-07f hold property test runs seeds 1 to 30 by default.
+  The release tier runs 300 (`ACT_PROPERTY_SEEDS=300`).
+- **Performance regressions.** The terminal performance specs are in the agents chunk, and
+  the after-fix tier runs only the specs you name. Run `npm run test:performance` before a merge
+  that touches the terminal, the map's drawing or the snapshot path, and before every release.
+- **Files read at run time.** The scan follows a read only when the path is a literal beside
+  the test. A file read by a computed path reaches the unit tests through its chunk, whose
+  tests always run with it, or through the `always` list. A file in no chunk that no test
+  imports or reads makes `--changed` run everything, except prose and CI files (the manifest's
+  `selectsNothing`). Add a test that scans the tree to `always`.
+
 Use macOS runners for the supported desktop/PTY release path, Ubuntu runners for
 Linux, and Windows runners for the platform tests and the packaged smoke test. Add other OS matrices only when those platforms become supported. Keep screenshots, Playwright traces,
 normalized service/session logs and test versions on failure; exclude secrets and
@@ -936,7 +983,9 @@ plain neighborhoods whatever the setting says, so the baselines of unrelated
 journeys do not depend on the ground. The setting is still saved and shown.
 `tests/e2e/biomes.spec.ts` launches with the variable empty so the setting decides.
 Test launches show no Advent calendar (ADVENT-02) unless `ACT_TEST_ADVENT_DATE=YYYY-MM-DD` pins its day, so no
-baseline depends on the month it runs in; `tests/e2e/advent-calendar.spec.ts` pins 2 and 3 December.
+baseline depends on the month it runs in; `tests/e2e/advent-calendar.spec.ts` pins 2 and 3 December. A test launch may also
+seed the snow's random numbers with `ACT_TEST_ADVENT_SNOW_SEED=<whole number>`, so the snow e2e waits seconds, not minutes,
+for a pile on a still pointer; its statistics (fill times, density) are measured in `snowfall.test.ts`, not on screen.
 Test launches are also dark whatever the machine's appearance: on the default System
 setting main sets `nativeTheme.themeSource` to dark unless `ACT_TEST_APPEARANCE=light`
 says otherwise, so no baseline follows the runner's macOS setting. An explicit Light or

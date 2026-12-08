@@ -12,9 +12,9 @@ import { prComments } from './pr-comments.ts';
 import { OUTCOME_UNKNOWN } from './protocol.ts';
 import { commentVersion } from '../../src/resource-plugins/items/github-pull-request/comment-state.ts';
 import type { SessionCoordinator } from './sessions.ts';
-async function fixture(run: (f: any) => Promise<void>) {
+async function fixture(run: (f: any) => Promise<void>, providerActionMs?: number) {
   const directory = mkdtempSync(join(tmpdir(), 'act-comments-')), store = new SqliteStore(join(directory, 'workspace.sqlite')), control = new WorkspaceControl(store), providers = githubFixture();
-  const resources = new ResourceCoordinator(store, control, providers.host(control.registry), providers.connections, async () => {});
+  const resources = new ResourceCoordinator(store, control, providers.host(control.registry), providers.connections, async () => {}, Date.now, () => true, providerActionMs);
   const apply = async (commands: any[]) => control.dispatch({ commandId: randomUUID(), expectedRevision: (await control.read()).revision, actor: { kind: 'user', id: 'fixture' }, commands });
   await apply([{ type: 'item.add', id: 'pr', resourceId: 'pull', pluginId: 'github.pull-request', title: 'PR', data: { owner: 'fixture', repo: 'billing', number: 42 }, position: { x: 0, y: 0 } }]);
   await resources.read('pr', true);
@@ -80,7 +80,7 @@ test('a write cut off by its deadline rejects as unconfirmed; a refused one keep
   f.providers.client.reply = async () => { throw Object.assign(new Error('GitHub declined the reply.'), { code: 'GITHUB_REJECTED' }); };
   await assert.rejects(f.resources.execute('pr', 'reply', input(), AbortSignal.timeout(1000)), { message: 'GitHub declined the reply.', code: 'GITHUB_REJECTED' });
   assert.equal(f.store.listJobs().at(-1).state, 'failed');
-}));
+}, 50));
 
 test('map pills count filtered unseen comments across aliases, receipts, edits and cached restart reconciliation', () => fixture(async f => {
   await f.apply([{ type: 'item.create', id: 'alias', resource: (await f.control.read()).resources.find((r: any) => r.id === 'pull'), position: { x: 300, y: 0 } }]);

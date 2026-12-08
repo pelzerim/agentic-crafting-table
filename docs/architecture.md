@@ -754,7 +754,8 @@ there is no biome layer for that field and the SVG is the former markup unchange
 `ACT_TEST_NEIGHBORHOOD_STYLE` pins the drawn style in test launches only; it
 reaches the renderer in the page address and never changes saved settings.
 `ACT_TEST_ADVENT_DATE` does the same for the Advent calendar's date (`apps/desktop/renderer/advent/advent-date-pin.ts`): a test launch
-without it passes `advent=off` and shows no calendar; outside tests the renderer reads the real clock. The calendar's rules
+without it passes `advent=off` and shows no calendar; outside tests the renderer reads the real clock. `ACT_TEST_ADVENT_SNOW_SEED`
+seeds the snow's random numbers in a test launch (`advent-snow-seed`); otherwise the snow uses `Math.random`. The calendar's rules
 are pure functions of that date and the `advent` settings in `packages/core/advent/advent.ts`; the renderer's gift
 (`advent-calendar.tsx`), Settings page (`advent-settings.tsx`) and gifts (Santa hats in the working mark, `snowfall.tsx`)
 read them, and doors are opened through the ordinary settings write.

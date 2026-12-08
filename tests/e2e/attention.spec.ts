@@ -166,7 +166,7 @@ test('needs me stays as a neutral control and keeps seen notifications under Ear
   await list.getByRole('button', { name: 'Dismiss Plan switcher from Needs me', exact: true }).click();
   const plan = earlier.getByRole('button', { name: 'Open earlier Plan switcher', exact: true });
   await expect(plan.locator('span')).toHaveText('· Review requested'); await expect(plan).toContainText(/Seen /);
-  await expect(plan).toHaveAttribute('title', /^Billing redesign · Raised .* · Seen /);
+  await expect(plan).toHaveAccessibleDescription(/^Review requested · .*Billing redesign · Raised .* · Seen /); await expect(plan).not.toHaveAttribute('title');
   expect((await plan.boundingBox())!.height).toBeLessThanOrEqual(32);
   await expect(list.getByRole('button', { name: 'Open Claude · implementation', exact: true })).toBeVisible();
   await page.mouse.move(4, 4);
@@ -740,10 +740,17 @@ test('opening marks an item seen only for the types chosen in settings', async (
   await expect(needs(1)).toBeVisible(); await expect(seen).toHaveCount(0);
   const node = (await read(page)).nodes.find(node => node.id === 'pr')!;
   expect(node.attentionSeenVersion).toBe(node.attentionVersion ?? 0); expect(node.attention).toBe('review');
-  // Attention that arrives while the item is open waits for an explicit Mark seen.
+  // Attention that arrives for the item open in the focused window is seen as it arrives; in the background it waits.
+  const focused = await page.evaluate(() => window.craftingTable.windowFocused());
   await apply(page, [{ type: 'attention.set', id: 'pr', source: 'review', reason: 'review', eventId: 'while-open' }]);
-  await expect(needs(2)).toBeVisible(); await expect(seen).toBeVisible();
+  if (focused) {
+    await expect.poll(async () => { const pr = (await read(page)).nodes.find(node => node.id === 'pr')!; return pr.attentionSeenVersion === pr.attentionVersion; }).toBe(true);
+    await expect(needs(1)).toBeVisible(); await expect(seen).toHaveCount(0);
+  } else { await expect(needs(2)).toBeVisible(); await expect(seen).toBeVisible(); }
   await close.click();
+  // Attention that arrived while it was closed is marked seen by opening it with the keyboard.
+  await apply(page, [{ type: 'attention.set', id: 'pr', source: 'review', reason: 'review', eventId: 'while-closed' }]);
+  await expect(needs(2)).toBeVisible();
   await page.locator('.react-flow__node[data-id="pr"]').focus(); await page.keyboard.press('Enter');
   await focus('pr'); await expect(needs(1)).toBeVisible();
   await close.click();

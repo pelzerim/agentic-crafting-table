@@ -28,7 +28,7 @@ const workspace = (data: Record<string, unknown> = {}, nodes = [NODE]): Workspac
 const session = (turn?: SessionTurn, extra: Partial<SessionRecord> = {}) => ({ id: SESSION, nodeId: NODE, state: 'running', ...(turn ? { turn } : {}), ...extra }) as SessionRecord;
 const turn = (signal: SessionTurn['signal'], sequence: number, background?: number): SessionTurn => ({ signal, sequence, at: new Date(0).toISOString(), ...(background ? { background } : {}) });
 
-function harness(options: { state?: WorkspaceState; session?: SessionRecord; failInput?: (count: number) => boolean; submitDelayMs?: number; slowInput?: () => Promise<void> } = {}) {
+function harness(options: { state?: WorkspaceState; session?: SessionRecord; failInput?: (count: number) => boolean; submitDelayMs?: number; slowInput?: () => Promise<void>; heldOn?: (sessionId: string) => number } = {}) {
   let now = Date.parse('2026-11-29T10:00:00.000Z'), state = options.state ?? workspace(), current: SessionRecord | undefined = options.session ?? session(turn('working', 1));
   const storage = memoryStorage(), inputs: { sessionId: string; data: string; source?: string; at: number }[] = [];
   let calls = 0;
@@ -45,7 +45,7 @@ function harness(options: { state?: WorkspaceState; session?: SessionRecord; fai
     },
   };
   let ids = 0;
-  const queues = new AgentMessageQueues(storage, { read: async () => state }, runtime, { now: () => now, newId: () => `00000000-0000-4000-8000-${String(++ids).padStart(12, '0')}`, ...(options.submitDelayMs === undefined ? { submitDelayMs: 0 } : options.submitDelayMs < 0 ? {} : { submitDelayMs: options.submitDelayMs }) });
+  const queues = new AgentMessageQueues(storage, { read: async () => state }, runtime, { ...(options.heldOn ? { heldOn: options.heldOn } : {}), now: () => now, newId: () => `00000000-0000-4000-8000-${String(++ids).padStart(12, '0')}`, ...(options.submitDelayMs === undefined ? { submitDelayMs: 0 } : options.submitDelayMs < 0 ? {} : { submitDelayMs: options.submitDelayMs }) });
   return {
     queues, storage, inputs,
     run: (input: Record<string, unknown>, nodeId = NODE) => queues.run(nodeId, input) as Promise<AgentMessagesView & { goalQuestion?: string; askingQuestion?: string }>,
@@ -353,4 +353,18 @@ test('QUEUE-07: a goal the item keeps from another session (one that ran on anot
   await own.run({ operation: 'add', text: 'one', armed: true }); await own.pass();
   own.set({ session: session(turn('turn-ended', 2)) }); await own.pass(); own.at(60_000); await own.pass();
   assert.equal(own.inputs.length, 0, 'its own session’s goal holds');
+});
+
+test('QUEUE-06, AGENT-07f: a turn end held on the agent\u2019s stated wait holds armed messages like background work, also on a watcher alone', async () => {
+  let held = 1;
+  const h = harness({ session: session(turn('working', 1)), heldOn: sessionId => sessionId === SESSION ? held : 0 });
+  await h.run({ operation: 'add', text: 'next', armed: true });
+  await h.pass();
+  h.set({ session: session(turn('turn-ended', 2)) }); await h.pass(); h.at(TURN_SETTLE_MS); await h.pass();
+  assert.equal(h.inputs.length, 0, 'the watcher holds the turn end, so the message waits');
+  const view = await h.run({ operation: 'list' });
+  assert.deepEqual([view.condition, view.backgroundWork], ['working', 1]);
+  held = 0;
+  await h.pass(); h.at(TURN_SETTLE_MS); await h.pass();
+  assert.equal(h.inputs.at(-2)?.data, 'next', 'released: the held turn end is finished and the message goes');
 });

@@ -46,7 +46,7 @@ export function boxSetupAgentService(workspace: Workspace, dataDirectory: string
     start: async (request, launch) => {
       rmSync(folder(launch.boxId), { recursive: true, force: true });
       mkdirSync(folder(launch.boxId), { recursive: true, mode: 0o700 });
-      return { sessionId: (await workspace.agents.launch({ ...request, ...await projectOf(request.placedBy), pluginId: 'agent.session', hidden: { label: BOX_SETUP_AGENT_LABEL },
+      return { sessionId: (await workspace.agents.launch({ ...request, ...await projectOf(request.placedBy), pluginId: 'agent.session', hidden: { label: BOX_SETUP_AGENT_LABEL, ...(request.placedBy ? { for: request.placedBy } : {}) },
       data: { provider: 'claude', cwd: folder(launch.boxId) } }, { prompt: launch.prompt, data: { resumeAtStartup: false }, withoutPermissionPrompts: true, environment: launch.environment, tools: launch.tools }) as SessionSnapshot).session.id };
     },
     folders: boxId => [...new Set([folder(boxId), join(dataDirectory, 'boxes', `setup-${boxId}`)].flatMap(path => [path, ...home(path)]))],

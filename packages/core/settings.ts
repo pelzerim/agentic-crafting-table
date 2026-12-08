@@ -59,7 +59,9 @@ export const notificationSettingsSchema = z.object({
   reminders: z.enum(['sound', 'silent', 'app']).default('sound'),
   /** Off: a session startup recovery resumed raises no banner until it next starts a turn; Needs me still lists it. */
   startupResumes: z.boolean().default(true),
-}).default({ mode: 'background', needsMe: true, announcements: true, sound: true, dockBadge: true, countFinished: false, seenOnOpen: [], reminders: 'sound', startupResumes: true });
+  /** On: an agent's urgent Needs me request that asks for a sound plays it, whatever `sound` says (NEEDS-ME-AGENT-REQUEST). */
+  agentRequestSound: z.boolean().default(false),
+}).default({ mode: 'background', needsMe: true, announcements: true, sound: true, dockBadge: true, countFinished: false, seenOnOpen: [], reminders: 'sound', startupResumes: true, agentRequestSound: false });
 /** How an item came to be opened: by a person's gesture, or by the app on its own. */
 export interface OpenContext { origin: 'user' | 'program'; windowFocused: boolean; documentVisible: boolean }
 /** Whether opening an item of this type marks its Needs me entry seen. */

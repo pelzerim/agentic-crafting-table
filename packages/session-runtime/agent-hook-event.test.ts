@@ -133,7 +133,7 @@ test('the new signals forward ids, counts and flags, never their content', () =>
 test('the session start names its model, and a main-thread hook says whether it runs in a Claude worktree', () => {
   const native = 'native-1';
   assert.deepEqual(hookFields({ session_id: native, hook_event_name: 'SessionStart', source: 'startup', model: 'claude-opus-5-5', cwd: '/repo' }, native), { event: 'SessionStart', model: 'claude-opus-5-5' });
-  assert.deepEqual(hookFields({ session_id: native, hook_event_name: 'UserPromptSubmit', prompt: 'hello', cwd: '/repo/.claude/worktrees/fix-login' }, native), { event: 'UserPromptSubmit', worktree: true });
+  assert.deepEqual(hookFields({ session_id: native, hook_event_name: 'UserPromptSubmit', prompt: 'hello', cwd: '/repo/.claude/worktrees/fix-login' }, native), { event: 'UserPromptSubmit', promptedBy: 'person', promptSource: 'none', worktree: true });
   assert.deepEqual(hookFields({ session_id: native, hook_event_name: 'PostToolUse', tool_name: 'Read', cwd: '/repo/.claude/worktrees/fix-login/src' }, native), { event: 'PostToolUse', toolName: 'Read', worktree: true });
   assert.deepEqual(hookFields({ session_id: native, hook_event_name: 'PostToolUse', tool_name: 'Read', cwd: '/repo/.claude/worktrees' }, native), { event: 'PostToolUse', toolName: 'Read' });
   assert.deepEqual(hookFields({ session_id: native, hook_event_name: 'Stop' }, native), { event: 'Stop' }, 'no directory, no claim');
@@ -179,4 +179,34 @@ test('AGENT-HANDOFF-01: the main thread’s permission mode is forwarded from it
   assert.equal(hookFields({ session_id: id, hook_event_name: 'PreToolUse', tool_name: 'Read', permission_mode: 'plan' }, id)?.permissionMode, 'plan');
   assert.equal(hookFields({ session_id: id, hook_event_name: 'PreToolUse', tool_name: 'Read', permission_mode: 'superuser' }, id)?.permissionMode, undefined);
   assert.equal(hookFields({ session_id: id, hook_event_name: 'SubagentStop', agent_id: 'a1', permission_mode: 'bypassPermissions' }, id)?.permissionMode, undefined);
+});
+
+test('AGENT-07f: telling delivered messages from a paste takes linear time, also for many blocks and a trailing line', () => {
+  const prompt = (text: string) => hookFields({ session_id: native, hook_event_name: 'UserPromptSubmit', prompt: text }, native);
+  const blocks = '<teammate-message>a</teammate-message>\n'.repeat(200);
+  const started = performance.now();
+  assert.deepEqual(prompt(`${blocks}why?`), { event: 'UserPromptSubmit', promptedBy: 'person', promptSource: 'none' });
+  assert.deepEqual(prompt(blocks), { event: 'UserPromptSubmit', promptedBy: 'background', promptSource: 'none' });
+  assert.ok(performance.now() - started < 50, `${performance.now() - started} ms`);
+});
+
+test('AGENT-07f: a prompt says whether the person started the turn, without its text; a background shell or watcher started in a turn is forwarded', () => {
+  const prompt = (fields: Record<string, unknown>) => hookFields({ session_id: native, hook_event_name: 'UserPromptSubmit', ...fields }, native);
+  assert.deepEqual(prompt({ prompt: 'Fix the tests', source: 'user' }), { event: 'UserPromptSubmit', promptedBy: 'person', promptSource: 'user' });
+  assert.deepEqual(prompt({ prompt: 'Run it', source: 'sdk' }), { event: 'UserPromptSubmit', promptedBy: 'person', promptSource: 'sdk' });
+  for (const source of ['system', 'loop_wakeup', 'schedule_wakeup', 'poll_event']) assert.deepEqual(prompt({ prompt: 'x', source }), { event: 'UserPromptSubmit', promptedBy: 'background', promptSource: source }, source);
+  assert.deepEqual(prompt({ prompt: '<teammate-message teammate_id="scout">done</teammate-message>' }), { event: 'UserPromptSubmit', promptedBy: 'background', promptSource: 'none' }, 'without a source, a message from a teammate');
+  assert.deepEqual(prompt({ prompt: '  <task-notification>\n<task-id>b1</task-id>\n</task-notification>\n' }), { event: 'UserPromptSubmit', promptedBy: 'background', promptSource: 'none' }, 'or a background task');
+  assert.deepEqual(prompt({ prompt: '<teammate-message teammate_id="scout">done</teammate-message>\n<teammate-message teammate_id="lead">go</teammate-message>' }), { event: 'UserPromptSubmit', promptedBy: 'background', promptSource: 'none' }, 'several messages at once');
+  for (const pasted of ['<teammate-message teammate_id="scout">done</teammate-message>\nWhy did it say that?', '<task-notification>\n<task-id>b1</task-id>', '<teammate-message>'])
+    assert.deepEqual(prompt({ prompt: pasted }), { event: 'UserPromptSubmit', promptedBy: 'person', promptSource: 'none' }, `a paste that only starts like one is the person's: ${pasted}`);
+  assert.equal(prompt({ prompt: 'x', source: 'a b\n<c>'.repeat(20) })?.promptSource, 'a_b__c_a_b__c_a_b__c_a_b__c_a_b__c_a_b__', 'what was received, as one bounded word for the log');
+  for (const source of ['remote', 'channel', 42]) assert.deepEqual(prompt({ prompt: '<teammate-message teammate_id="scout">done</teammate-message>', source }), { event: 'UserPromptSubmit', promptedBy: 'person', promptSource: String(source) }, `an unknown source is the person: ${source}`);
+  assert.deepEqual(prompt({ prompt: 'Please look at <task-notification> handling' }), { event: 'UserPromptSubmit', promptedBy: 'person', promptSource: 'none' });
+  assert.deepEqual(prompt({}), { event: 'UserPromptSubmit', promptedBy: 'person', promptSource: 'none' });
+  const post = (tool: string, response: unknown) => hookFields({ session_id: native, hook_event_name: 'PostToolUse', tool_name: tool, tool_response: response }, native);
+  assert.deepEqual(post('Bash', { stdout: '', backgroundTaskId: 'b7' }), { event: 'PostToolUse', toolName: 'Bash', launched: { id: 'b7', kind: 'shell' } });
+  assert.deepEqual(post('Bash', { stdout: 'ok' }), { event: 'PostToolUse', toolName: 'Bash' });
+  assert.deepEqual(post('Monitor', { taskId: 'm3', timeoutMs: 0 }), { event: 'PostToolUse', toolName: 'Monitor', launched: { id: 'm3', kind: 'monitor' } });
+  assert.deepEqual(hookFields({ session_id: native, hook_event_name: 'PostToolUse', agent_id: 'sub', tool_name: 'Bash', tool_response: { backgroundTaskId: 'b8' } }, native), { event: 'SubagentToolUse', agentId: 'sub' }, 'a subagent’s shell is not the item’s');
 });

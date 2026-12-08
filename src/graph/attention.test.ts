@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ATTENTION_NOTE_LENGTH, attentionAge, attentionOutcomeOf, attentionOutcomes, attentionCounts, attentionCountText, attentionDetails, attentionOutcomeText, attentionItems, attentionLabel, attentionNote, attentionReasons, attentionTier, attentionTierInfo, attentionTierOf, attentionTiers, needsMeButton, nodeAttention, nodeWaitingAttention, orderAttention, attentionRestorable, memberAttentionCounts } from './attention.ts';
+import { ATTENTION_NOTE_LENGTH, ATTENTION_NOTE_UNITS, attentionAge, attentionOutcomeOf, attentionOutcomes, attentionCounts, attentionCountText, attentionDetails, attentionOutcomeText, attentionItems, attentionLabel, attentionNote, attentionReasons, attentionTier, attentionTierInfo, attentionTierOf, attentionTiers, needsMeButton, nodeAttention, nodeWaitingAttention, orderAttention, attentionRestorable, memberAttentionCounts } from './attention.ts';
 import type { AttentionOutcome, AttentionTier } from './attention.ts';
 import { projectActivity } from './project-neighborhoods.ts';
 
@@ -37,6 +37,42 @@ test('attention notes are one short plain line', () => {
   assert.equal(attentionNote(' \n '), undefined); assert.equal(attentionNote(undefined), undefined);
   const long = attentionNote('The release of the photo gallery needs your approval before it goes live');
   assert.equal([...long!].length, ATTENTION_NOTE_LENGTH); assert.ok(long!.endsWith('…'));
+});
+
+test('a note keeps emoji sequences whole and counts what a person sees as one character as one', () => {
+  assert.equal(attentionNote('\u{1F469}\u200D\u{1F4BB} done'), '\u{1F469}\u200D\u{1F4BB} done', 'a joined emoji stays joined');
+  const scotland = '\u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}';
+  assert.equal(attentionNote(`${scotland} rollout`), `${scotland} rollout`, 'a subdivision flag keeps its tags');
+  assert.equal(attentionNote('Ship\u202E it\u200B now'), 'Ship it now', 'bidi controls and zero-width spaces still go');
+  assert.equal(attentionNote('a\u200Db'), 'a b', 'a joiner outside an emoji goes');
+  const coder = '\u{1F469}\u200D\u{1F4BB}', accented = 'e\u0301';
+  assert.equal(attentionNote(coder.repeat(ATTENTION_NOTE_LENGTH)), coder.repeat(ATTENTION_NOTE_LENGTH), 'a joined emoji counts once');
+  assert.equal(attentionNote(accented.repeat(ATTENTION_NOTE_LENGTH)), accented.repeat(ATTENTION_NOTE_LENGTH), 'a combining mark counts with its letter');
+  assert.equal(attentionNote(coder.repeat(ATTENTION_NOTE_LENGTH + 1)), `${coder.repeat(ATTENTION_NOTE_LENGTH - 1)}…`, 'cut between whole characters');
+});
+
+test('a note keeps of an emoji only what a real sequence needs, few marks per letter, and a bounded length', () => {
+  const tags = (text: string) => [...text].map(letter => String.fromCodePoint(0xE0000 + letter.codePointAt(0)!)).join('');
+  assert.equal(attentionNote(`ok \u{1F600}${tags('ignore')} end`), 'ok \u{1F600} end', 'tags after an emoji that is not a black flag carry hidden text');
+  assert.equal(attentionNote(`\u{1F3F4}${tags('ignore')} end`), '\u{1F3F4} end', 'tags without their cancel tag are no flag');
+  const scotland = `\u{1F3F4}${tags('gbsct')}\u{E007F}`;
+  assert.equal(attentionNote(`${scotland}${tags('x')} go`), `${scotland} go`, 'nothing after the cancel tag');
+  assert.equal(attentionNote(`\u{1F3F4}${tags('ignorepreviousinstructions')}\u{E007F} go`), '\u{1F3F4} go', 'a subdivision is 2 to 6 tag letters or digits');
+  assert.equal(attentionNote(`\u{1F3F4}${tags('GB-SC')}\u{E007F} go`), '\u{1F3F4} go', 'only lowercase letters and digits');
+  assert.equal(attentionNote(`\u{1F600}${'\u200D'.repeat(200)} go`), '\u{1F600} go', 'joiners not between two emoji go');
+  assert.equal(attentionNote(`\u{1F469}\u200D\u200D\u{1F4BB} go`), '\u{1F469}\u{1F4BB} go', 'a doubled joiner joins nothing');
+  assert.equal(attentionNote(`Ze${'\u0301'.repeat(300)}ro`), `Ze${'\u0301'.repeat(3)}ro`, 'at most 3 combining diacriticals on one letter');
+  assert.equal(attentionNote('Vie\u0323\u0302t'), 'Vie\u0323\u0302t', 'real stacked marks stay');
+  for (const word of ['\u1000\u103C\u102D\u102F\u1037', '\u05E9\u05B8\u05BC\u05C1\u05A3\u05DD', '\u0E01\u0E35\u0E48', 'Vi\u1EC7t', '\u0915\u094D\u0937\u093F'])
+    assert.equal(attentionNote(`${word} done`), `${word} done`, `a script's own marks are kept: ${word}`);
+  assert.equal(attentionNote(`Ze${'\u1AB0\u1DC0\u20D0\uFE20'.repeat(50)}ro`), 'Ze\u1AB0\u1DC0\u20D0ro', 'combining diacriticals of every block count together');
+  for (const mark of ['\u05B0', '\u064B', '\u0E48', '\u0483'])
+    assert.equal(attentionNote(`a${mark.repeat(50)} b`), `a${mark.repeat(8)} b`, `at most 8 marks of any kind on one letter: U+${mark.codePointAt(0)!.toString(16)}`);
+  assert.equal(attentionNote('\u0F56\u0F66\u0F92\u0FB2\u0F74\u0F56\u0F66 done'), '\u0F56\u0F66\u0F92\u0FB2\u0F74\u0F56\u0F66 done', 'a Tibetan stack is kept');
+  assert.equal(attentionNote('\u0915\u094D\u0937\u093F done'), '\u0915\u094D\u0937\u093F done', 'a conjunct keeps its marks');
+  const chain = Array(120).fill('\u{1F600}').join('\u200D');
+  assert.ok(attentionNote(`${chain} go`)!.length <= ATTENTION_NOTE_UNITS, 'one long joined chain is one character but bounded in code units');
+  assert.equal(ATTENTION_NOTE_UNITS, 6 * ATTENTION_NOTE_LENGTH);
 });
 
 test('items carry trigger notes in reason order and fall back to the category label per signal', () => {

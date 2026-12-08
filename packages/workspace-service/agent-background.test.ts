@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyBackground, backgroundSummary, busyHelpers, liveSubagents, outstanding, taskProgress, teammateKey, waitingOnHelpers, BACKGROUND_STALE_MS, TEAMMATE_QUIET_MS } from './agent-background.ts';
+import { AGENT_WAIT_MAX_MINUTES, AGENT_WAIT_QUIET_MS, NOTHING_TO_WAIT_ON, applyBackground, holdingTasks, releaseDue, turnEndOf, waitRefusal, backgroundSummary, busyHelpers, liveSubagents, outstanding, taskProgress, teammateKey, waitingOnHelpers, BACKGROUND_STALE_MS, TEAMMATE_QUIET_MS } from './agent-background.ts';
 import type { BackgroundState } from './agent-background.ts';
 
 test('background work counts launches and snapshots, and drops tasks that ended', () => {
@@ -354,4 +354,96 @@ test('AGENT-HANDOFF-01: a subagent is finished only when that is known; open tas
   assert.equal(subagentState({ ...base, state: applyBackground(silent, { observedAt: now, ended: id }) }), 'finished', 'a stop was seen');
   assert.equal(subagentState({ ...base, state: silent, sessionEnded: true }), 'finished', 'the parent session ended');
   assert.equal(subagentState({ ...base, state: undefined }), 'unknown');
+});
+
+const MIN = 60_000;
+const shell = { id: 'suite', type: 'shell', status: 'running' }, watcher = { id: 'watch', type: 'monitor', status: 'running' };
+/** A turn the person starts, a background shell, and the turn's end with what still runs then. */
+const personTurn = (state: BackgroundState | undefined, at: number, running: { id: string; type: string; status: string }[]) =>
+  applyBackground(applyBackground(applyBackground(state, { observedAt: at, turnEnded: false, promptedBy: 'person' }), { observedAt: at + 1, launched: { id: 'suite', kind: 'shell' } }), { observedAt: at + 2, turnEnded: true, snapshot: running });
+
+test('AGENT-07f: a turn end is held while the wait the agent stated in that turn has a shell or watcher running; a new turn ends it', () => {
+  let state = applyBackground(undefined, { observedAt: 1, turnEnded: false, promptedBy: 'person' });
+  assert.equal(waitRefusal(state, 2), NOTHING_TO_WAIT_ON, 'nothing runs in the background');
+  state = applyBackground(state, { observedAt: 2, launched: { id: 'suite', kind: 'shell' } });
+  assert.equal(waitRefusal(state, 3), undefined, 'a shell started in this turn counts before its end');
+  state = applyBackground(state, { observedAt: 3, wait: { sentence: 'The contract suite', minutes: 15 } });
+  state = applyBackground(state, { observedAt: 4, turnEnded: true, snapshot: [shell] });
+  assert.equal(turnEndOf(state), 'held');
+  state = applyBackground(state, { observedAt: 4, turnEnd: 'held' });
+  assert.deepEqual(state.wait, { sentence: 'The contract suite', minutes: 15, statedAt: 3, heldAt: 4 });
+  assert.equal(holdingTasks(state), 1, 'the shell and watchers that hold the turn end, as the queue counts them');
+  assert.equal(applyBackground(state, { observedAt: 9, turnEnd: 'held' }).wait?.heldAt, 4, 'a second record of the same hold, from a racing pass, keeps when it began');
+  state = applyBackground(state, { observedAt: 5, turnEnded: false, promptedBy: 'background' });
+  assert.equal(state.wait, undefined, 'a new turn ends the hold; the agent states it again if it still waits');
+  assert.equal(holdingTasks(state), 0);
+  state = applyBackground(state, { observedAt: 6, turnEnded: true, snapshot: [shell] });
+  assert.equal(turnEndOf(state), 'finished', 'held before, never pinged: the first finish since the person’s prompt is raised');
+  const unheld = applyBackground(applyBackground(applyBackground(undefined, { observedAt: 1, turnEnded: false, promptedBy: 'person' }), { observedAt: 2, launched: { id: 'suite', kind: 'shell' } }), { observedAt: 3, wait: { sentence: 'Suite', minutes: 5 } });
+  assert.equal(turnEndOf(applyBackground(unheld, { observedAt: 4, turnEnded: true, snapshot: [] })), 'finished', 'the shell ended before the turn did: nothing to hold');
+  assert.equal(turnEndOf(applyBackground(unheld, { observedAt: 4, turnEnded: true, snapshot: [watcher] })), 'held', 'a watcher holds too');
+});
+
+test('AGENT-07f: the wait a tool call states starts a turn when the turn end was already seen, and is refused without a running shell or watcher', () => {
+  let state = personTurn(undefined, 1, [shell]);
+  state = applyBackground(state, { observedAt: 10, turnEnded: false, wait: { sentence: 'Suite', minutes: 10 } });
+  assert.equal(state.turnStartedBy, 'person', 'no prompt hook said Claude Code started it');
+  assert.deepEqual(state.wait, { sentence: 'Suite', minutes: 10, statedAt: 10 });
+  assert.equal(waitRefusal(applyBackground(personTurn(undefined, 1, []), { observedAt: 10, turnEnded: false }), 10), NOTHING_TO_WAIT_ON);
+});
+
+test('AGENT-07f: one finish between two prompts of the person: a turn the person did not start raises nothing at once while a shell or watcher runs; with none running its finish is due after 3 quiet minutes', () => {
+  let state = personTurn(undefined, 1, [shell]);
+  assert.equal(turnEndOf(state), 'finished', 'AGENT-07b: a shell alone does not keep the item working; the first end pings');
+  state = applyBackground(state, { observedAt: 3, turnEnd: 'finished' });
+  state = applyBackground(state, { observedAt: 10, turnEnded: false, promptedBy: 'background' });
+  state = applyBackground(state, { observedAt: 11, turnEnded: true, snapshot: [shell] });
+  assert.equal(turnEndOf(state), 'already-finished', 'a teammate’s message woke it and the suite still runs');
+  state = applyBackground(state, { observedAt: 20, turnEnded: false, promptedBy: 'background' });
+  state = applyBackground(state, { observedAt: 21, turnEnded: true, snapshot: [] });
+  assert.equal(turnEndOf(state), 'finish-due');
+  state = applyBackground(state, { observedAt: 21, turnEnd: 'finish-due' });
+  assert.equal(releaseDue(state, 21 + AGENT_WAIT_QUIET_MS - 1), undefined);
+  assert.equal(releaseDue(state, 21 + AGENT_WAIT_QUIET_MS), 'finished');
+  assert.equal(releaseDue(applyBackground(state, { observedAt: 100, turnEnded: false, promptedBy: 'background' }), 21 + AGENT_WAIT_QUIET_MS), undefined, 'a new turn within the 3 minutes takes it');
+  state = applyBackground(state, { observedAt: 21 + AGENT_WAIT_QUIET_MS, released: 'finished' });
+  assert.equal(releaseDue(state, 10 * AGENT_WAIT_QUIET_MS), undefined, 'raised once');
+  const prompted = applyBackground(state, { observedAt: 300_000, turnEnded: false, promptedBy: 'person' });
+  assert.equal(prompted.sincePersonPrompt, undefined, 'the person’s prompt starts the count again');
+  assert.equal(turnEndOf(applyBackground(prompted, { observedAt: 300_001, turnEnded: true, snapshot: [shell] })), 'finished');
+  const again = applyBackground(applyBackground(personTurn(undefined, 1, [shell]), { observedAt: 3, turnEnd: 'finished' }), { observedAt: 4, turnEnded: false, promptedBy: 'person' });
+  assert.equal(turnEndOf(applyBackground(again, { observedAt: 5, turnEnded: true, snapshot: [shell] })), 'finished', 'a turn the person started always pings');
+});
+
+test('AGENT-07f: a held item is released 3 minutes after its last shell or watcher ended, and at the latest its stated minutes plus 3 after the turn end', () => {
+  const held = (minutes: number) => {
+    let state = applyBackground(applyBackground(applyBackground(undefined, { observedAt: 0, turnEnded: false, promptedBy: 'person' }), { observedAt: 1, launched: { id: 'suite', kind: 'shell' } }), { observedAt: 2, wait: { sentence: 'Suite', minutes } });
+    state = applyBackground(state, { observedAt: 1000, turnEnded: true, snapshot: [shell, watcher] });
+    return applyBackground(state, { observedAt: 1000, turnEnd: 'held' });
+  };
+  let state = held(15);
+  assert.equal(releaseDue(state, 1000 + 15 * MIN + AGENT_WAIT_QUIET_MS - 1), undefined);
+  assert.equal(releaseDue(state, 1000 + 15 * MIN + AGENT_WAIT_QUIET_MS), 'still-waiting', 'a hung suite is seen');
+  state = applyBackground(state, { observedAt: 5 * MIN, snapshot: [watcher] });
+  assert.equal(releaseDue(state, 9 * MIN), undefined, 'the watcher still runs');
+  state = applyBackground(state, { observedAt: 6 * MIN, snapshot: [] });
+  assert.equal(state.besideEndedAt, 6 * MIN);
+  assert.equal(releaseDue(state, 6 * MIN + AGENT_WAIT_QUIET_MS - 1), undefined);
+  assert.equal(releaseDue(state, 6 * MIN + AGENT_WAIT_QUIET_MS), 'finished');
+  assert.equal(AGENT_WAIT_MAX_MINUTES, 60);
+});
+
+test('AGENT-07f: a finish due at a turn end starts the 60 minutes, and once they are used up a turn end with nothing running finishes at once', () => {
+  let state = applyBackground(undefined, { observedAt: 1, turnEnded: false, promptedBy: 'person' });
+  state = applyBackground(state, { observedAt: 2, turnEnded: true, snapshot: [] });
+  state = applyBackground(state, { observedAt: 3, turnEnd: 'finished' });
+  state = applyBackground(state, { observedAt: 10, turnEnded: false, promptedBy: 'background' });
+  state = applyBackground(state, { observedAt: 11, turnEnded: true, snapshot: [] });
+  assert.equal(turnEndOf(state), 'finish-due');
+  state = applyBackground(state, { observedAt: 11, turnEnd: 'finish-due' });
+  assert.equal(state.sincePersonPrompt?.firstWithheldAt, 11);
+  state = applyBackground(state, { observedAt: 11 + 60 * 60_000, turnEnded: false, promptedBy: 'background' });
+  assert.equal(state.sincePersonPrompt?.firstWithheldAt, 11, 'a new turn keeps it');
+  state = applyBackground(state, { observedAt: 12 + 60 * 60_000, turnEnded: true, snapshot: [] });
+  assert.equal(turnEndOf(state), 'finished');
 });

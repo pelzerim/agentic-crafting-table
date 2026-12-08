@@ -135,9 +135,15 @@ test('a session lost to a restart wears a muted frame, never amber, and a tier o
   await expect(card(page)).toHaveAttribute('data-session-lost', 'true'); await expect(card(page)).not.toHaveAttribute('data-tier', /.*/);
   await expect(mark(page)).toHaveAccessibleName('Session ended');
   expect(await edge()).toBe(await token(page, '--act-session-lost-edge'));
+  // Finished is a tier too: a lost session that finished wears the Finished frame in its outcome.
+  const finished = (reason: 'finished' | null) => page.evaluate(async reason => { const { state } = await window.craftingTable.workspaceRead(); await window.craftingTable.workspaceApply({ commandId: crypto.randomUUID(), expectedRevision: state.revision, actor: { kind: 'provider', id: 'sheep-states' }, commands: [{ type: 'attention.set', id: 'agent', source: 'completion', reason, ...(reason ? { note: 'Agent finished' } : {}) }] }); }, reason);
+  await finished('finished');
+  await expect(card(page)).toHaveAttribute('data-session-lost', 'true'); await expect(card(page)).toHaveAttribute('data-tier', 'finished');
+  expect(await edge()).toBe(await token(page, '--act-outcome-good'));
+  await finished(null);
   await update(page, { activity: 'unknown', attention: 'error', attentionNote: 'Agent stopped unexpectedly', pose: 'none' });
   await expect(card(page)).not.toHaveAttribute('data-session-lost', /.*/); await expect(card(page)).toHaveAttribute('data-tier', 'asking');
-  expect(await edge()).toBe(await token(page, '--act-attention-asking'));
+  expect(await edge()).toBe(await token(page, '--act-outcome-bad'));
   await update(page, { activity: 'idle', attention: 'none', pose: 'ended' });
   await expect(card(page)).not.toHaveAttribute('data-session-lost', /.*/);
 });

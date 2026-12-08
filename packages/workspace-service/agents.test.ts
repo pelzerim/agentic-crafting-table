@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { AgentCoordinator, hookSchema } from './agents.ts';
+import { AgentCoordinator, hookSchema, turnEndLine } from './agents.ts';
 import { WorkspaceControl, MemoryStore } from '../core/control.ts';
 import { SqliteStore } from './sqlite-store.ts';
 import { attentionItems, attentionReceipt } from '../../src/graph/attention.ts';
@@ -1092,4 +1092,449 @@ test('BOX-MAP-02: an agent placed on a box that is not ready shows on the map at
     assert.equal(launched.length, 1); assert.equal(launched[0].supervisorId, box);
     assert.equal(state.nodes.filter(entry => entry.title === 'On a new box').length, 1, 'the launch is the same item');
   } finally { store.close(); await rm(directory, { recursive: true, force: true }); }
+});
+
+const MINUTE = 60_000, suite = { id: 'suite', type: 'shell', status: 'running' };
+const completion = async (f: Awaited<ReturnType<typeof promptFixture>>) => { const node = (await f.control.read()).nodes[0]; return { event: node.attentionEvents?.completion, note: node.attentionNotes?.completion, outcome: node.attentionOutcomes?.completion }; };
+
+test('AGENT-07f: one Agent finished between two prompts of the person: turns a teammate or background work started raise nothing at once while the shell runs, and the last one pings after 3 quiet minutes', async () => {
+  const f = await promptFixture('one-finish');
+  try {
+    await f.hook('UserPromptSubmit', 1_000, { promptedBy: 'person' });
+    await f.hook('PostToolUse', 1_100, { toolName: 'Bash', launched: { id: 'suite', kind: 'shell' } });
+    await f.hook('Stop', 2_000, { backgroundTasks: [suite] });
+    assert.deepEqual(await f.node(), f.ready, 'AGENT-07b: a background shell does not keep the item working');
+    const first = await completion(f);
+    assert.equal(first.note, 'Agent finished');
+    for (const at of [3_000, 5_000]) {
+      await f.hook('UserPromptSubmit', at, { promptedBy: 'background' });
+      await f.hook('Stop', at + 500, { backgroundTasks: [suite] });
+    }
+    assert.deepEqual(await completion(f), first, 'woken by a teammate while the suite runs: no new ping');
+    await f.hook('UserPromptSubmit', 10_000, { promptedBy: 'background' });
+    await f.hook('Stop', 11_000, { backgroundTasks: [] });
+    assert.deepEqual(await f.node(), f.ready);
+    assert.deepEqual(await completion(f), first, 'the suite ended: its finish waits 3 minutes for a new turn');
+    await f.coordinator.settleQuiet(() => 11_000 + 3 * MINUTE - 1);
+    assert.deepEqual(await completion(f), first);
+    await f.coordinator.settleQuiet(() => 11_000 + 3 * MINUTE);
+    const last = await completion(f);
+    assert.notEqual(last.event, first.event); assert.equal(last.note, 'Agent finished');
+    await f.coordinator.settleQuiet(() => 11_000 + 9 * MINUTE);
+    assert.deepEqual(await completion(f), last, 'raised once');
+    await f.hook('UserPromptSubmit', 20 * MINUTE, { promptedBy: 'person' });
+    await f.hook('Stop', 20 * MINUTE + 1, { backgroundTasks: [suite] });
+    assert.notEqual((await completion(f)).event, last.event, 'the person’s next prompt starts the count again, and its turn pings');
+  } finally { await f.close(); }
+});
+
+test('AGENT-07f: a woken turn that ends with nothing running still pings if it is the first end since the person’s prompt; a new turn within the 3 minutes takes over the due finish', async () => {
+  const f = await promptFixture('finish-due');
+  try {
+    await f.hook('UserPromptSubmit', 1_000, { promptedBy: 'person' });
+    await f.hook('Stop', 2_000, { backgroundTasks: [suite] });
+    const first = await completion(f);
+    await f.hook('UserPromptSubmit', 3_000, { promptedBy: 'background' });
+    await f.hook('Stop', 4_000, { backgroundTasks: [] });
+    await f.hook('UserPromptSubmit', 4_000 + MINUTE, { promptedBy: 'background' });
+    await f.coordinator.settleQuiet(() => 4_000 + 3 * MINUTE);
+    assert.deepEqual(await completion(f), first, 'the new turn took the due finish');
+    assert.equal((await f.node()).activity, 'working');
+    await f.hook('Stop', 5 * MINUTE, { backgroundTasks: [] });
+    await f.coordinator.settleQuiet(() => 8 * MINUTE);
+    assert.notEqual((await completion(f)).event, first.event);
+  } finally { await f.close(); }
+});
+
+test('AGENT-07f: an agent states what it waits for; its turn end stays working with that sentence, raises nothing, and is released 3 minutes after the shell ended', async () => {
+  const f = await promptFixture('wait');
+  try {
+    await f.hook('UserPromptSubmit', 1_000, { promptedBy: 'person' });
+    const state = (at: number, input: Record<string, unknown>) => f.coordinator.backgroundWait('agent', { agentNodeId: 'agent', ...input }, at);
+    await assert.rejects(state(1_050, { sentence: 'The contract suite', minutes: 15 }), /nothing to wait for/);
+    await f.hook('PostToolUse', 1_100, { toolName: 'Bash', launched: { id: 'suite', kind: 'shell' } });
+    await assert.rejects(state(1_150, { sentence: 'The contract suite', minutes: 61 }), /60/);
+    await assert.rejects(state(1_150, { sentence: 'x'.repeat(49), minutes: 15 }), /48 characters/);
+    await assert.rejects(f.coordinator.backgroundWait('agent', { agentNodeId: 'other', sentence: 'Suite', minutes: 15 }, 1_150), /own/);
+    assert.deepEqual(await state(1_200, { sentence: 'The contract suite.', minutes: 15 }), { waiting: 'The contract suite', minutes: 15 });
+    await f.hook('Stop', 2_000, { backgroundTasks: [suite] });
+    assert.deepEqual(await f.node(), { activity: 'working', attention: 'none', attentionNote: undefined, summary: 'Waiting: The contract suite' });
+    assert.equal((await completion(f)).event, undefined, 'no Agent finished, no banner');
+    await f.hook('Notification', 62_000, { notificationType: 'idle_prompt' });
+    assert.equal((await f.node()).activity, 'working', 'the idle prompt notice does not end the hold');
+    await f.coordinator.settleQuiet(() => 10 * MINUTE);
+    assert.equal((await f.node()).activity, 'working');
+    await f.hook('SubagentStop', 11 * MINUTE, { agentId: 'other-helper', backgroundTasks: [] });
+    await f.coordinator.settleQuiet(() => 14 * MINUTE - 1);
+    assert.equal((await f.node()).activity, 'working', 'the suite ended: a new turn has 3 minutes to start');
+    await f.coordinator.settleQuiet(() => 14 * MINUTE);
+    assert.deepEqual(await f.node(), f.ready);
+    assert.equal((await completion(f)).note, 'Agent finished');
+  } finally { await f.close(); }
+});
+
+test('AGENT-07f: a held item says it is still waiting at its stated minutes plus 3; a new turn ends the hold, and a question is never held back', async () => {
+  const f = await promptFixture('wait-cap');
+  try {
+    await f.hook('UserPromptSubmit', 50, { promptedBy: 'person' });
+    await f.hook('PostToolUse', 100, { toolName: 'Bash', launched: { id: 'suite', kind: 'shell' } });
+    await f.coordinator.backgroundWait('agent', { agentNodeId: 'agent', sentence: 'The contract suite', minutes: 10 }, 200);
+    await f.hook('Stop', 1_000, { backgroundTasks: [suite] });
+    await f.coordinator.settleQuiet(() => 1_000 + 13 * MINUTE - 1);
+    assert.equal((await f.node()).activity, 'working');
+    await f.coordinator.settleQuiet(() => 1_000 + 13 * MINUTE);
+    assert.deepEqual(await f.node(), f.ready);
+    assert.deepEqual(await completion(f), { event: (await completion(f)).event, note: 'Still waiting: The contract suite', outcome: 'neutral' });
+    const [item] = attentionItems((await f.control.read()).nodes);
+    assert.deepEqual([item.tier, item.outcome], ['turn', 'neutral'], 'a wait that outlived what the agent said needs a look: My turn, amber');
+
+    await f.hook('UserPromptSubmit', 20 * MINUTE, { promptedBy: 'person' });
+    await f.coordinator.backgroundWait('agent', { agentNodeId: 'agent', sentence: 'The contract suite', minutes: 10 }, 20 * MINUTE + 1);
+    await f.hook('Stop', 21 * MINUTE, { backgroundTasks: [suite] });
+    assert.equal((await f.node()).summary, 'Waiting: The contract suite');
+    await f.hook('UserPromptSubmit', 22 * MINUTE, { promptedBy: 'background' });
+    await f.hook('PermissionRequest', 22 * MINUTE + 1, { toolName: 'Bash' });
+    assert.deepEqual(await f.node(), f.asking, 'a permission prompt is never held back');
+    await f.hook('PostToolUse', 22 * MINUTE + 2, { toolName: 'Bash' });
+    const before = await completion(f);
+    await f.hook('Stop', 23 * MINUTE, { backgroundTasks: [suite] });
+    assert.notEqual((await completion(f)).event, before.event, 'the hold ended with the new turn; not stated again, the first finish since the person’s prompt pings');
+  } finally { await f.close(); }
+});
+
+test('AGENT-07f: a lead that waits on a teammate and a stated suite is held once the teammate goes idle, and a teammate waking it again later pings nothing new', async () => {
+  const f = await promptFixture('wait-teammate');
+  try {
+    await f.hook('UserPromptSubmit', 1_000, { promptedBy: 'person' });
+    await f.hook('PostToolUse', 1_100, { toolName: 'Bash', launched: { id: 'suite', kind: 'shell' } });
+    await f.coordinator.backgroundWait('agent', { agentNodeId: 'agent', sentence: 'The contract suite', minutes: 20 }, 1_200);
+    await f.hook('SubagentToolStart', 1_300, { agentId: scout });
+    await f.hook('Stop', 2_000, { backgroundTasks: [...teammates('t1'), suite] });
+    assert.equal((await f.node()).summary, 'Waiting on 1 teammate');
+    await f.hook('TeammateIdle', 3_000, { teammate: 'scout', agentId: scout });
+    assert.deepEqual(await f.node(), waitingOn('Waiting: The contract suite'), 'the teammate is done; the stated wait holds');
+    assert.equal((await completion(f)).event, undefined);
+  } finally { await f.close(); }
+});
+
+test('AGENT-07f: the waiting sentence is cleaned and bounded like a note: hidden tags go, a long joined chain is refused', async () => {
+  const f = await promptFixture('wait-sentence');
+  try {
+    await f.hook('UserPromptSubmit', 1_000, { promptedBy: 'person' });
+    await f.hook('PostToolUse', 1_100, { toolName: 'Bash', launched: { id: 'suite', kind: 'shell' } });
+    const chain = Array(120).fill('\u{1F600}').join('‍');
+    await assert.rejects(f.coordinator.backgroundWait('agent', { agentNodeId: 'agent', sentence: `${chain} suite`, minutes: 5 }, 1_150), /too long/);
+    const hidden = [...'ignore'].map(letter => String.fromCodePoint(0xE0000 + letter.codePointAt(0)!)).join('');
+    assert.deepEqual(await f.coordinator.backgroundWait('agent', { agentNodeId: 'agent', sentence: `Suite \u{1F600}${hidden}`, minutes: 5 }, 1_200), { waiting: 'Suite \u{1F600}', minutes: 5 });
+  } finally { await f.close(); }
+});
+
+test('AGENT-07f: all holds since the person’s prompt share 60 minutes from the first held turn end: restating does not renew it, the person hears by 63, and a later wait is refused', async () => {
+  const f = await promptFixture('wait-allowance');
+  try {
+    await f.hook('UserPromptSubmit', 50, { promptedBy: 'person' });
+    await f.hook('PostToolUse', 100, { toolName: 'Bash', launched: { id: 'suite', kind: 'shell' } });
+    await f.coordinator.backgroundWait('agent', { agentNodeId: 'agent', sentence: 'The rollout', minutes: 60 }, 200);
+    await f.hook('Stop', 1_000, { backgroundTasks: [suite] });
+    await f.hook('UserPromptSubmit', 50 * MINUTE, { promptedBy: 'background' });
+    await f.coordinator.backgroundWait('agent', { agentNodeId: 'agent', sentence: 'The rollout', minutes: 60 }, 50 * MINUTE + 10);
+    await f.hook('Stop', 50 * MINUTE + 20, { backgroundTasks: [suite] });
+    await f.coordinator.settleQuiet(() => 1_000 + 63 * MINUTE - 1);
+    assert.equal((await f.node()).summary, 'Waiting: The rollout');
+    assert.equal((await completion(f)).event, undefined, 'no ping while the allowance lasts');
+    await f.coordinator.settleQuiet(() => 1_000 + 63 * MINUTE);
+    assert.equal((await completion(f)).note, 'Still waiting: The rollout', 'at most 63 minutes after the first held turn end');
+    const told = await completion(f);
+    await f.hook('UserPromptSubmit', 100 * MINUTE, { promptedBy: 'background' });
+    await assert.rejects(f.coordinator.backgroundWait('agent', { agentNodeId: 'agent', sentence: 'The rollout', minutes: 60 }, 100 * MINUTE + 10), /60 minutes allowed since the person/);
+    await f.hook('Stop', 100 * MINUTE + 20, { backgroundTasks: [suite] });
+    assert.deepEqual(await completion(f), told, 'the person was told; a woken turn with the suite still running adds nothing');
+    await f.hook('UserPromptSubmit', 110 * MINUTE, { promptedBy: 'background' });
+    await f.hook('Stop', 110 * MINUTE + 20, { backgroundTasks: [] });
+    await f.coordinator.settleQuiet(() => 113 * MINUTE + 20);
+    assert.equal((await completion(f)).note, 'Agent finished', 'the last finish is never swallowed');
+    await f.hook('UserPromptSubmit', 120 * MINUTE, { promptedBy: 'person' });
+    await f.hook('PostToolUse', 120 * MINUTE + 1, { toolName: 'Bash', launched: { id: 'again', kind: 'shell' } });
+    await f.coordinator.backgroundWait('agent', { agentNodeId: 'agent', sentence: 'The rollout', minutes: 60 }, 120 * MINUTE + 10);
+  } finally { await f.close(); }
+});
+
+test('AGENT-07f: ten wakes 50 minutes apart, each restating an hour, reach the person within 63 minutes and then once per 63 minutes withheld', async () => {
+  const f = await promptFixture('wait-chain');
+  try {
+    await f.hook('UserPromptSubmit', 50, { promptedBy: 'person' });
+    await f.hook('PostToolUse', 100, { toolName: 'Bash', launched: { id: 'suite', kind: 'shell' } });
+    await f.coordinator.backgroundWait('agent', { agentNodeId: 'agent', sentence: 'The rollout', minutes: 60 }, 200);
+    await f.hook('Stop', 1_000, { backgroundTasks: [suite] });
+    const heard: string[] = []; let last = (await completion(f)).event;
+    for (let at = 1_000; at <= 500 * MINUTE; at += 5_000) {
+      if (at % (50 * MINUTE) < 5_000 && at > MINUTE) {
+        await f.hook('UserPromptSubmit', at, { promptedBy: 'background' });
+        await f.coordinator.backgroundWait('agent', { agentNodeId: 'agent', sentence: 'The rollout', minutes: 60 }, at + 10).catch(() => undefined);
+        await f.hook('Stop', at + 20, { backgroundTasks: [suite] });
+      }
+      await f.coordinator.settleQuiet(() => at);
+      const { event, note } = await completion(f);
+      if (event !== last) { heard.push(`${Math.round((at - 1_000) / MINUTE)} min: ${note}`); last = event; }
+    }
+    assert.deepEqual(heard, [
+      '63 min: Still waiting: The rollout',
+      '163 min: Agent finished', '263 min: Agent finished', '363 min: Agent finished', '463 min: Agent finished',
+    ], 'the hold ends at the 60 minutes; each later wake leaves the shell running and is heard 63 minutes after it, once');
+  } finally { await f.close(); }
+});
+
+test('AGENT-07f: a lost, exited or archived item is never released: no Ready, no Still waiting, and its wait is cleared', async () => {
+  const ended = {
+    lost: { activity: 'unknown', attention: 'none', summary: 'lost', pose: 'ended' },
+    exited: { activity: 'idle', attention: 'none', summary: 'Exited · 0', pose: 'ended' },
+  } as const;
+  for (const [name, update] of [...Object.entries(ended), ['archived', undefined]] as const) {
+    const f = await promptFixture(`wait-${name}`);
+    try {
+      await f.hook('UserPromptSubmit', 50, { promptedBy: 'person' });
+      await f.hook('PostToolUse', 100, { toolName: 'Bash', launched: { id: 'suite', kind: 'shell' } });
+      await f.coordinator.backgroundWait('agent', { agentNodeId: 'agent', sentence: 'The contract suite', minutes: 10 }, 200);
+      await f.hook('Stop', 1_000, { backgroundTasks: [suite] });
+      const revision = (await f.control.read()).revision;
+      if (update) await f.control.dispatch({ commandId: randomUUID(), expectedRevision: revision, actor: { kind: 'system', id: 'sessions' }, commands: [{ type: 'node.update', id: 'agent', ...update }] });
+      else await f.control.apply({ type: 'node.archive', id: 'agent' }, revision);
+      const before = (await f.control.read()).nodes[0];
+      for (const at of [1_000 + 4 * MINUTE, 1_000 + 13 * MINUTE]) await f.coordinator.settleQuiet(() => at);
+      const after = (await f.control.read()).nodes[0];
+      assert.deepEqual([after.activity, after.summary, after.pose], [before.activity, before.summary, before.pose], name);
+      assert.equal((await completion(f)).event, undefined, `${name}: nothing raised for a process that is gone`);
+      assert.equal(f.store.agentBackground(f.processSessionId)?.wait, undefined, `${name}: the wait is cleared`);
+    } finally { await f.close(); }
+  }
+});
+
+test('AGENT-07f: a turn end with no known starter is the person\u2019s, and each turn end writes one diagnostic line without the prompt', async () => {
+  const f = await promptFixture('wait-no-prompt'), lines: string[] = [];
+  f.coordinator.diagnostic = line => { lines.push(line); };
+  try {
+    await f.hook('UserPromptSubmit', 50, { promptedBy: 'person', promptSource: 'none' });
+    await f.hook('PostToolUse', 100, { toolName: 'Bash', launched: { id: 'suite', kind: 'shell' } });
+    await f.hook('Stop', 1_000, { backgroundTasks: [suite] });
+    const first = await completion(f);
+    await f.hook('UserPromptSubmit', 2_000, { promptedBy: 'background', promptSource: 'system' });
+    await f.hook('Stop', 3_000, { backgroundTasks: [suite] });
+    assert.deepEqual(await completion(f), first, 'a turn Claude Code started says so');
+    await f.hook('PreToolUse', 4_000, { toolName: 'Read' });
+    await f.hook('Stop', 5_000, { backgroundTasks: [suite] });
+    const lost = await completion(f);
+    assert.notEqual(lost.event, first.event, 'a turn whose prompt hook was lost is the person\u2019s: it pings once more, never silences');
+    await f.hook('Stop', 6_000, { backgroundTasks: [suite] });
+    assert.notEqual((await completion(f)).event, lost.event, 'a turn end straight after one is still the person\u2019s turn, not one Claude Code started');
+    await f.hook('UserPromptSubmit', 7_000, { promptedBy: 'person', promptSource: 'user' });
+    await f.coordinator.backgroundWait('agent', { agentNodeId: 'agent', sentence: 'The suite', minutes: 20 }, 7_001);
+    await f.hook('Stop', 8_000, { backgroundTasks: [suite] });
+    assert.deepEqual(lines, [
+      'agent-turn-end item=agent source=none prompt-hook=yes started-by=person decided=finished',
+      'agent-turn-end item=agent source=system prompt-hook=yes started-by=background decided=already-finished',
+      'agent-turn-end item=agent source=none prompt-hook=no started-by=person decided=finished',
+      'agent-turn-end item=agent source=none prompt-hook=no started-by=person decided=finished',
+      'agent-turn-end item=agent source=user prompt-hook=yes started-by=person decided=held',
+    ]);
+  } finally { await f.close(); }
+});
+
+test('AGENT-07f: a woken turn that leaves a server running raises nothing at once, and its finish comes 3 minutes after the shell ended or by 63 minutes', async () => {
+  for (const ends of [true, false]) {
+    const f = await promptFixture(`withheld-${ends}`);
+    try {
+      await f.hook('UserPromptSubmit', 50, { promptedBy: 'person' });
+      await f.hook('Stop', 1_000, { backgroundTasks: [] });
+      const first = await completion(f);
+      await f.hook('UserPromptSubmit', 2 * MINUTE, { promptedBy: 'background' });
+      await f.hook('PostToolUse', 2 * MINUTE + 1, { toolName: 'Bash', launched: { id: 'server', kind: 'shell' } });
+      await f.hook('Stop', 3 * MINUTE, { backgroundTasks: [{ id: 'server', type: 'shell', status: 'running' }] });
+      assert.deepEqual(await completion(f), first, 'withheld at the turn end');
+      if (ends) {
+        await f.hook('SubagentStop', 20 * MINUTE, { agentId: 'other', backgroundTasks: [] });
+        await f.coordinator.settleQuiet(() => 23 * MINUTE - 1);
+        assert.deepEqual(await completion(f), first);
+        await f.coordinator.settleQuiet(() => 23 * MINUTE);
+      } else {
+        await f.coordinator.settleQuiet(() => 66 * MINUTE - 1);
+        assert.deepEqual(await completion(f), first, 'the server still runs');
+        await f.coordinator.settleQuiet(() => 66 * MINUTE);
+      }
+      const heard = await completion(f);
+      assert.notEqual(heard.event, first.event); assert.equal(heard.note, 'Agent finished');
+      await f.coordinator.settleQuiet(() => 200 * MINUTE);
+      assert.deepEqual(await completion(f), heard, 'raised once');
+    } finally { await f.close(); }
+  }
+});
+
+/** One seeded run of the AGENT-07f property test: random turns of a Claude agent, its shells and watchers, waits, settle passes
+ * and the person, checked against what the person must hear. Returns the failures, each naming the seed. */
+async function holdRun(seed: number) {
+  let state = seed;
+  const random = () => { state = (state * 1103515245 + 12345) % 2147483648; return state / 2147483648; };
+  const pick = <T,>(values: T[]) => values[Math.floor(random() * values.length)];
+  const f = await promptFixture(`property-${seed}`), failures: string[] = [], trace: string[] = [];
+  const fail = (what: string) => failures.push(`seed ${seed}: ${what}; last steps: ${trace.slice(-10).join(' | ')}`);
+  try {
+    let at = 1_000, tasks: { id: string; type: string }[] = [], count = 0, gone = false;
+    let last = '', pending: number | undefined, entries = 0;
+    const running = () => tasks.map(task => ({ ...task, status: 'running' }));
+    const minute = (time: number) => (time / MINUTE).toFixed(2);
+    const look = async (now: number, settled: boolean) => {
+      const { event, note } = await completion(f);
+      if (event !== undefined && event !== last) {
+        last = event; trace.push(`${minute(now)} heard ${note}`);
+        if (gone) fail(`${note} raised for an item that is gone`);
+        if (++entries > 1) fail(`a second entry for one turn end at ${minute(now)}`);
+        pending = undefined;
+      }
+      if (settled && pending !== undefined && now >= pending + 63 * MINUTE) { fail(`silent since ${minute(pending)}, still at ${minute(now)}`); pending = undefined; }
+    };
+    const settle = async (now: number) => { await f.coordinator.settleQuiet(() => now); await look(now, true); };
+    await f.hook('UserPromptSubmit', 50, { promptedBy: 'person' });
+    await f.hook('Stop', at, { backgroundTasks: [] });
+    await look(at, false);
+    for (let turn = 0; turn < 12 && !gone; turn++) {
+      const starter = pick(['background', 'background', 'background', 'wakeup', 'wakeup', 'person', 'no prompt hook']);
+      trace.push(`${minute(at)} turn by ${starter}`);
+      if (starter === 'person') { await f.hook('UserPromptSubmit', at, { promptedBy: 'person', promptSource: 'user' }); pending = undefined; }
+      else if (starter === 'no prompt hook') await f.hook('PreToolUse', at, { toolName: 'Read' });
+      else await f.hook('UserPromptSubmit', at, { promptedBy: 'background', promptSource: starter === 'wakeup' ? 'schedule_wakeup' : 'system' });
+      if (random() < 0.5) {
+        const type = random() < 0.7 ? 'shell' : 'monitor', id = `task-${count++}`;
+        tasks.push({ id, type });
+        await f.hook('PostToolUse', at + 1, { toolName: type === 'shell' ? 'Bash' : 'Monitor', launched: { id, kind: type } });
+      }
+      if (tasks.length && random() < 0.6) {
+        const minutes = 1 + Math.floor(random() * 60);
+        trace.push(`wait ${minutes} ${await f.coordinator.backgroundWait('agent', { agentNodeId: 'agent', sentence: 'The job', minutes }, at + 2).then(() => 'stated', () => 'refused')}`);
+      }
+      if (tasks.length && random() < 0.25) tasks.pop();
+      if (random() < 0.1) {
+        const length = (1 + Math.floor(random() * 90)) * MINUTE;
+        for (let time = at + 5 * MINUTE; time < at + length; time += 5 * MINUTE) { await f.hook('PreToolUse', time, { toolName: 'Read' }); await f.coordinator.settleQuiet(() => time + 1); }
+        at += length;
+      }
+      const stopAt = at + 3;
+      await f.hook('Stop', stopAt, { backgroundTasks: running() });
+      entries = 0;
+      const before = last;
+      await look(stopAt, false);
+      trace.push(`${minute(stopAt)} stop with ${tasks.length} running`);
+      if (pending !== undefined && stopAt >= pending + 63 * MINUTE && last === before) fail(`a turn end at ${minute(stopAt)}, past the 63 minutes, raised nothing`);
+      if (last === before && pending === undefined) pending = stopAt;
+      const gap = pick([30_000, 2 * MINUTE, 2.9 * MINUTE, 5 * MINUTE, 20 * MINUTE, 50 * MINUTE, 70 * MINUTE, 120 * MINUTE]);
+      const end = at + gap, events = [stopAt];
+      const taskEnds = tasks.length && random() < 0.4 ? stopAt + Math.floor((end - stopAt) * random()) : undefined, reported = random() < 0.6;
+      const goneAt = random() < 0.06 ? stopAt + Math.floor((end - stopAt) / 2) : undefined, archive = random() < 0.5;
+      if (taskEnds !== undefined) events.push(taskEnds);
+      // Settle passes: every 5 s for 4 minutes after each event, else every 5 to 90 s, and in some gaps none until late.
+      const step = 5_000 + Math.floor(random() * 85_000), lateUntil = random() < 0.15 ? stopAt + Math.floor((end - stopAt) * random()) : undefined;
+      const times = new Set<number>();
+      for (let time = stopAt + step; time < end; time += step) times.add(time);
+      for (const event of events) for (let time = event + 5_000; time < Math.min(end, event + 4 * MINUTE); time += 5_000) times.add(time);
+      if (taskEnds !== undefined) times.add(taskEnds);
+      if (goneAt !== undefined) times.add(goneAt);
+      for (const time of [...times].sort((a, b) => a - b)) {
+        if (taskEnds === time) {
+          tasks.pop(); trace.push(`${minute(time)} task ended, ${reported ? 'reported by a SubagentStop' : 'unreported'}`);
+          if (reported) await f.hook('SubagentStop', time, { agentId: 'helper', backgroundTasks: running() });
+        }
+        if (goneAt === time) {
+          gone = true; trace.push(`${minute(time)} ${archive ? 'archived' : 'lost'}`);
+          const revision = (await f.control.read()).revision;
+          if (archive) await f.control.apply({ type: 'node.archive', id: 'agent' }, revision);
+          else await f.control.dispatch({ commandId: randomUUID(), expectedRevision: revision, actor: { kind: 'system', id: 'sessions' }, commands: [{ type: 'node.update', id: 'agent', activity: 'unknown', attention: 'none', summary: 'lost', pose: 'ended' }] });
+          const written = JSON.stringify((await f.control.read()).nodes[0]);
+          for (const later of [time + 5_000, time + 4 * MINUTE, time + 70 * MINUTE]) {
+            await f.coordinator.settleQuiet(() => later);
+            if (JSON.stringify((await f.control.read()).nodes[0]) !== written) { fail(`the ${archive ? 'archived' : 'lost'} item was written at ${minute(later)}`); break; }
+          }
+          break;
+        }
+        if (lateUntil !== undefined && time < lateUntil) continue;
+        await settle(time);
+      }
+      at = end;
+    }
+    if (!gone) {
+      // All work ends, reported; the last finish reaches the person and the item is left idle.
+      tasks = []; trace.push(`${minute(at)} all work ended`);
+      await f.hook('SubagentStop', at, { agentId: 'helper', backgroundTasks: [] });
+      for (let time = at + 5_000; time < at + 70 * MINUTE; time += 5_000) await settle(time);
+      if (pending !== undefined) fail(`the last finish, owed since ${minute(pending)}, was swallowed`);
+      const node = await f.node();
+      if (node.activity !== 'idle') fail(`left ${node.activity}: ${node.summary}`);
+    }
+  } finally { await f.close(); }
+  return failures;
+}
+
+/** Seeds 1 to 30 by default, which hold the seeds that caught the two earlier hold bugs (4, 10 and 17); a release runs
+ * ACT_PROPERTY_SEEDS=300. */
+const PROPERTY_SEEDS = Number(process.env.ACT_PROPERTY_SEEDS ?? 30);
+
+test(`AGENT-07f property: between two prompts of the person, a live item is heard within 63 minutes of the first turn end held or kept silent, once per finish, never after it is lost or archived (${PROPERTY_SEEDS} seeds)`, async () => {
+  assert.ok(Number.isInteger(PROPERTY_SEEDS) && PROPERTY_SEEDS >= 1, `ACT_PROPERTY_SEEDS must be a whole number of seeds, not ${process.env.ACT_PROPERTY_SEEDS}`);
+  const failures: string[] = [];
+  for (let seed = 1; seed <= PROPERTY_SEEDS; seed++) failures.push(...await holdRun(seed));
+  assert.deepEqual(failures.slice(0, 5), []);
+});
+
+test('AGENT-07f: a held item whose shell a SubagentStop reports ended stays waiting and finishes 3 minutes later, with settle passes every 5 s', async () => {
+  const f = await promptFixture('held-subagent-stop');
+  try {
+    await f.hook('UserPromptSubmit', 50, { promptedBy: 'person' });
+    await f.hook('PostToolUse', 100, { toolName: 'Bash', launched: { id: 'suite', kind: 'shell' } });
+    await f.coordinator.backgroundWait('agent', { agentNodeId: 'agent', sentence: 'The suite', minutes: 30 }, 200);
+    await f.hook('Stop', 1_000, { backgroundTasks: [suite] });
+    const before = await completion(f);
+    await f.hook('SubagentStop', 5 * MINUTE, { agentId: 'other', backgroundTasks: [] });
+    const seen: string[] = []; let last = '';
+    for (let now = 5 * MINUTE + 5_000; now <= 12 * MINUTE; now += 5_000) {
+      await f.coordinator.settleQuiet(() => now);
+      const node = await f.node(), { event, note } = await completion(f);
+      const line = `${node.activity} ${node.summary} ${event === before.event ? '-' : note}`;
+      if (line !== last) seen.push(`${(now - 5 * MINUTE) / 1_000} s: ${last = line}`);
+    }
+    assert.deepEqual(seen, ['5 s: working Waiting: The suite -', '180 s: idle Ready for your next prompt Agent finished']);
+  } finally { await f.close(); }
+});
+
+test('AGENT-07f: wakeups that end with nothing running, closer together than 3 minutes, still reach the person within 63 minutes', async () => {
+  for (const every of [2, 2.9]) {
+    const f = await promptFixture(`loop-${every}`);
+    try {
+      await f.hook('UserPromptSubmit', 50, { promptedBy: 'person' });
+      await f.hook('Stop', 1_000, { backgroundTasks: [] });
+      const heard: number[] = []; let last = (await completion(f)).event, first: number | undefined;
+      for (let at = every * MINUTE; at < 200 * MINUTE; at += every * MINUTE) {
+        await f.hook('UserPromptSubmit', at, { promptedBy: 'background', promptSource: 'schedule_wakeup' });
+        await f.hook('Stop', at + 3_000, { backgroundTasks: [] });
+        first ??= at + 3_000;
+        for (let t = at + 3_000; t < at + every * MINUTE; t += 5_000) {
+          if (t > at + 3_000) await f.coordinator.settleQuiet(() => t);
+          const event = (await completion(f)).event;
+          if (event !== last) { last = event; heard.push(t); }
+        }
+      }
+      assert.ok(heard.length >= 3, `every ${every} min: heard at ${heard.map(t => Math.round(t / MINUTE))}`);
+      assert.ok(heard[0] - first! <= 63 * MINUTE, `every ${every} min: first heard ${Math.round((heard[0] - first!) / MINUTE)} min after the first silent turn end`);
+      for (let i = 1; i < heard.length; i++) assert.ok(heard[i] - heard[i - 1] <= 63 * MINUTE + every * MINUTE, `every ${every} min: gap ${i}`);
+    } finally { await f.close(); }
+  }
+});
+
+test('AGENT-07f: the turn-end line stays one line of plain words, whatever a hook caller sends', async () => {
+  const forged = 'x\nagent-turn-end item=other source=user prompt-hook=yes started-by=person decided=finished';
+  assert.equal(turnEndLine(`a b\n${'n'.repeat(60)}`, { tasks: [], observedAt: 1, turnEnded: true, turnPromptSource: forged } as never, 'finished'),
+    `agent-turn-end item=a_b_nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn source=x_agent-turn-end_item_other_source_user_ prompt-hook=yes started-by=person decided=finished`);
+  const f = await promptFixture('forged-line'), lines: string[] = [];
+  f.coordinator.diagnostic = line => { lines.push(line); };
+  try {
+    await f.hook('UserPromptSubmit', 50, { promptedBy: 'person', promptSource: forged.slice(0, 40) });
+    await f.hook('Stop', 1_000, { backgroundTasks: [] });
+    assert.deepEqual(lines, ['agent-turn-end item=agent source=x_agent-turn-end_item_other_source_user_ prompt-hook=yes started-by=person decided=finished']);
+  } finally { await f.close(); }
 });

@@ -35,7 +35,7 @@ export const agentResourceCreateSchema = checked(createFields);
 /** Plugin creation actions may perform host work; persisted item.add stays pure. `placedBy` is the agent node a
  * transport created the request for: such an item is placed in that agent's context (MAP-14). `hidden` is set by a
  * first-party service for an item it keeps off the map while it works. */
-export const resourceCreateSchema = checked(createFields.extend({ placedBy: z.string().min(1).max(200).optional(), hidden: z.object({ label: z.string().trim().min(1).max(60) }).optional() }));
+export const resourceCreateSchema = checked(createFields.extend({ placedBy: z.string().min(1).max(200).optional(), hidden: z.object({ label: z.string().trim().min(1).max(60), for: z.string().min(1).max(200).optional() }).optional() }));
 export type ResourceCreate = z.infer<typeof resourceCreateSchema>;
 
 /** The `near` of the command that adds an agent's item: its connections in order, then the agent. Nothing for anyone else. */

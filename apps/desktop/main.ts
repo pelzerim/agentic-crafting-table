@@ -16,7 +16,7 @@ import { pluginDiscoverySchema } from '../../src/resource-plugins/url-input.ts';
 import { createKeepAwake, createWorkAwake } from './keep-awake.ts';
 import { ScreenReaderWatch, assistiveTechnologyOverride, voiceOverRunning } from './assistive-technology.ts';
 import { NEIGHBORHOOD_STYLE_PARAMETER, neighborhoodStylePin } from './neighborhood-style-pin.ts';
-import { ADVENT_DATE_PARAMETER, adventDatePin } from './renderer/advent/advent-date-pin.ts';
+import { adventTestQuery } from './renderer/advent/advent-date-pin.ts';
 import { COLOR_SCHEME_PARAMETER, WINDOW_BACKGROUND, fillWindowBackground, themeSource } from './appearance.ts';
 import { settingsWriteSchema } from '../../packages/core/settings.ts';
 import { providerAccountsSchema, providerRefreshSchema, providerSelectSchema } from '../../packages/core/connections.ts';
@@ -532,8 +532,7 @@ async function main() {
     window.webContents.on('will-attach-webview', (event, preferences, params) => { if (!attachEmbeddedPage(preferences, params)) event.preventDefault(); });
     const query = new URLSearchParams(spike ? { spike: '1' } : {}), pinnedStyle = neighborhoodStylePin(Boolean(testDirectory), process.env.ACT_TEST_NEIGHBORHOOD_STYLE);
     if (pinnedStyle) query.set(NEIGHBORHOOD_STYLE_PARAMETER, pinnedStyle);
-    const adventDate = adventDatePin(Boolean(testDirectory), process.env.ACT_TEST_ADVENT_DATE);
-    if (adventDate) query.set(ADVENT_DATE_PARAMETER, adventDate);
+    for (const [name, value] of adventTestQuery(Boolean(testDirectory), process.env)) query.set(name, value);
     query.set(COLOR_SCHEME_PARAMETER, colorScheme());
     await window.loadURL(`${origin}/index.html${query.size ? `?${query}` : ''}`);
     return window;

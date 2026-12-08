@@ -2,7 +2,8 @@ import { canonical, SCENE_FIELDS } from './control.ts';
 import type { CommandEnvelope, WorkspaceCommand, WorkspaceState } from './control.ts';
 import type { ResourcePluginRegistry } from '../../src/resource-plugins/registry.ts';
 import { todoList } from '../../src/graph/todos.ts';
-import { attentionTierOf } from '../../src/graph/attention.ts';
+import { agentRequestSource, attentionTierOf } from '../../src/graph/attention.ts';
+import { shownFor } from '../../src/graph/archive.ts';
 import { mapBadges } from '../../src/graph/badges.ts';
 import type { AttentionReason } from '../../src/graph/attention.ts';
 
@@ -104,7 +105,9 @@ const ownReport = <C extends Extract<WorkspaceCommand, { type: 'node.update' | '
     : { subjects: named(command), ...writesStatus(command) && !ownNode(command.id, context) ? { status: aliases(command.id, context.state) } : {} };
 const writesStatus = (command: WorkspaceCommand) => command.type === 'attention.set' || Object.keys(command).some(key => SESSION_STATUS.has(key) || key === 'attentionSeen');
 const ownStatus = (command: CommandOf<'node.update'>, context: RevisionContext) => ownNode(command.id, context) && Object.keys(command).every(key => STATUS_FIELDS.has(key));
-const ownAttention = (command: CommandOf<'attention.set'>, context: RevisionContext) => ownNode(command.id, context);
+/** Its own node, or its own Needs me request on the item that stands for it (NEEDS-ME-AGENT-REQUEST): a source only that agent writes. */
+const ownAttention = (command: CommandOf<'attention.set'>, context: RevisionContext) => ownNode(command.id, context)
+  || context.actor.kind === 'agent' && command.source === agentRequestSource(context.actor.id) && (command.reason === null || shownFor(context.state.nodes, context.actor.id)?.id === command.id);
 
 /** Whether a command may be applied without the revision its sender last read. Free means it only adds, or carries
  * its own guard, so applying it to the newest workspace cannot undo a change the sender has not seen. Every command
@@ -127,7 +130,7 @@ export const COMMAND_REVISION_RULES: { readonly [T in WorkspaceCommand['type']]:
   'node.update': { free: ownStatus, actsOn: ownReport(ownStatus),
     why: 'reports the calling session\'s own summary, activity and attention', otherwise: 'changes a node other than your own session, or its title, colour, working directory or indicators' },
   'attention.set': { free: ownAttention, actsOn: ownReport(ownAttention),
-    why: 'raises or clears one attention source on the calling session\'s own node', otherwise: 'changes attention on a node other than your own session' },
+    why: 'raises or clears one attention source on the calling session\'s own node, or its own Needs me request on the item that stands for it', otherwise: 'changes attention on a node other than your own session' },
   'todo.move': { free: false, why: 'moves, ticks or reopens a to-do whose place you may not have seen', actsOn: command => ({ subjects: named(command), ...command.horizon === 'done' ? {} : { todoOrder: true as const } }) },
   'todo.dismiss': { free: false, why: 'hides or shows a ticket waiting in the inbox' },
   'todo.context': { free: true, why: 'sets one text on a to-do; it never moves, completes or removes anything, and an append keeps what is there' },
@@ -203,7 +206,7 @@ export function revisionRefusal(commands: readonly WorkspaceCommand[], context: 
 
 /** Node fields that sessions and providers report on their own, many times a minute. A user's command does not act on them. */
 const SESSION_STATUS: ReadonlySet<string> = new Set([...SCENE_FIELDS, 'summary', 'lastLine', 'recap', 'turnEndedAt', 'activity', 'activityAt', 'indicators', 'pips',
-  'attention', 'attentionNote', 'attentionNotes', 'attentionOutcome', 'attentionOutcomes', 'attentionSources', 'attentionVersion', 'attentionSeenVersion', 'attentionAt', 'attentionEvents']);
+  'attention', 'attentionNote', 'attentionNotes', 'attentionOutcome', 'attentionOutcomes', 'attentionSources', 'attentionVersion', 'attentionSeenVersion', 'attentionSoundVersion', 'agentRequestRaised', 'attentionAt', 'attentionEvents']);
 
 /** The ids `commands` name (as `id`, `ids` or `…Id` at any depth); `map:<nodeId>` to-do ids name their node. */
 function namedIds(value: unknown, key = '', into = new Set<string>()): Set<string> {

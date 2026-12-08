@@ -1,17 +1,24 @@
-import { readdir } from 'node:fs/promises';
+/** node scripts/test.mjs                    every unit test
+ *  node scripts/test.mjs --domain a,b       the unit tests of those chunks of tests/domains.json
+ *  node scripts/test.mjs --changed <base>   the unit tests that import a file changed since <base> (see test-domains.mjs) */
 import { spawn } from 'node:child_process';
-import { join } from 'node:path';
+import { parseArgs } from 'node:util';
 import { newTestRun, stopLeftoverTestProcesses, TEST_RUN_VARIABLE } from './test-processes.mjs';
+import { changedFiles, checkDomainNames, listSourceFiles, listUnitTests, readManifest, readSources, readWorkspacePackages, selectForChanges, unitTestsOfDomains } from './test-domains.mjs';
 
-async function findTests(directory) {
-  const entries = await readdir(directory, { withFileTypes: true });
-  const nested = await Promise.all(entries.filter(entry => entry.name !== 'node_modules').map(entry => {
-    const path = join(directory, entry.name);
-    return entry.isDirectory() ? findTests(path) : entry.name.endsWith('.test.ts') ? [path] : [];
-  }));
-  return nested.flat();
+const { values } = parseArgs({ options: { domain: { type: 'string' }, changed: { type: 'string' } } });
+const all = listUnitTests();
+let files = all;
+if (values.domain !== undefined) {
+  const manifest = readManifest(), names = checkDomainNames(manifest, values.domain.split(','));
+  files = unitTestsOfDomains(manifest, names, all);
+  console.log(`Unit tests of ${names.join(', ')}: ${files.length} of ${all.length} files.`);
+} else if (values.changed) {
+  const chosen = selectForChanges(readManifest(), changedFiles(values.changed), { unitTests: all, sources: readSources(), files: listSourceFiles(), packages: readWorkspacePackages() });
+  files = chosen.unitTests;
+  console.log(chosen.everything ? `Every unit test: ${chosen.reasons.join(' ')}` : `${chosen.reasons.join(' ')} Running ${files.length} of ${all.length} unit test files.`);
 }
-const files = (await Promise.all(['src', 'packages', 'apps/desktop', 'scripts', 'examples'].map(findTests))).flat().sort();
+if (!files.length) process.exit(0);
 const run = newTestRun();
 const child = spawn(process.execPath, ['--test', ...files], { stdio: 'inherit', env: { ...process.env, [TEST_RUN_VARIABLE]: run } });
 child.on('error', error => { console.error(error); process.exitCode = 1; });

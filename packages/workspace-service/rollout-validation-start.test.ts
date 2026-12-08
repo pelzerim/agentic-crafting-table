@@ -18,7 +18,7 @@ import { RolloutValidations } from './rollout-validation.ts';
 import { rolloutDiscoveryKey } from '../provider-runtime/github-status.ts';
 import type { RolloutObservation } from '../provider-runtime/github-rollout.ts';
 import { NEW_VALIDATION_AGENT, VALIDATION_AGENT } from '../../src/resource-plugins/items/github-rollout/validation.ts';
-import { HIDDEN_AGENT_IDLE_MS } from './rollout-validation.ts';
+import { ARCHIVED_VALIDATION_AGENT_KEPT_MS, HIDDEN_AGENT_IDLE_MS, NO_REPORT_AFTER_MS, NO_REPORT_DEADLINE_MS } from './rollout-validation.ts';
 
 const NOT_INSTALLED = 'Claude Code is not installed. Install and sign in to the Claude CLI, then retry.';
 /** A rollout in a project, discovered by a merged pull request in another project, with no agent connected. The
@@ -63,7 +63,7 @@ async function fixture(options: { starter?: boolean; floating?: boolean; speed?:
   const listed = async () => (await run({ operation: 'list' }) as any).validations as any[];
   const validate = (requestId = randomUUID()) => run({ operation: 'trigger', sourceResourceId: 'rollout-r', value: VALIDATION_AGENT, requestId });
   const node = async (id: string) => (await control.read()).nodes.find(candidate => candidate.id === id)!;
-  return { control, store, apply, run, start, validate, node, listed, validations, starter, launches, inputs, calls, observation, skillLists, tick(ms: number) { now += ms; }, close() { store.close(); rmSync(directory, { recursive: true, force: true }); } };
+  return { control, store, apply, run, start, validate, node, listed, validations, starter, launches, inputs, calls, observation, skillLists, now: () => now, tick(ms: number) { now += ms; }, close() { store.close(); rmSync(directory, { recursive: true, force: true }); } };
 }
 
 test('the agent list ends with Start a new agent, which is the only entry when no agent is connected', async () => {
@@ -196,7 +196,7 @@ test('Auto validate starts the rollout\'s hidden validation agent, even with an 
     await connectAgent(f, 'author');
     await f.validations.reconcile(); f.tick(15_000); await f.validations.reconcile();
     assert.equal(f.launches.length, 1, 'once per attempt');
-    assert.deepEqual(f.launches[0].request.hidden, { label: 'validation agent' });
+    assert.deepEqual(f.launches[0].request.hidden, { label: 'validation agent', for: 'rollout' });
     const [view] = await f.listed();
     assert.deepEqual([view.label, view.automatic, view.agentHidden, view.agentNodeId === f.launches[0].request.nodeId], ['V1', true, true, true]);
     assert.equal(f.inputs.length, 0, 'the connected agent is not asked');
@@ -235,13 +235,51 @@ test('an agent started for a validation is created hidden: placed and linked as 
   const f = await fixture();
   try {
     const { agentNodeId } = await f.start() as any, agent = await f.node(agentNodeId);
-    assert.deepEqual(f.launches[0].request.hidden, { label: 'validation agent' });
-    assert.match(agent.hiddenAt!, /^\d{4}-/); assert.equal(agent.hideLabel, 'validation agent');
+    assert.deepEqual(f.launches[0].request.hidden, { label: 'validation agent', for: 'rollout' });
+    assert.match(agent.hiddenAt!, /^\d{4}-/); assert.equal(agent.hideLabel, 'validation agent'); assert.equal(agent.hiddenFor, 'rollout');
     assert.deepEqual((await f.control.read()).links.filter(link => link.targetId === agentNodeId).map(link => link.sourceId).sort(), ['pr', 'rollout']);
     const [view] = await f.listed();
     assert.equal(view.agentHidden, true); assert.equal(view.agentHideable, undefined);
     await f.run({ operation: 'report', agentNodeId, validationId: 'V1', sequence: 1, ...FINAL });
     assert.deepEqual((await f.listed()).map(entry => entry.verdict), ['passed']);
+  } finally { f.close(); }
+});
+
+test('NEEDS-ME-AGENT-REQUEST: a validation agent hidden without its rollout, as before agents were hidden for one, is given it from its saved validation', async () => {
+  const f = await fixture();
+  try {
+    const launch = f.starter.launch;
+    f.starter.launch = (request, hosted) => launch.call(f.starter, { ...request, hidden: { label: request.hidden!.label } }, hosted);
+    const { agentNodeId } = await f.start() as any;
+    assert.deepEqual(f.launches[0].request.hidden, { label: 'validation agent' }, 'started as before the change');
+    await f.validations.reconcile();
+    const agent = await f.node(agentNodeId);
+    assert.deepEqual([agent.hiddenFor, Boolean(agent.hiddenAt)], ['rollout', true]);
+  } finally { f.close(); }
+});
+
+/** Hidden validation agents started for the fixture's rollout as before agents were hidden for one, each with a passed validation; `archived` ones archived too. */
+async function oldValidationAgents(f: Awaited<ReturnType<typeof fixture>>, ids: readonly string[], options: { archived?: boolean } = {}) {
+  for (let i = 0; i < ids.length; i += 50) await f.apply(ids.slice(i, i + 50).map(id => ({ type: 'item.add' as const, id, resourceId: `${id}-r`, pluginId: 'agent.session', title: `Validate · ${id}`, projectId: 'web', position: { x: 300, y: 600 },
+    hidden: { label: 'validation agent' }, data: { provider: 'claude', sessionId: `${id}-session`, validation: { rolloutNodeId: 'rollout' } } })));
+  if (options.archived) for (let i = 0; i < ids.length; i += 50) await f.apply(ids.slice(i, i + 50).map(id => ({ type: 'node.archive' as const, id })));
+  for (const id of ids) {
+    const validation = f.store.createRolloutValidation({ id: randomUUID(), rolloutResourceId: 'rollout-r', agentNodeId: id, agent: { title: `Validate · ${id}`, provider: 'claude' }, requestId: randomUUID(),
+      scope: { runId: 101, attempt: 1, headSha: 'a'.repeat(40), focus: 'whole run' }, requestedAt: f.now() });
+    f.store.updateRolloutValidation(validation.id, validation.sequence, { state: 'final', verdict: 'passed', finishedAt: f.now() }, f.now());
+  }
+}
+
+test('NEEDS-ME-AGENT-REQUEST: more hidden validation agents without their rollout than one dispatch takes are given it over several passes; archived ones are left alone', async () => {
+  const f = await fixture();
+  try {
+    const live = Array.from({ length: 130 }, (_, i) => `old-${i}`), archived = Array.from({ length: 60 }, (_, i) => `gone-${i}`);
+    await oldValidationAgents(f, live); await oldValidationAgents(f, archived, { archived: true });
+    await f.validations.reconcile();
+    const nodes = (await f.control.read()).nodes, of = (ids: readonly string[]) => ids.map(id => nodes.find(node => node.id === id)!);
+    assert.deepEqual(of(live).filter(node => node.hiddenFor !== 'rollout').map(node => node.id), []);
+    assert.deepEqual(of(archived).filter(node => node.hiddenFor !== undefined || !node.archivedAt).map(node => node.id), []);
+    assert.equal((await f.validate() as { sent: boolean }).sent, true);
   } finally { f.close(); }
 });
 
@@ -317,6 +355,80 @@ test('a hidden validation agent idle at its prompt is archived once its validati
     assert.equal(await archived(), false, 'hiding starts the grace');
     await pass(60_000);
     assert.equal(await archived(), true);
+  } finally { f.close(); }
+});
+
+test('a validation whose rollout was archived or deleted still ends as no report at its deadline, and its hidden agent is then retired', async () => {
+  for (const gone of [[{ type: 'node.archive', id: 'rollout' }], [{ type: 'node.archive', id: 'rollout' }, { type: 'node.delete', id: 'rollout' }]] as WorkspaceCommand[][]) {
+    const f = await fixture();
+    try {
+      const { agentNodeId } = await f.start() as { agentNodeId: string }, state = () => f.store.rolloutValidations({})[0].state;
+      await f.apply([{ type: 'node.update', id: agentNodeId, activity: 'working' }, ...gone]);
+      f.tick(NO_REPORT_DEADLINE_MS - 1); await f.validations.reconcile();
+      assert.equal(state(), 'requested', `${gone.at(-1)!.type}: a working agent inside its deadline`);
+      f.tick(1); await f.validations.reconcile();
+      assert.equal(state(), 'no-report', `${gone.at(-1)!.type}: at its deadline`);
+      await f.apply([{ type: 'node.update', id: agentNodeId, activity: 'idle' }]);
+      await f.validations.reconcile(); f.tick(HIDDEN_AGENT_IDLE_MS); await f.validations.reconcile();
+      assert.match((await f.node(agentNodeId)).archivedAt ?? '', /^\d{4}-/, `${gone.at(-1)!.type}: retired`);
+    } finally { f.close(); }
+  }
+});
+
+test('a validation whose rollout was archived ends as no report once its agent sits idle without reporting', async () => {
+  const f = await fixture();
+  try {
+    const { agentNodeId } = await f.start() as { agentNodeId: string };
+    await f.apply([{ type: 'node.update', id: agentNodeId, activity: 'idle' }, { type: 'node.archive', id: 'rollout' }]);
+    await f.validations.reconcile();
+    assert.equal(f.store.rolloutValidations({})[0].state, 'requested');
+    f.tick(NO_REPORT_AFTER_MS); await f.validations.reconcile();
+    assert.equal(f.store.rolloutValidations({})[0].state, 'no-report');
+  } finally { f.close(); }
+});
+
+const DAY_MS = 24 * 60 * 60_000;
+test('an archived hidden validation agent is deleted 14 days after its archive; its validation still lists with its verdict and offers no Show', async () => {
+  const f = await fixture();
+  try {
+    const { agentNodeId } = await f.start() as { agentNodeId: string }, exists = async () => (await f.control.read()).nodes.some(node => node.id === agentNodeId);
+    await f.run({ operation: 'report', agentNodeId, validationId: 'V1', sequence: 1, ...FINAL });
+    await f.apply([{ type: 'node.update', id: agentNodeId, activity: 'idle' }]);
+    await f.validations.reconcile(); f.tick(HIDDEN_AGENT_IDLE_MS); await f.validations.reconcile();
+    const archivedAt = Date.parse((await f.node(agentNodeId)).archivedAt!);
+    assert.equal(ARCHIVED_VALIDATION_AGENT_KEPT_MS, 14 * DAY_MS);
+    f.tick(archivedAt + 13 * DAY_MS - f.now()); await f.validations.reconcile();
+    assert.equal(await exists(), true, 'kept at 13 days');
+    f.tick(DAY_MS); await f.validations.reconcile();
+    assert.equal(await exists(), false, 'deleted at 14 days');
+    assert.equal((await f.control.read()).resources.some(resource => resource.id === f.launches[0].request.resourceId), false, 'with its session item');
+    const [view] = await f.listed();
+    assert.deepEqual([view.label, view.state, view.verdict, view.agentHidden, view.agentHideable], ['V1', 'final', 'passed', undefined, undefined]);
+    await assert.rejects(f.run({ operation: 'show', validationId: 'V1' }), { message: 'The agent of this validation is no longer on your table.' });
+  } finally { f.close(); }
+});
+
+test('an archived validation agent a person had put on the map is never deleted by the validation service', async () => {
+  const f = await fixture();
+  try {
+    const { agentNodeId } = await f.start() as { agentNodeId: string };
+    await f.run({ operation: 'report', agentNodeId, validationId: 'V1', sequence: 1, ...FINAL });
+    await f.run({ operation: 'show', validationId: 'V1' });
+    await f.apply([{ type: 'node.archive', id: agentNodeId }]);
+    f.tick(Date.parse((await f.node(agentNodeId)).archivedAt!) + 30 * DAY_MS - f.now()); await f.validations.reconcile();
+    assert.match((await f.node(agentNodeId)).archivedAt ?? '', /^\d{4}-/);
+  } finally { f.close(); }
+});
+
+test('more archived hidden validation agents due for deletion than one dispatch takes are all deleted over several passes', async () => {
+  const f = await fixture();
+  try {
+    const ids = Array.from({ length: 150 }, (_, i) => `gone-${i}`);
+    await oldValidationAgents(f, ids, { archived: true });
+    f.tick(Date.parse((await f.node(ids.at(-1)!)).archivedAt!) + 14 * DAY_MS - f.now()); await f.validations.reconcile();
+    const left = new Set((await f.control.read()).nodes.map(node => node.id));
+    assert.deepEqual(ids.filter(id => left.has(id)), []);
+    assert.equal((await f.listed()).filter(view => view.verdict === 'passed').length, 150, 'their validations stay');
   } finally { f.close(); }
 });
 

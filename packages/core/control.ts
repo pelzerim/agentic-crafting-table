@@ -20,7 +20,8 @@ import { itemFootprint, freePosition } from '../../src/graph/footprints.ts';
 import { restoreMapPositions, sendBelow } from '../../src/graph/undermap.ts';
 import { localItemTitle } from '../../src/resource-plugins/generated-title.ts';
 import { fieldDefaults } from '../../src/resource-plugins/define.ts';
-import { ATTENTION_NOTE_LENGTH, attentionNote, attentionOutcomes, nodeAttentionReasons } from '../../src/graph/attention.ts';
+import { ATTENTION_NOTE_LENGTH, agentRequestSource, attentionNote, isAgentRequestSource, attentionOutcomes, nodeAttentionReasons } from '../../src/graph/attention.ts';
+import { checkedAgentRequest, endAgentRequest, recordAgentRequest } from './needs-me-request.ts';
 import { humanOnlyMessage } from '../../src/resource-plugins/host.ts';
 import { mapBadges } from '../../src/graph/badges.ts';
 import { buildUndoStep, commandSubjects } from './map-undo.ts';
@@ -55,7 +56,7 @@ const node = z.object({
   id, title, position, resourceId: id.optional(), projectId: id.optional(),
   mapSize: z.enum(ITEM_SIZES).optional(),
   mapDimensions: mapDimensionsSchema.optional(),
-  acceptsContext: z.boolean().optional(), archivedAt: z.iso.datetime().optional(), belowAt: z.iso.datetime().optional(), hiddenAt: z.iso.datetime().optional(), hideLabel: z.string().trim().min(1).max(60).optional(), mutedAt: z.iso.datetime().optional(), mapPosition: position.optional(), lostProject: title.optional(),
+  acceptsContext: z.boolean().optional(), archivedAt: z.iso.datetime().optional(), belowAt: z.iso.datetime().optional(), hiddenAt: z.iso.datetime().optional(), hideLabel: z.string().trim().min(1).max(60).optional(), hiddenFor: id.optional(), mutedAt: z.iso.datetime().optional(), mapPosition: position.optional(), lostProject: title.optional(),
   completedAt: z.iso.datetime().optional(),
   todoLabel: z.object({ title: z.string().min(1).max(48), sourceTitle: title }).optional(),
   generatedTitle: title.optional(),
@@ -71,6 +72,8 @@ const node = z.object({
   attentionOutcome: attentionOutcome.optional(),
   attentionVersion: z.number().int().nonnegative().optional(),
   attentionSeenVersion: z.number().int().nonnegative().optional(),
+  attentionSoundVersion: z.number().int().nonnegative().optional(),
+  agentRequestRaised: z.object({ at: z.iso.datetime(), level: z.enum(['review', 'error']) }).optional(),
   attentionAt: z.iso.datetime().optional(),
   attentionEvents: z.record(id, id).optional(),
   indicators: indicatorsSchema.optional(),
@@ -159,7 +162,7 @@ const createdPosition = position.optional().describe('Omit it: the item lands ne
  * to place it beside, first match wins (`creationAnchors`). An agent's own commands are placed by their links and actor. */
 const near = z.array(id).max(ITEM_LINK_LIMIT + 1).optional().describe('Set by the host. Omit it.');
 /** Set by the host for an item it keeps off the map while it works (`hiddenAt`); `label` names it in Show and Hide. */
-const hidden = z.object({ label: z.string().trim().min(1).max(60) }).optional().describe('Set by the host. Omit it.');
+const hidden = z.object({ label: z.string().trim().min(1).max(60), for: id.optional() }).optional().describe('Set by the host. Omit it.');
 /** Set by the host for an item a box agent adds (BOX-MCP-04): the box, kept on the links saved with the item. */
 const fromBox = id.optional().describe('Set by the host. Omit it.');
 const itemCommands = <L extends z.ZodType>(link: L) => [
@@ -174,7 +177,8 @@ const otherCommands = [
   z.object({ type: z.literal('item.bind'), id, connectionId: id }),
   z.object({ type: z.literal('item.convert'), id, pluginId: id, connectionId: id.optional(), keepTitle: z.boolean().optional() }),
   z.object({ type: z.literal('attention.set'), id, source: id, reason: attentionReason.nullable(), note: attentionNoteInput.optional(), outcome: attentionOutcome.optional(), eventId: id.optional(),
-    seen: z.literal(true).optional().describe('Raise the new cycle already seen: it is listed under Earlier, never in Needs me. An item with unread attention stays unread.') }),
+    seen: z.literal(true).optional().describe('Raise the new cycle already seen: it is listed under Earlier, never in Needs me. An item with unread attention stays unread.'),
+    sound: z.literal(true).optional().describe('Ask for the notification sound for this cycle. Only with reason error; it sounds only when the person allows it in Settings → Notifications.') }),
   z.object({ type: z.literal('attention.acknowledge'), id, versions: z.record(id, z.number().int().nonnegative()) }),
   z.object({ type: z.literal('attention.restore'), id, versions: z.record(id, z.number().int().nonnegative()) }),
   z.object({ type: z.literal('node.update'), id, indicators: indicatorsSchema.optional(), pips: cardPipsSchema.nullable().optional(), title: title.optional(), summary: z.string().max(4000).optional(), lastLine: z.string().min(1).max(200).nullable().optional(), recap: recapSchema.nullable().optional(), turnEndedAt: z.iso.datetime().optional(), workingDirectory: z.string().max(4096).optional(), color: projectColorSchema.optional(), activity: activity.optional(), attention: attention.optional(), attentionNote: attentionNoteInput.optional(), attentionOutcome: attentionOutcome.optional(),
@@ -200,7 +204,7 @@ const otherCommands = [
   z.object({ type: z.literal('node.surface'), id }),
   /** Moves an item to the nearest clear spot from where it stands; the items around it stay. */
   z.object({ type: z.literal('node.place'), id }),
-  z.object({ type: z.literal('node.hide'), id }),
+  z.object({ type: z.literal('node.hide'), id, for: id.optional().describe('Set by the host. Omit it.') }),
   z.object({ type: z.literal('node.show'), id, near: z.array(id).max(ITEM_LINK_LIMIT).optional() }),
   z.object({ type: z.literal('node.restore'), id }),
   z.object({ type: z.literal('node.complete'), id }),
@@ -509,6 +513,19 @@ function stampWriter(state: WorkspaceState, registry: ResourcePluginRegistry, pl
   return next;
 }
 
+/** A request an agent raised that the person has seen ends with it: a new cycle on the item does not bring it back (NEEDS-ME-AGENT-REQUEST). */
+function dropSeenAgentRequest(node: WorkspaceState['nodes'][number]) {
+  if (node.attentionSeenVersion !== (node.attentionVersion ?? 0)) return;
+  for (const source of Object.keys(node.attentionSources ?? {}).filter(isAgentRequestSource)) endAgentRequest(node, source);
+}
+
+/** An archived or deleted agent can no longer withdraw its request: the request ends with it once the person has seen it. One not
+ * seen yet stays until it is (NEEDS-ME-AGENT-REQUEST). */
+function endSeenRequestsOf(state: WorkspaceState, agentIds: readonly string[]) {
+  const sources = agentIds.map(agentRequestSource);
+  for (const node of state.nodes) if (node.attentionSeenVersion === (node.attentionVersion ?? 0)) for (const source of sources) endAgentRequest(node, source);
+}
+
 function applyToDraft(state: WorkspaceState, command: WorkspaceCommand, registry: ResourcePluginRegistry, layout: MapLayout, actor?: CommandEnvelope['actor'], standIns = new Map<string, string>()): void {
       const { sizes, snap, collisions } = layout;
       const refusal = actor?.kind === 'agent' ? agentCommandRefusal(command) : undefined;
@@ -657,7 +674,7 @@ function applyToDraft(state: WorkspaceState, command: WorkspaceCommand, registry
           if (shown) standIns.set(command.id, shown.id);
           const observed = !shown && existing && !(command.type === 'item.add' && command.fromBox) && (state.nodes.find(n => n.resourceId === existing.id && !n.archivedAt) ?? state.nodes.find(n => n.resourceId === existing.id));
           const created = node.parse({ id: command.id, title: record.title, resourceId: record.id, projectId: context.projectId, position: command.position ?? { x: 0, y: 0 }, acceptsContext: resolved.plugin.acceptsContext === true,
-            ...(command.hidden && !shown ? { hiddenAt: new Date().toISOString(), hideLabel: command.hidden.label } : {}),
+            ...(command.hidden && !shown ? { hiddenAt: new Date().toISOString(), hideLabel: command.hidden.label, ...(command.hidden.for ? { hiddenFor: command.hidden.for } : {}) } : {}),
             ...(observed ? { activity: observed.activity, attention: observed.attention, attentionNote: observed.attentionNote, attentionOutcome: observed.attentionOutcome, attentionSources: observed.attentionSources, attentionNotes: observed.attentionNotes, attentionOutcomes: observed.attentionOutcomes, attentionVersion: observed.attentionVersion,
               attentionSeenVersion: observed.attentionSeenVersion, attentionAt: observed.attentionAt, attentionEvents: observed.attentionEvents, indicators: observed.indicators, pips: observed.pips, summary: observed.summary, activityAt: observed.activityAt } : {}) });
           if (!shown) place(created, anchors ? itemPlacement(state.nodes, footprint, context, footprint(created), command.position) : command.position, command.position);
@@ -748,6 +765,7 @@ function applyToDraft(state: WorkspaceState, command: WorkspaceCommand, registry
           if (command.color !== undefined) target.color = command.color.toLowerCase();
           if (command.attention && command.attention !== 'none' && command.attention !== target.attention) {
             const nothingUnread = !nodeAttentionReasons(target).length;
+            dropSeenAgentRequest(target);
             target.attentionVersion = (target.attentionVersion ?? 0) + 1; target.attentionAt = new Date().toISOString();
             if (command.attentionSeen && nothingUnread) target.attentionSeenVersion = target.attentionVersion;
           }
@@ -803,28 +821,33 @@ function applyToDraft(state: WorkspaceState, command: WorkspaceCommand, registry
           break;
         }
         case 'attention.set': {
-          const target = find(command.id);
+          const target = find(command.id), checked = checkedAgentRequest(state, command, actor);
+          if (!checked) break;
+          recordAgentRequest(state, checked);
           for (const node of state.nodes.filter(node => node.id === target.id || (target.resourceId && node.resourceId === target.resourceId))) {
-            const notes = { ...node.attentionNotes }, text = command.reason === null ? undefined : attentionNote(command.note);
-            if (text) Object.defineProperty(notes, command.source, { value: text, enumerable: true, configurable: true, writable: true }); else delete notes[command.source];
-            const replayed = command.eventId && node.attentionEvents?.[command.source] === command.eventId;
+            const raises = checked.reason && (checked.eventId ? node.attentionEvents?.[checked.source] !== checked.eventId : node.attentionSources?.[checked.source] !== checked.reason);
+            if (raises) dropSeenAgentRequest(node);
+            const notes = { ...node.attentionNotes }, text = checked.reason === null ? undefined : attentionNote(checked.note);
+            if (text) Object.defineProperty(notes, checked.source, { value: text, enumerable: true, configurable: true, writable: true }); else delete notes[checked.source];
+            const replayed = checked.eventId && node.attentionEvents?.[checked.source] === checked.eventId;
             // A replayed event may still restate its reason in new words; it never re-alerts.
-            const outcomes = { ...node.attentionOutcomes }, outcome = command.reason === null ? undefined : command.outcome;
-            if (outcome) Object.defineProperty(outcomes, command.source, { value: outcome, enumerable: true, configurable: true, writable: true }); else delete outcomes[command.source];
-            if (!replayed || (command.reason && node.attentionSources?.[command.source] === command.reason)) {
+            const outcomes = { ...node.attentionOutcomes }, outcome = checked.reason === null ? undefined : checked.outcome;
+            if (outcome) Object.defineProperty(outcomes, checked.source, { value: outcome, enumerable: true, configurable: true, writable: true }); else delete outcomes[checked.source];
+            if (!replayed || (checked.reason && node.attentionSources?.[checked.source] === checked.reason)) {
               if (Object.keys(notes).length) node.attentionNotes = notes; else delete node.attentionNotes;
               if (Object.keys(outcomes).length) node.attentionOutcomes = outcomes; else delete node.attentionOutcomes;
             }
             if (replayed) continue;
             const sources = { ...node.attentionSources };
-            if (command.reason && (sources[command.source] !== command.reason || command.eventId)) {
+            if (checked.reason && (sources[checked.source] !== checked.reason || checked.eventId)) {
               const nothingUnread = !nodeAttentionReasons(node).length;
               node.attentionVersion = (node.attentionVersion ?? 0) + 1; node.activityAt = node.attentionAt = new Date().toISOString();
-              if (command.seen && nothingUnread) node.attentionSeenVersion = node.attentionVersion;
+              if (checked.seen && nothingUnread) node.attentionSeenVersion = node.attentionVersion;
+              if (checked.sound) node.attentionSoundVersion = node.attentionVersion;
             }
-            if (command.eventId) node.attentionEvents = { ...node.attentionEvents, [command.source]: command.eventId };
-            if (command.reason === null) delete sources[command.source];
-            else Object.defineProperty(sources, command.source, { value: command.reason, enumerable: true, configurable: true, writable: true });
+            if (checked.eventId) node.attentionEvents = { ...node.attentionEvents, [checked.source]: checked.eventId };
+            if (checked.reason === null) delete sources[checked.source];
+            else Object.defineProperty(sources, checked.source, { value: checked.reason, enumerable: true, configurable: true, writable: true });
             if (Object.keys(sources).length) node.attentionSources = sources; else delete node.attentionSources;
           }
           break;
@@ -890,7 +913,10 @@ function applyToDraft(state: WorkspaceState, command: WorkspaceCommand, registry
             : { type: `node.${command.action}`, id }, registry, layout);
           break;
         }
-        case 'node.archive': state.nodes = archiveNode(state.nodes, command.id, new Date().toISOString()); break;
+        case 'node.archive':
+          state.nodes = archiveNode(state.nodes, command.id, new Date().toISOString());
+          endSeenRequestsOf(state, [command.id, ...state.nodes.filter(node => node.projectId === command.id).map(node => node.id)]);
+          break;
         case 'node.below': sendBelowDraft([command.id]); break;
         case 'project.merge': {
           // Archived and Undermap members move too; drawn ones land as one block.
@@ -918,6 +944,7 @@ function applyToDraft(state: WorkspaceState, command: WorkspaceCommand, registry
           const target = find(command.id);
           if (!target.resourceId) throw new Error('Only items can be hidden');
           if (!target.hiddenAt || target.hiddenAt === UNDRAWN_AT) target.hiddenAt = new Date().toISOString();
+          if (command.for) target.hiddenFor = command.for;
           break;
         }
         case 'node.show': {
@@ -963,6 +990,7 @@ function applyToDraft(state: WorkspaceState, command: WorkspaceCommand, registry
           const target = find(command.id);
           if (!isArchived(target, state.nodes)) throw new Error('Archive the item or project before deleting it');
           state.nodes = state.nodes.filter(n => n.id !== target.id);
+          endSeenRequestsOf(state, [target.id]);
           // Keep inherited archives when removing a project container. Its items
           // remain recoverable, rather than unexpectedly reappearing on the map.
           for (const n of state.nodes) if (n.projectId === target.id) {

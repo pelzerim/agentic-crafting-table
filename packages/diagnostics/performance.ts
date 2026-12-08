@@ -8,6 +8,8 @@ export const metricDefinitions = {
   'map.long-task': { unit: 'ms', budget: 100 },
   'map.card-render': { unit: 'count', budget: null },
   'map.dashboard-render': { unit: 'count', budget: null },
+  'map.cue-fit': { unit: 'ms', budget: 1 },
+  'map.cue-room': { unit: 'ms', budget: 1 },
   'frame.interval': { unit: 'ms', budget: 50 },
   'renderer.long-task': { unit: 'ms', budget: 100 },
   'terminal.read': { unit: 'ms', budget: 100 },

@@ -1,6 +1,7 @@
 import { FROM_TABLE, promptAgent } from './agent-prompt.ts';
 import * as z from 'zod/v4';
 import { randomUUID } from 'node:crypto';
+import { MAXIMUM_COMMANDS_PER_ENVELOPE } from '../core/control.ts';
 import type { WorkspaceControl, WorkspaceState, WorkspaceCommand } from '../core/control.ts';
 import type { AgentObservation, SqliteStore } from './sqlite-store.ts';
 import { createHash } from 'node:crypto';
@@ -61,6 +62,8 @@ export const NO_REPORT_AFTER_MS = 2 * 60_000;
 export const NO_REPORT_DEADLINE_MS = VALIDATION_SPEEDS.normal.noReportDeadlineMs;
 /** A hidden validation agent idle this long after its validations settled is archived, which stops its session; as long as a final chat validation is reused, so a follow-up can still come. */
 export const HIDDEN_AGENT_IDLE_MS = REUSE_MS;
+/** An agent started hidden for a validation is deleted once it has been archived this long; its validations and their reports stay on the rollout. */
+export const ARCHIVED_VALIDATION_AGENT_KEPT_MS = 14 * 24 * 60 * 60_000;
 const UNCONFIRMED = 'Delivery could not be confirmed. Check the agent before sending again.';
 const NO_RUN = 'This rollout has no run to validate yet. Refresh it and try again.';
 const NO_SESSIONS = 'Starting an agent is not available here: native Claude sessions are not configured.';
@@ -424,7 +427,7 @@ export class RolloutValidations {
       const id = `V${validation.ordinal}`, context = await this.resources.context(nodeId, AbortSignal.timeout(10_000)).catch(() => undefined);
       const connect = (otherId: string, extra?: { label: string; reveal: 'hover' }) => ({ id: stableUuid(`${seed}:link:${otherId}`), otherId, kind: 'context' as const, sourceIsNew: false, ...extra });
       const request: ResourceCreate = { requestId: stableUuid(`${seed}:session`), nodeId: agentNodeId, resourceId: stableUuid(`${seed}:resource`), pluginId: 'agent.session', title,
-        ...(node.projectId ? { projectId: node.projectId } : {}), placedBy: nodeId, hidden: { label: VALIDATION_AGENT_LABEL }, connections: [connect(nodeId, VALIDATION_LINK), ...pulls.map(({ node: pull }) => connect(pull.id))], data: { provider: 'claude', cwd } };
+        ...(node.projectId ? { projectId: node.projectId } : {}), placedBy: nodeId, hidden: { label: VALIDATION_AGENT_LABEL, for: nodeId }, connections: [connect(nodeId, VALIDATION_LINK), ...pulls.map(({ node: pull }) => connect(pull.id))], data: { provider: 'claude', cwd } };
       const payload = await this.payload(state, nodeId, resourceId, { ...observation!, run }, stage?.due, validation.id);
       const skills = await this.skillNames(speed, 'claude', cwd);
       await this.starter.launch(request, { prompt: validationPrompt({ nodeId, title: node.title, id, run, context, pulls, payload, ...(stage ? { stage } : {}), ...phasePrompt(args, observation!.jobs), ...speedPrompt(speed, skills), ...instructionsField(validation.instructions ?? []) }),
@@ -595,9 +598,11 @@ export class RolloutValidations {
   private async reconcileOnce() {
     const state = await this.control.read(), now = this.now(), commands: WorkspaceCommand[] = [], repaint: string[] = [];
     let stored = false;
+    const onMap = new Set<string>();
     for (const resource of state.resources.filter(record => record.pluginId === 'github.rollout')) {
       const node = nodesOfResource(state.nodes, resource.id).find(candidate => !isOffMap(candidate, state.nodes));
       if (!node) continue;
+      onMap.add(resource.id);
       const observation = await this.observation(node.id), known = this.store.rolloutEvents(resource.id), events = observation ? observedEvents(observation, known, now, this.approvals(state, resource.id)) : [];
       if (events.length) { this.store.addRolloutEvents(resource.id, events); repaint.push(node.id); stored = true; }
       // An attempt is validated automatically when it first shows, a staged one at each stage; until then each pass looks for a ready agent again.
@@ -608,13 +613,7 @@ export class RolloutValidations {
       const validations = this.store.rolloutValidations({ rolloutResourceId: resource.id });
       if (!validations.length) continue;
       const resolved = new Set(annotateValidations(validations, observation?.run).filter(view => view.resolvedBy).map(view => view.id));
-      for (const validation of validations.filter(entry => entry.state === 'requested' || entry.state === 'running')) {
-        const idle = this.idleSince(state, validation, now);
-        const deadline = this.noReportDeadline ?? VALIDATION_SPEEDS[validation.speed ?? 'normal'].noReportDeadlineMs;
-        if (resolved.has(validation.id) || now - validation.updatedAt >= deadline || idle !== undefined && now - idle >= this.noReportAfter) {
-          this.store.updateRolloutValidation(validation.id, validation.sequence, { state: 'no-report', idleSince: null }, now); stored = true;
-        } else if (idle !== validation.idleSince) this.store.updateRolloutValidation(validation.id, validation.sequence, { idleSince: idle ?? null }, now);
-      }
+      if (this.closeUnreported(state, validations.filter(entry => entry.state === 'requested' || entry.state === 'running'), resolved, now)) stored = true;
       const views = annotateValidations(this.store.rolloutValidations({ rolloutResourceId: resource.id }), observation?.run);
       for (const [agentNodeId, wanted] of validationAttention(views)) {
         const command = validationAttentionCommand(node, `validation:${agentNodeId}`, wanted);
@@ -622,13 +621,40 @@ export class RolloutValidations {
       }
       repaint.push(node.id);
     }
-    commands.push(...this.retireHidden(state, now));
+    // A rollout off the map, or gone, is not observed, but its open validations still end, so their hidden agents can retire.
+    if (this.closeUnreported(state, this.store.rolloutValidations({ open: true }).filter(validation => !onMap.has(validation.rolloutResourceId)), new Set(), now)) stored = true;
+    commands.push(...this.hiddenForRollouts(state), ...this.retireHidden(state, now), ...this.deleteArchivedAgents(state, now));
+    // What one envelope cannot take is sent by the next pass, in the same order.
+    if (commands.length > MAXIMUM_COMMANDS_PER_ENVELOPE) this.again = true;
     if (commands.length) {
-      try { await this.control.dispatch({ commandId: randomUUID(), expectedRevision: state.revision, actor: { kind: 'system', id: 'rollout-validation' }, commands }); stored = true; }
+      try { await this.control.dispatch({ commandId: randomUUID(), expectedRevision: state.revision, actor: { kind: 'system', id: 'rollout-validation' }, commands: commands.slice(0, MAXIMUM_COMMANDS_PER_ENVELOPE) }); stored = true; }
       catch (error) { if ((error as { code?: string }).code !== 'REVISION_CONFLICT') throw error; this.again = true; }
     }
     if (stored) await this.changed();
     for (const nodeId of new Set(repaint)) await this.resources.refreshPresentation(nodeId).catch(() => {});
+  }
+
+  /** Ends as No report each open validation that is `resolved`, past its deadline since its last update, or whose agent sat idle
+   * without reporting for the no-report wait; keeps the others' idle time. Whether a validation ended. */
+  private closeUnreported(state: WorkspaceState, open: readonly (Validation & { idleSince?: number })[], resolved: ReadonlySet<string>, now: number) {
+    let ended = false;
+    for (const validation of open) {
+      const idle = this.idleSince(state, validation, now);
+      const deadline = this.noReportDeadline ?? VALIDATION_SPEEDS[validation.speed ?? 'normal'].noReportDeadlineMs;
+      if (resolved.has(validation.id) || now - validation.updatedAt >= deadline || idle !== undefined && now - idle >= this.noReportAfter) {
+        this.store.updateRolloutValidation(validation.id, validation.sequence, { state: 'no-report', idleSince: null }, now); ended = true;
+      } else if (idle !== validation.idleSince) this.store.updateRolloutValidation(validation.id, validation.sequence, { idleSince: idle ?? null }, now);
+    }
+    return ended;
+  }
+
+  /** A hidden validation agent started before agents were hidden for their rollout is hidden for it now, read from its saved
+   * validation, so its Needs me requests land on the rollout (NEEDS-ME-AGENT-REQUEST). An archived one has no session to ask from and keeps none. */
+  private hiddenForRollouts(state: WorkspaceState): WorkspaceCommand[] {
+    return [...new Set(this.store.rolloutValidations({}).map(validation => validation.agentNodeId))].flatMap(id => {
+      const agent = findById(state.nodes, id), rolloutNodeId = this.validationAgentOf(state, id);
+      return agent && !agent.hiddenFor && !isOffMap(agent, state.nodes) && rolloutNodeId && findById(state.nodes, rolloutNodeId) ? [{ type: 'node.hide' as const, id, for: rolloutNodeId }] : [];
+    });
   }
 
   /** Archives each hidden agent whose validations all settled and that sat idle at its prompt, with nothing in the background, for
@@ -647,9 +673,15 @@ export class RolloutValidations {
       if (!agent?.hiddenAt || isOffMap(agent, state.nodes) || open || !this.atPrompt(state, agent)) { this.idleHidden.delete(id); continue; }
       const since = this.idleHidden.get(id) ?? now; this.idleHidden.set(id, since);
       if (now - Math.max(since, latest) < HIDDEN_AGENT_IDLE_MS) continue;
-      commands.push({ type: 'node.archive', id }); this.idleHidden.delete(id);
+      commands.push({ type: 'node.archive', id });
     }
     return commands;
+  }
+  /** Deletes each agent started hidden for a validation that has been archived for ARCHIVED_VALIDATION_AGENT_KEPT_MS, as a delete from the
+   * archive does: its item, links and session item go, its validations and their reports stay on the rollout. One a person put on the map is never deleted here. */
+  private deleteArchivedAgents(state: WorkspaceState, now: number): WorkspaceCommand[] {
+    return state.nodes.filter(node => node.archivedAt && now - Date.parse(node.archivedAt) >= ARCHIVED_VALIDATION_AGENT_KEPT_MS && this.validationAgentOf(state, node.id))
+      .map(node => ({ type: 'node.delete' as const, id: node.id }));
   }
   /** Not working, waiting on no helper or background shell, and not held at a question: Claude's idle prompt only. */
   private atPrompt(state: WorkspaceState, agent: WorkspaceState['nodes'][number]) {

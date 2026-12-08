@@ -28,6 +28,11 @@ export const attentionOutcomeOf: Record<AttentionReason, AttentionOutcome> = {
 };
 const worse = (a: AttentionOutcome, b: AttentionOutcome) => attentionOutcomes.indexOf(a) >= attentionOutcomes.indexOf(b) ? a : b;
 export const NEEDS_ME = 'Needs me';
+/** The source of the one request an agent raises (NEEDS-ME-AGENT-REQUEST), one per agent so two agents on one item, and the
+ * item's own sources, never replace each other; a new request from the same agent replaces its last. */
+const AGENT_REQUEST_PREFIX = 'agent-request:';
+export const agentRequestSource = (agentNodeId: string) => `${AGENT_REQUEST_PREFIX}${agentNodeId}`;
+export const isAgentRequestSource = (source: string) => source.startsWith(AGENT_REQUEST_PREFIX);
 /** `name` where a tier is named, `count` after a number ("3 my turn"), `glyph` its 8×8 shape. */
 export const attentionTierInfo: Record<AttentionTier, { name: string; count: string; glyph: 'asking' | 'my-turn' | 'finished' }> = {
   asking: { name: 'Asking me', count: 'asking', glyph: 'asking' },
@@ -96,30 +101,57 @@ export interface AttentionItem { identity: string; node: AttentionNode; aliases:
   /** When the oldest unread cycle among the aliases was raised, if recorded. */
   since?: string }
 export const ATTENTION_NOTE_LENGTH = 48;
-/** One plain line: no control or format characters, collapsed spaces, no
- * trailing period, at most ATTENTION_NOTE_LENGTH code points. */
+const graphemes = new Intl.Segmenter('en', { granularity: 'grapheme' });
+/** What a person sees as characters: a joined emoji, a flag or a letter with its marks is one. */
+export const visibleCharacters = (text: string) => [...graphemes.segment(text)].map(part => part.segment);
+/** The most code units a note keeps, beside its visible characters: one joined emoji sequence counts as one character at any length. */
+export const ATTENTION_NOTE_UNITS = 6 * ATTENTION_NOTE_LENGTH;
+const MARKS_PER_LETTER = 3, ANY_MARKS_PER_LETTER = 8;
+/** The general combining-diacritical blocks, which stack on any letter; a script's own marks are left alone. */
+const DIACRITICAL = /[\u0300-\u036F\u1AB0-\u1AFF\u1DC0-\u1DFF\u20D0-\u20FF\uFE20-\uFE2F]/u;
+const FLAG = /^\u{1F3F4}[\u{E0030}-\u{E0039}\u{E0061}-\u{E007A}]{2,6}\u{E007F}/u;
+/** Of an emoji sequence, only what it needs: tags only in a black flag's subdivision sequence (2 to 6 tag letters or digits) ended by its cancel tag, a joiner
+ * only between two emoji. Other format characters go. */
+function emojiSequence(part: string) {
+  const flag = FLAG.exec(part)?.[0] ?? '';
+  const pieces = part.slice(flag.length).replace(/[\u{E0000}-\u{E007F}]/gu, '').split('\u200D')
+    .map(piece => piece.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, '')).filter(Boolean);
+  return flag + pieces.reduce((joined, piece) => joined && /^\p{Extended_Pictographic}/u.test(piece) && /\p{Extended_Pictographic}[\p{M}\u{1F3FB}-\u{1F3FF}]*$/u.test(joined) ? `${joined}\u200D${piece}` : joined + piece, '');
+}
+/** One plain line: control and format characters become spaces, except what an emoji sequence needs; a letter keeps at most 3
+ * combining diacriticals and 8 marks in all; spaces collapse and a trailing period goes. */
+export function plainLine(text: string) {
+  return visibleCharacters(text).map(part => /\p{Extended_Pictographic}/u.test(part) ? emojiSequence(part) : part.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' '))
+    .join('').replace(/\p{M}+/gu, marks => { let stacked = 0; return [...marks].filter(mark => !DIACRITICAL.test(mark) || ++stacked <= MARKS_PER_LETTER).slice(0, ANY_MARKS_PER_LETTER).join(''); })
+    .replace(/\s+/g, ' ').trim().replace(/\.+$/, '').trimEnd();
+}
+/** One plain line of at most ATTENTION_NOTE_LENGTH visible characters, cut with “…”. */
 export function attentionNote(text: string | undefined): string | undefined {
-  const value = text?.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ').replace(/\s+/g, ' ').trim().replace(/\.+$/, '').trimEnd();
+  const value = text === undefined ? '' : plainLine(text);
   if (!value) return undefined;
-  const points = [...value];
-  return points.length <= ATTENTION_NOTE_LENGTH ? value : `${points.slice(0, ATTENTION_NOTE_LENGTH - 1).join('').trimEnd()}…`;
+  const characters = visibleCharacters(value);
+  if (characters.length <= ATTENTION_NOTE_LENGTH && value.length <= ATTENTION_NOTE_UNITS) return value;
+  let kept = '';
+  for (const character of characters.slice(0, ATTENTION_NOTE_LENGTH - 1)) { if (kept.length + character.length >= ATTENTION_NOTE_UNITS) break; kept += character; }
+  return `${kept.trimEnd()}…`;
 }
 const unread = (node: AttentionNode) => node.attentionSeenVersion === undefined || node.attentionSeenVersion !== (node.attentionVersion ?? 0);
 const isReason = (value: unknown): value is AttentionReason => typeof value === 'string' && Object.hasOwn(attentionReasons, value);
 const isOutcome = (value: unknown): value is AttentionOutcome => attentionOutcomes.includes(value as AttentionOutcome);
-interface Signal { reason: AttentionReason; note: string | undefined; outcome: AttentionOutcome }
+interface Signal { reason: AttentionReason; note: string | undefined; outcome: AttentionOutcome; source?: string }
 function signals(node: AttentionNode, seen = false): Signal[] {
   if (!seen && !unread(node)) return [];
-  const all = [{ reason: node.attention, note: node.attentionNote, outcome: node.attentionOutcome },
-    ...Object.entries(node.attentionSources ?? {}).map(([source, reason]) => ({ reason, note: node.attentionNotes?.[source], outcome: node.attentionOutcomes?.[source] }))];
-  return all.flatMap(signal => isReason(signal.reason) ? [{ reason: signal.reason, note: signal.note, outcome: isOutcome(signal.outcome) ? signal.outcome : attentionOutcomeOf[signal.reason] }] : []);
+  const all: { reason: string | undefined; note: string | undefined; outcome: string | undefined; source?: string }[] = [{ reason: node.attention, note: node.attentionNote, outcome: node.attentionOutcome },
+    ...Object.entries(node.attentionSources ?? {}).map(([source, reason]) => ({ reason, note: node.attentionNotes?.[source], outcome: node.attentionOutcomes?.[source], source }))];
+  return all.flatMap(signal => isReason(signal.reason) ? [{ reason: signal.reason, note: signal.note, outcome: isOutcome(signal.outcome) ? signal.outcome : attentionOutcomeOf[signal.reason], ...(signal.source ? { source: signal.source } : {}) }] : []);
 }
-/** Reasons that keep waiting on the person after their alert was seen: a question, a review, an approval gate, a failure to fix. */
+/** Reasons that keep waiting on the person after their alert was seen: a question, a review, an approval gate, a failure to fix.
+ * An agent's request is an alert only: once seen it waits nowhere. */
 export const WAITING_REASONS: readonly AttentionReason[] = ['input', 'review', 'error', 'checks-failing', 'validation'];
 /** What still waits on the person whether or not the alert was seen, with its tier and detail, the outcome of the mark (the
  * worst of the waiting signals of that tier) and of the detail; nothing when only notices remain. */
 export function nodeWaitingAttention(node: AttentionNode): { tier: AttentionTier; outcome: AttentionOutcome; detail: string; detailOutcome: AttentionOutcome; since?: string } | undefined {
-  const waiting = signals(node, true).filter(signal => WAITING_REASONS.includes(signal.reason)), tier = attentionTier(waiting.map(signal => signal.reason));
+  const waiting = signals(node, true).filter(signal => WAITING_REASONS.includes(signal.reason) && !(signal.source && isAgentRequestSource(signal.source))), tier = attentionTier(waiting.map(signal => signal.reason));
   if (!tier) return undefined;
   const { details, outcomes, outcome } = described(waiting);
   return { tier, outcome: outcome!, detail: details[0], detailOutcome: outcomes[0], ...(node.attentionAt ? { since: node.attentionAt } : {}) };

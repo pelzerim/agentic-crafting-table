@@ -125,8 +125,15 @@ down on the grass beside it. An ended or idle mark has no animal and no hat. No 
 
 Square flakes of 2 or 4 px in `--act-advent-flake` fall behind the cards: over the ground and links, never across a card.
 About one flake per 9,000 square pixels of map view, at most 200, falling 10–22 px a second with a slight sideways sway. One
-canvas over the links and under the cards (and the project titles and plot signs), no layout, no pointer, at most 30 frames a second. It pauses while an item is open and while the
+canvas over the links and under the cards (and the project titles and plot signs), no layout, taking no pointer events, at most 30 frames a second. It pauses while an item is open and while the
 window is hidden. Reduced motion: a few flakes lie still.
+
+Over the ground and the links the flakes treat the pointer as an obstacle: one that would fall through the cursor that
+shows there (the open hand over the ground, the arrow over a link, or the candy cane from Day 10) slides around it on its own side and falls on. When the pointer keeps still
+(within 3 px for 0.6 s), small flakes that fall within a few dozen pixels of its top settle there into a small heap of at
+most 6 flakes, rolling down a side that is too steep; at this density the first flake comes after about 10 s and the heap
+is full after a minute or two, and the snow further away does not change. Moving the pointer, leaving the map or panning
+lets the heap fall on as snow. Over a card nothing happens, because the snow is behind it. The numbers are in ADVENT-08.
 
 ### Day 3 — Christmas tree (`christmas-tree-item`, appearance)
 
@@ -431,7 +438,7 @@ lines do, and fails when one is added; this is that list:
 
 | File | Lines | What to cut |
 | --- | --- | --- |
-| `apps/desktop/main.ts` | 3 | the test date pin |
+| `apps/desktop/main.ts` | 2 | the test pins (date and snow seed) |
 | `apps/desktop/renderer/workspace-map.tsx` | 15 | `useAdventHost` and its uses (`wrap`, `offered`, `hidden`, `menu`, `run`, `railTip`, `railSlot`, `overlays`, `notices`, `underCards`), and `drawnIds` and `drawnPlots` |
 | `apps/desktop/renderer/project-map.tsx` | 24 | under-card layer prop, hats and outfits (`useAdventWear`, `adventMarkStyle`), Christmas plot and project colours, snow caps, frame garland |
 | `apps/desktop/renderer/inline-editor.tsx` | 12 | the Christmas project colour choice |
@@ -452,6 +459,7 @@ lines do, and fails when one is added; this is that list:
 | `src/resource-plugins/items/video/views.ts` | 3 | the `Day n` chip of a gift video |
 | `src/resource-plugins/contracts.test.ts`, `bundled.test.ts`, `packages/core/item-size.test.ts` | 9, 1, 1 | the Advent types in their tables |
 | `packages/core/box-callers.test.ts` | 6 | the test that a box caller can neither add nor see an Advent item type |
+| `tests/domains.json` | 7 | the calendar's folders, specs and seams test in the `notes` chunk, the `map` chunk and the always-run tests |
 
 The list counts lines that name the calendar; the uses of what such a line imports follow it, and `npm run typecheck` names
 each of them once the folders are gone.

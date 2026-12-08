@@ -57,7 +57,7 @@ const edge = (page: Page, id: string) => card(page, id).evaluate(element => ({ c
 const token = (page: Page, name: string) => page.evaluate(name => { const probe = document.createElement('i'); probe.style.color = `var(${name})`; document.body.append(probe); const color = getComputedStyle(probe).color; probe.remove(); return color; }, name);
 const NEAR = { x: -1650, y: -840, zoom: 1 };
 
-test('cards frame and mark their tier: Asking me 2px bright, My turn 1px amber, Finished unframed, each with its shape and reason', async () => {
+test('cards frame and mark their tier: Asking me and what went well 2px, My turn and Finished otherwise 1px, in the outcome of the mark, each with its shape and reason', async () => {
   await launch(async page => {
     const [asking, turn, finished] = await Promise.all(['--act-attention-asking', '--act-attention', '--act-attention-finished'].map(name => token(page, name)));
     expect(new Set([asking, turn, finished]).size).toBe(3);
@@ -67,17 +67,18 @@ test('cards frame and mark their tier: Asking me 2px bright, My turn 1px amber, 
     const diamond = card(page, 'metrics').getByRole('img', { name: 'Asking me: Needs permission to run npm test' });
     await expect(diamond.locator('.tier-mark')).toHaveAttribute('data-glyph', 'asking');
     expect(await diamond.locator('.tier-mark').evaluate(element => getComputedStyle(element).color)).toBe(asking);
-    // My turn: work waits on me; the reason replaces the cue labels and the cues stay as icons.
-    expect(await edge(page, 'pr-64')).toEqual({ color: turn, width: '1px', mask: 'thin' });
+    // My turn: work waits on me; the reason replaces the cue labels and the cues stay as icons. Checks failing went badly.
+    expect(await edge(page, 'pr-64')).toEqual({ color: await token(page, '--act-outcome-bad'), width: '1px', mask: 'thin' });
+    expect(await edge(page, 'pr-62')).toEqual({ color: turn, width: '1px', mask: 'thin' });
     await expect(card(page, 'pr-64').getByRole('img', { name: 'My turn: Checks failing' }).locator('.tier-mark')).toHaveAttribute('data-glyph', 'my-turn');
     await expect(card(page, 'pr-64').locator('.card-reason')).toHaveText(/^Checks failing · \d+m$/);
     await expect(card(page, 'pr-64').locator('.card-reason')).toHaveAttribute('data-tier', 'turn');
     await expect(card(page, 'pr-64').locator('.card-reason-row [data-indicator="state"]')).toHaveAttribute('aria-label', 'Checks failing');
     await expect(card(page, 'pr-62').locator('.card-reason')).toHaveText('Ready for your review · 1d');
-    // Finished: marked with a dim dot, never framed.
+    // Finished: a dim dot; an approval went well, so its green frame is 2px.
     const plain = await edge(page, 'pr-67');
-    expect(await edge(page, 'pr-66')).toEqual(plain);
-    expect([asking, turn]).not.toContain(plain.color);
+    expect([asking, turn, finished]).not.toContain(plain.color);
+    expect(await edge(page, 'pr-66')).toEqual({ color: await token(page, '--act-outcome-good'), width: '2px', mask: 'thick' });
     await expect(card(page, 'pr-66')).toHaveAttribute('data-tier', 'finished');
     await expect(card(page, 'pr-66').getByRole('img', { name: 'Finished: Pull request approved' }).locator('.tier-mark')).toHaveAttribute('data-glyph', 'finished');
     await expect(card(page, 'pr-66').locator('.card-reason')).toHaveText(/^Pull request approved · 30m$/);
@@ -154,11 +155,11 @@ test('Finished is listed and marked but not counted on the rail, the Dock or the
     const rail = page.getByRole('button', { name: /^Needs me/ }), badge = () => app.evaluate(({ app }) => app.getBadgeCount());
     // 4 asking + 4 my turn are counted; 3 finished are not.
     await expect(rail).toHaveAccessibleName('Needs me: 8');
-    await expect(rail).toHaveAttribute('title', 'Needs me · 4 asking · 4 my turn · 3 finished · Right-click to hold open');
+    await expect(rail).toHaveAttribute('title', 'Needs me · 4 asking · 4 my turn (some went wrong) · 3 finished (all went well) · Right-click to hold open');
     await expect(rail.locator('.needs-me-count')).toHaveText('8');
     await expect(rail.locator('.tier-mark')).toHaveAttribute('data-tier', 'asking');
     await expect.poll(badge).toBe(8);
-    await expect(page.locator('[data-project-label="project"] .project-counts')).toHaveText('3 asking · 3 my turn · 3 finished · 3 working');
+    await expect(page.locator('[data-project-label="project"] .project-counts')).toHaveText('3 asking · 3 my turn (some went wrong) · 3 finished (all went well) · 3 working');
     await rail.click();
     const sheet = page.locator('.attention-list');
     // One list, three groups in order, the newest first inside each; the header flips to the longest wait first.
@@ -189,7 +190,7 @@ test('Finished is listed and marked but not counted on the rail, the Dock or the
     await expect(rail).toHaveAccessibleName('Needs me'); await expect(rail).toHaveClass(/needs-me-quiet/); await expect(rail).toHaveClass(/needs-me-tier-finished/);
     await expect(rail.locator('.needs-me-count')).toHaveCount(0); await expect(rail.locator('.tier-mark')).toHaveAttribute('data-tier', 'finished');
     await expect.poll(badge).toBe(0);
-    await expect(page.locator('[data-project-label="project"] .project-counts')).toHaveText('2 finished · 3 working');
+    await expect(page.locator('[data-project-label="project"] .project-counts')).toHaveText('2 finished (all went well) · 3 working');
   });
 });
 
@@ -238,11 +239,11 @@ test('dashboards, plot chips and the Atlas use the tier shapes and the counted n
     expect(await row.evaluate(element => element.firstElementChild?.getAttribute('data-glyph'))).toBe('asking');
     await expect(board.locator('.dashboard-row[data-kind="working"]').first().locator('.status-glyph').first()).toHaveAttribute('data-glyph', 'working');
     const library = page.locator('[data-dashboard="project"]');
-    await expect(library.locator('[data-block] .dashboard-plot-tally').first().locator('.tier-count')).toHaveText(['2 asking', '3 my turn', '2 finished']);
+    await expect(library.locator('[data-block] .dashboard-plot-tally').first().locator('.tier-count')).toHaveText(['2 asking', '3 my turn (some went wrong)', '2 finished (all went well)']);
     const atlas = page.locator('.map-locator.atlas');
     await expect(atlas.locator('.atlas-badge[data-tier="asking"]')).toHaveCount(1); await expect(atlas.locator('.atlas-badge[data-tier="finished"]')).toHaveCount(1);
-    await expect(atlas.locator('.atlas-counts')).toHaveText('3 asking · 3 my turn · 3 finished · 3 working');
-    await expect(atlas).toHaveAccessibleName(/^Map atlas: Photo library, 3 asking, 3 my turn, 3 finished, 3 working, on screen/);
+    await expect(atlas.locator('.atlas-counts')).toHaveText('3 asking · 3 my turn (some went wrong) · 3 finished (all went well) · 3 working');
+    await expect(atlas).toHaveAccessibleName(/^Map atlas: Photo library, 3 asking, 3 my turn \(some went wrong\), 3 finished \(all went well\), 3 working, on screen/);
   }, { dashboards: true, view: { x: -420, y: -60, zoom: .4 } });
 });
 

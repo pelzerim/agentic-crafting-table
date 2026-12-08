@@ -81,10 +81,11 @@ export class ResourceCoordinator {
   private restored = false;
   /** Counts the writes on each resource, so a choices read that a write overtook is not saved. */
   private choiceWrites = new Map<string, number>();
-  constructor(store: SqliteStore, control: WorkspaceControl, host: ResourcePluginHost, connections: ProviderConnections, changed: () => Promise<void>, now = Date.now, allowed = () => true) {
-    this.store = store; this.control = control; this.host = host; this.connections = connections; this.changed = changed; this.now = now; this.allowed = allowed;
+  private providerActionMs: number;
+  constructor(store: SqliteStore, control: WorkspaceControl, host: ResourcePluginHost, connections: ProviderConnections, changed: () => Promise<void>, now = Date.now, allowed = () => true, providerActionMs = PROVIDER_ACTION_MS) {
+    this.store = store; this.control = control; this.host = host; this.connections = connections; this.changed = changed; this.now = now; this.allowed = allowed; this.providerActionMs = providerActionMs;
   }
-  private signal() { return AbortSignal.any([this.closing.signal, AbortSignal.timeout(PROVIDER_ACTION_MS)]); }
+  private signal() { return AbortSignal.any([this.closing.signal, AbortSignal.timeout(this.providerActionMs)]); }
   private once<T>(key: string, input: unknown, work: () => Promise<T>): Promise<T> {
     this.closing.signal.throwIfAborted();
     const encoded = canonical(input), old = this.pending.get(key);

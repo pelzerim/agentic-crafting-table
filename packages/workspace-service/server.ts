@@ -74,6 +74,7 @@ import { Tidy } from './tidy.ts';
 import { ProjectSummaries } from './project-summaries.ts';
 import { Reminders } from './reminders.ts';
 import { AgentMessageQueues } from './agent-messages.ts';
+import { holdingTasks } from './agent-background.ts';
 import { AgentHurry } from './agent-hurry.ts';
 import { SubagentHandoff, movedMarks } from './subagent-handoff.ts';
 import { AgentInterrupts } from './agent-interrupts.ts';
@@ -247,7 +248,7 @@ export async function startWorkspaceService(directory: string, registry?: Resour
   /** One holder per agent item for whatever interrupts or types into it: a coffee, a moved subagent's note, and the queue waits. */
   const agentInterrupts = new AgentInterrupts();
   if (terminals) {
-    const queues = agentMessages = new AgentMessageQueues(store.pluginStorage(AGENT_MESSAGES_STORAGE), control, terminals.runtime, { changed: () => broadcast(), interrupts: agentInterrupts, enabled: () => agentViewFeatures(store.readSettings().value).messageQueue });
+    const queues = agentMessages = new AgentMessageQueues(store.pluginStorage(AGENT_MESSAGES_STORAGE), control, terminals.runtime, { changed: () => broadcast(), interrupts: agentInterrupts, enabled: () => agentViewFeatures(store.readSettings().value).messageQueue, heldOn: sessionId => holdingTasks(store.agentBackground(sessionId)) });
     queues.recover();
     terminals.onSessionsObserved = async (sessions, state) => { if (!closing && lifecycle.allowsBackgroundWork) await queues.observe(sessions, state); };
   }
@@ -345,6 +346,7 @@ export async function startWorkspaceService(directory: string, registry?: Resour
     operation('agent.context.inject', context => lifecycle.execute(() => agents.injectContext(context.nodeId, context.arguments)));
     operation('agent.resume', context => lifecycle.execute(() => agents.resume(context.nodeId, z.object({ requestId: z.string().uuid() }).parse(context.arguments).requestId)));
     operation('skill.run', context => lifecycle.execute(() => agents.runSkill(context.nodeId, context.arguments)));
+    operation('agent.wait', context => agents.backgroundWait(context.nodeId, context.arguments));
   }
   if (goals) operation('agent.goal', context => goals.run(context.nodeId, context.arguments), { windowOnly: { operations: ['confirm'] } });
   let subagentHandoff: SubagentHandoff | undefined;

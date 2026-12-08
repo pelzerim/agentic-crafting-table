@@ -78,6 +78,7 @@ export class AgentMessageQueues {
   private interrupts: AgentInterrupts;
   /** Whether the person's message queue is on (Settings → Agents, `agentView.messageQueue`); off, only the table's own notes go. */
   private enabled: () => boolean;
+  private heldOn: (sessionId: string) => number;
   private memory = new Map<string, SenderMemory>();
   private sending = new Map<string, Promise<void>>();
   /** Per session: the turn a message of any item was last sent on, and whether one is being typed, so two items that show
@@ -87,10 +88,17 @@ export class AgentMessageQueues {
   /** Items with a queue found gone, and when this run first found them so. */
   private missing = new Map<string, number>();
   constructor(storage: PluginStorage, control: { read(): Promise<WorkspaceState> }, runtime: Runtime,
-    options: { changed?: () => Promise<void>; now?: () => number; newId?: () => string; submitDelayMs?: number; readMs?: number; interrupts?: AgentInterrupts; enabled?: () => boolean } = {}) {
+    options: { changed?: () => Promise<void>; now?: () => number; newId?: () => string; submitDelayMs?: number; readMs?: number; interrupts?: AgentInterrupts; enabled?: () => boolean; heldOn?: (sessionId: string) => number } = {}) {
     this.storage = storage; this.control = control; this.runtime = runtime; this.changed = options.changed ?? (async () => {});
     this.now = options.now ?? Date.now; this.newId = options.newId ?? randomUUID; this.submitDelayMs = options.submitDelayMs ?? SUBMIT_DELAY_MS;
     this.readMs = options.readMs ?? SESSION_READ_MS; this.interrupts = options.interrupts ?? new AgentInterrupts(); this.enabled = options.enabled ?? (() => true);
+    this.heldOn = options.heldOn ?? (() => 0);
+  }
+  /** A turn end held on the agent's stated wait (AGENT-07f) is read as one that still reports its background work: what holds it,
+   * a shell or a watcher, counts as running, so the queue waits as the item's card does. */
+  private withHold(sight: SessionSight | undefined, sessionId: string | undefined): SessionSight | undefined {
+    const held = sessionId && sight?.turn?.signal === 'turn-ended' && !sight.turn.background ? this.heldOn(sessionId) : 0;
+    return held ? { ...sight!, turn: { ...sight!.turn!, background: held } } : sight;
   }
   /** Queues a note the table owes the agent, armed, marked as the table's own so it goes while the person's queue is off. */
   async addFromTable(nodeId: string, text: string) {
@@ -113,7 +121,7 @@ export class AgentMessageQueues {
   private async edit(nodeId: string, operation: AgentMessagesOperation, marks?: { fromTable: true; sendWithBackgroundWork: true }): Promise<AgentMessagesReply> {
     const agent = agentOf(await this.control.read(), nodeId);
     if (!agent) throw new Error('Queued messages are for Claude and Codex agent items.');
-    const sight = await this.sight(agent.sessionId), memory = this.look(nodeId, agent, sight), condition = agentCondition({ session: sight, ...agent });
+    const sight = this.withHold(await this.sight(agent.sessionId), agent.sessionId), memory = this.look(nodeId, agent, sight), condition = agentCondition({ session: sight, ...agent });
     const before = this.read(nodeId);
     if (operation.operation === 'list') return this.view(before, condition, memory, sight, agent);
     if (operation.operation === 'send') {
@@ -167,7 +175,7 @@ export class AgentMessageQueues {
       if (counting.length) { this.write(nodeId, counting.reduce((current, id) => applyAgentMessagesEdit(current, { operation: 'wait', id }, new Date(this.now()).toISOString(), this.newId), stored)); changed = true; continue; }
       const queue = enabled ? stored : { ...stored, sendInOrder: false, messages: stored.messages.filter(message => message.fromTable) };
       if (!agent || agent.archived || !stored.messages.length) continue;
-      const sight = agent.sessionId ? listed.get(agent.sessionId) : undefined, memory = this.look(nodeId, agent, sight);
+      const sight = this.withHold(agent.sessionId ? listed.get(agent.sessionId) : undefined, agent.sessionId), memory = this.look(nodeId, agent, sight);
       // A turn end that passes while the queue is off with nothing of the table's to send is spent: switching on sends
       // nothing until the next one.
       if (!queue.messages.length) { if (sight?.turn) this.memory.set(nodeId, { ...memory, handled: Math.max(memory.handled ?? 0, sight.turn.sequence) }); continue; }

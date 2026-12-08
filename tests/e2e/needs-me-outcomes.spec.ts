@@ -19,7 +19,18 @@ const contrast = (locator: ReturnType<Page['locator']>) => locator.evaluate(elem
   return Math.round((a + 0.05) / (b + 0.05) * 100) / 100;
 });
 
-test('Needs me rows and map cards colour the tier mark and reason words by outcome; the card frame stays amber', async ({ visual: { page } }) => {
+const frame = (locator: ReturnType<Page['locator']>) => locator.evaluate(element => getComputedStyle(element, '::after').backgroundColor);
+const thickFrame = (locator: ReturnType<Page['locator']>) => locator.evaluate(element => getComputedStyle(element, '::after').getPropertyValue('-webkit-mask-box-image-source').includes('stroke-width%3D%222%22'));
+const ring = (locator: ReturnType<Page['locator']>) => locator.evaluate(element => getComputedStyle(element).boxShadow);
+/** WCAG contrast between two computed colours. */
+const ratio = (page: Page, foreground: string, background: string) => page.evaluate(([foreground, background]) => {
+  const rgb = (value: string) => { const channels = (value.match(/[\d.]+/g) ?? []).map(Number); return value.startsWith('color(') ? channels.slice(0, 3).map(channel => channel * 255) : channels.slice(0, 3); };
+  const luminance = (channels: number[]) => { const [r, g, b] = channels.map(value => { const c = value / 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+  const [a, b] = [luminance(rgb(foreground)), luminance(rgb(background))].sort((x, y) => y - x);
+  return Math.round((a + 0.05) / (b + 0.05) * 100) / 100;
+}, [foreground, background]);
+
+test('Needs me rows and map cards colour the tier mark and reason words by outcome; so does the card frame', async ({ visual: { page } }) => {
   await apply(page, [
     { type: 'attention.set', id: 'ticket', source: 'rollout', reason: 'finished', note: 'Rollout finished' },
     { type: 'attention.set', id: 'brief', source: 'rollout', reason: 'finished', note: 'Rollout cancelled', outcome: 'neutral' },
@@ -63,15 +74,137 @@ test('Needs me rows and map cards colour the tier mark and reason words by outco
   await expect(card.locator('.attention-indicator')).toHaveAttribute('aria-label', 'Finished: Rollout finished');
   const prCard = page.locator('article.map-card[data-item-id="pr"]');
   expect(await colour(prCard.locator('.attention-indicator .tier-mark'))).toBe(red);
-  // The frame keeps its tier's amber whatever the outcome.
-  const edge = (locator: ReturnType<Page['locator']>) => locator.evaluate(element => getComputedStyle(element).getPropertyValue('--card-edge').trim());
+  // The frame takes the outcome of the mark: amber while the turn is neutral, red once a check fails.
   await apply(page, [{ type: 'attention.set', id: 'pr', source: 'checks', reason: null }]);
-  const neutralEdge = await edge(prCard);
+  expect(await frame(prCard)).toBe(amber);
   await apply(page, [{ type: 'attention.set', id: 'pr', source: 'checks', reason: 'checks-failing', note: 'Checks failing' }]);
   await expect(prCard.locator('.attention-indicator .tier-mark')).toHaveAttribute('data-outcome', 'bad');
-  expect(await edge(prCard)).toBe(neutralEdge);
+  expect(await frame(prCard)).toBe(red);
+  expect(await frame(card)).toBe(green);
 });
 
+test('every card in Needs me wears a frame in its outcome: Asking me and what went well 2px, My turn and Finished otherwise 1px, in both themes', async ({ visual: { page } }) => {
+  const card = page.locator('article.map-card[data-item-id="brief"]');
+  const reasons = { asking: 'input', turn: 'review', finished: 'finished' } as const;
+  const neutral = { asking: '--act-attention-asking', turn: '--act-attention', finished: '--act-attention-finished' } as const;
+  const measured: Record<string, number> = {}, plain = await frame(card);
+  for (const theme of ['dark', 'light']) {
+    await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
+    const [ground, face] = await Promise.all(['--act-bg', '--act-raised'].map(name => token(page, name)));
+    for (const tier of ['asking', 'turn', 'finished'] as const) {
+      for (const outcome of ['good', 'neutral', 'bad'] as const) {
+        const where = `${theme} ${tier} ${outcome}`;
+        await apply(page, [{ type: 'attention.set', id: 'brief', source: 'frame', reason: reasons[tier], note: where, outcome }]);
+        await expect(card, where).toHaveAttribute('data-tier', tier);
+        await expect(card.locator('.attention-indicator .tier-mark'), where).toHaveAttribute('data-outcome', outcome);
+        const expected = await token(page, outcome === 'good' ? '--act-outcome-good' : outcome === 'bad' ? '--act-outcome-bad' : neutral[tier]);
+        expect(await frame(card), where).toBe(expected);
+        expect(await card.locator('.attention-indicator .tier-mark').evaluate(element => getComputedStyle(element).color), `${where} mark`).toBe(expected);
+        expect(await thickFrame(card), `${where} width`).toBe(tier === 'asking' || outcome === 'good');
+        await card.hover();
+        expect(await frame(card), `${where} hovered`).toBe(expected);
+        await page.mouse.move(5, 400);
+        if (outcome !== 'neutral') for (const [against, colour] of [['card', face], ['map', ground]]) measured[`${where} against the ${against}`] = await ratio(page, expected, colour);
+        await apply(page, [{ type: 'attention.set', id: 'brief', source: 'frame', reason: null }]);
+      }
+    }
+  }
+  for (const [where, ratio] of Object.entries(measured)) expect(ratio, where).toBeGreaterThanOrEqual(3);
+  // Seen, the item leaves Needs me and its card wears its plain edge again.
+  await page.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
+  await apply(page, [{ type: 'attention.set', id: 'brief', source: 'frame', reason: 'finished', note: 'Seen already', eventId: 'seen-1', seen: true }]);
+  await expect(card).not.toHaveAttribute('data-tier', /.+/);
+  expect(await frame(card)).toBe(plain);
+});
+
+test('a far-zoom icon wears its tier frame as a ring in the outcome colour, Finished included', async ({ visual: { page } }) => {
+  const card = page.locator('article.map-card[data-item-id="brief"]');
+  await apply(page, [{ type: 'node.attach', id: 'brief', projectId: null }]);
+  await page.getByRole('slider', { name: 'Map zoom' }).fill('0.45');
+  await expect(card).toHaveClass(/compact/);
+  await expect(card).not.toHaveAttribute('data-takeover', /.+/);
+  const zoom = Number(await card.evaluate(element => getComputedStyle(element).getPropertyValue('--map-zoom')));
+  for (const theme of ['dark', 'light']) {
+    await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
+    for (const [reason, outcome, tone, width] of [['finished', 'good', '--act-outcome-good', 2], ['review', 'bad', '--act-outcome-bad', 1], ['input', 'bad', '--act-outcome-bad', 2], ['finished', 'neutral', '--act-attention-finished', 1]] as const) {
+      const where = `${theme} ${reason} ${outcome}`;
+      await apply(page, [{ type: 'attention.set', id: 'brief', source: 'frame', reason, note: reason, outcome }]);
+      await expect(card.locator('.attention-indicator .tier-mark'), where).toHaveAttribute('data-outcome', outcome);
+      const shadow = await ring(card);
+      expect(shadow, where).toContain(await token(page, tone));
+      expect(Number(shadow.match(/([\d.]+)px inset/)![1]), `${where} width`).toBeCloseTo(width / zoom, 1);
+      await apply(page, [{ type: 'attention.set', id: 'brief', source: 'frame', reason: null }]);
+    }
+  }
+});
+
+test('in the Undermap a far-zoom icon wears its tier ring over the Undermap drop and wash', async ({ visual: { page } }) => {
+  const card = page.locator('article.map-card[data-item-id="brief"]');
+  // Without dashboards the far Undermap shows icons rather than plates.
+  await page.evaluate(async () => { const saved = await window.craftingTable.settingsRead(); await window.craftingTable.settingsWrite({ expectedRevision: saved.revision, value: { ...saved.value, mapDashboards: { ...saved.value.mapDashboards, enabled: false } } }); });
+  await apply(page, [{ type: 'node.below', id: 'brief' }]);
+  await page.getByRole('button', { name: 'Go to Undermap', exact: true }).click();
+  await expect(page.locator('.map-area')).toHaveAttribute('data-layer', 'below');
+  await expect(card).toBeVisible();
+  await page.getByRole('slider', { name: 'Map zoom' }).fill('0.45');
+  await expect(card).toHaveClass(/compact/);
+  await expect(card).not.toHaveAttribute('data-takeover', /.+/);
+  const zoom = Number(await card.evaluate(element => getComputedStyle(element).getPropertyValue('--map-zoom')));
+  for (const theme of ['dark', 'light']) {
+    await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
+    const [drop, wash] = await Promise.all(['--act-undermap-card-drop', '--act-undermap-card-wash'].map(name => token(page, name)));
+    for (const [reason, outcome, tone, width] of [['finished', 'good', '--act-outcome-good', 2], ['input', 'bad', '--act-outcome-bad', 2], ['finished', 'neutral', '--act-attention-finished', 1]] as const) {
+      const where = `${theme} ${reason} ${outcome}`;
+      await apply(page, [{ type: 'attention.set', id: 'brief', source: 'frame', reason, note: reason, outcome }]);
+      await expect(card.locator('.attention-indicator .tier-mark'), where).toHaveAttribute('data-outcome', outcome);
+      const shadow = await ring(card);
+      for (const colour of [await token(page, tone), drop, wash]) expect(shadow, where).toContain(colour);
+      expect(Number(shadow.match(/([\d.]+)px inset/)![1]), `${where} width`).toBeCloseTo(width / zoom, 1);
+      await apply(page, [{ type: 'attention.set', id: 'brief', source: 'frame', reason: null }]);
+    }
+    // A session lost to a restart keeps its grey ring over the drop and wash too.
+    await apply(page, [{ type: 'node.update', id: 'brief', activity: 'unknown', pose: 'ended' }]);
+    await expect(card, `${theme} lost`).toHaveAttribute('data-session-lost', 'true');
+    for (const colour of [await token(page, '--act-session-lost-edge'), drop, wash]) expect(await ring(card), `${theme} lost`).toContain(colour);
+    await apply(page, [{ type: 'node.update', id: 'brief', activity: 'idle', pose: 'none' }]);
+  }
+});
+
+test('a note in Needs me keeps its frame in the outcome colour on light and dark paper, readable against its keyline and the map in both themes', async ({ visual: { page } }) => {
+  await apply(page, [
+    { type: 'item.add', id: 'light-note', resourceId: 'light-note-resource', pluginId: 'workspace.note', data: { text: 'Light note', paper: 'mint' }, projectId: 'billing', position: { x: 1000, y: 600 } },
+    { type: 'item.add', id: 'dark-note', resourceId: 'dark-note-resource', pluginId: 'workspace.note', data: { text: 'Dark note', paper: '#3366cc' }, projectId: 'billing', position: { x: 1240, y: 600 } },
+  ]);
+  const notes = { light: page.locator('article.map-card[data-item-id="light-note"]'), dark: page.locator('article.map-card[data-item-id="dark-note"]') };
+  const keyline = (locator: ReturnType<Page['locator']>) => locator.evaluate(element => getComputedStyle(element, '::before').backgroundColor);
+  const measured: Record<string, number> = {};
+  for (const theme of ['dark', 'light']) {
+    await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
+    await expect(notes.light).not.toHaveAttribute('data-paper-tone', 'dark');
+    await expect(notes.dark).toHaveAttribute('data-paper-tone', 'dark');
+    const ground = await token(page, '--act-bg');
+    for (const [paper, note] of Object.entries(notes)) {
+      for (const [reason, outcome, tone] of [['finished', 'good', '--act-outcome-good'], ['review', 'bad', '--act-outcome-bad'], ['input', 'bad', '--act-outcome-bad'], ['review', 'neutral', '--act-attention'], ['finished', 'neutral', '--act-attention-finished']] as const) {
+        const id = (await note.getAttribute('data-item-id'))!, where = `${theme} ${paper} paper ${reason} ${outcome}`;
+        await apply(page, [{ type: 'attention.set', id, source: 'frame', reason, note: where, outcome }]);
+        await expect(note.locator('.attention-indicator .tier-mark'), where).toHaveAttribute('data-outcome', outcome);
+        const expected = await token(page, tone);
+        expect(await frame(note), `${where} at rest`).toBe(expected);
+        expect(await thickFrame(note), `${where} width`).toBe(reason === 'input' || outcome === 'good');
+        const inside = await keyline(note);
+        expect(inside, `${where} keyline`).toBe(await token(page, '--act-needs-me-keyline'));
+        measured[`${where} against its keyline`] = await ratio(page, expected, inside);
+        measured[`${where} against the map`] = await ratio(page, expected, ground);
+        await note.hover();
+        expect(await frame(note), `${where} hovered`).toBe(expected);
+        expect(await keyline(note), `${where} hovered keyline`).toBe(inside);
+        await page.mouse.move(5, 400);
+        await apply(page, [{ type: 'attention.set', id, source: 'frame', reason: null }]);
+      }
+    }
+  }
+  for (const [where, value] of Object.entries(measured)) expect(value, where).toBeGreaterThanOrEqual(3);
+});
 test('attention raised already seen is not a Needs me row; it is listed under Earlier', async ({ visual: { page } }) => {
   await apply(page, [{ type: 'attention.set', id: 'brief', source: 'completion', reason: 'finished', note: 'Review ready', eventId: 'run-1', seen: true }]);
   await page.getByRole('button', { name: 'Needs me: 2', exact: true }).click();
@@ -335,13 +468,6 @@ test.describe('beside the sheet', () => {
   });
 });
 
-/** WCAG contrast between two computed colours. */
-const ratio = (page: Page, foreground: string, background: string) => page.evaluate(([foreground, background]) => {
-  const rgb = (value: string) => { const channels = (value.match(/[\d.]+/g) ?? []).map(Number); return value.startsWith('color(') ? channels.slice(0, 3).map(channel => channel * 255) : channels.slice(0, 3); };
-  const luminance = (channels: number[]) => { const [r, g, b] = channels.map(value => { const c = value / 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
-  const [a, b] = [luminance(rgb(foreground)), luminance(rgb(background))].sort((x, y) => y - x);
-  return Math.round((a + 0.05) / (b + 0.05) * 100) / 100;
-}, [foreground, background]);
 const style = (locator: ReturnType<Page['locator']>) => locator.evaluate(element => { const computed = getComputedStyle(element); return { color: computed.color, background: computed.backgroundColor, edge: computed.borderTopColor }; });
 /** The first opaque background behind an element. */
 const behind = (locator: ReturnType<Page['locator']>) => locator.evaluate(element => {

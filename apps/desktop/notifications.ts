@@ -1,6 +1,6 @@
 import * as z from 'zod/v4';
 import { splitAttention } from '../../src/graph/mute.ts';
-import { attentionTierInfo, countsAsNeedsMe } from '../../src/graph/attention.ts';
+import { attentionTierInfo, countsAsNeedsMe, isAgentRequestSource } from '../../src/graph/attention.ts';
 import type { AttentionTier } from '../../src/graph/attention.ts';
 import type { WorkspaceSnapshot } from '../../packages/workspace-service/protocol.ts';
 import type { AppSettings } from '../../packages/core/settings.ts';
@@ -72,7 +72,7 @@ export class DesktopNotifications {
     if (this.previous && next.cursor < this.previous.cursor) return;
     const before = this.previous; this.previous = next;
     if (!before) for (const node of next.state.nodes) this.remember(`attention:${node.resourceId ?? node.id}:${node.attentionVersion ?? 0}`);
-    const previousVersions = new Map<string, number>();
+    const previousVersions = new Map<string, number>(), previousNodes = new Map((before?.state.nodes ?? []).map(node => [node.id, node]));
     for (const node of before?.state.nodes ?? []) {
       const identity = node.resourceId ?? node.id;
       previousVersions.set(identity, Math.max(previousVersions.get(identity) ?? 0, node.attentionVersion ?? 0));
@@ -93,8 +93,19 @@ export class DesktopNotifications {
       if (!this.allowed() || !wanted || this.quiet(item)) continue;
       const old = this.active.get(item.identity); if (old) this.delivery.close(old);
       this.active.set(item.identity, key);
-      // An agent's banner quotes the line it ended its turn on, as its Needs me row does.
-      this.delivery.show({ key, title: `${attentionTierInfo[item.tier].name} · ${item.node.title}`.slice(0, 250), body: item.aliases.map(alias => saidLast.get(alias.id)).find(Boolean) ?? item.details.join(' · '), nodeId: item.node.id });
+      // A request an agent raised for this alert is its own words for the person; otherwise an agent's banner quotes the line it ended its
+      // turn on, as its Needs me row does, and anything else its reasons, what raised this alert first.
+      const raised = item.aliases.flatMap(alias => Object.entries(alias.attentionSources ?? {}).flatMap(([source, reason]) => {
+        const was = previousNodes.get(alias.id), note = alias.attentionNotes?.[source];
+        const changed = !was || was.attentionSources?.[source] !== reason || was.attentionEvents?.[source] !== alias.attentionEvents?.[source] || was.attentionNotes?.[source] !== note;
+        return changed ? [{ alias, source, reason, note }] : [];
+      }));
+      const requests = raised.filter(({ source }) => isAgentRequestSource(source)), requested = requests.map(request => request.note).find(Boolean);
+      const news = raised.flatMap(({ note }) => note && item.details.includes(note) ? [note] : []);
+      const details = [...new Set([...news, ...item.details])].join(' · ');
+      const notice = { key, title: `${attentionTierInfo[item.tier].name} · ${item.node.title}`.slice(0, 250), body: requested ?? item.aliases.map(alias => saidLast.get(alias.id)).find(Boolean) ?? details, nodeId: item.node.id };
+      const soundAsked = this.preferences?.agentRequestSound && requests.some(({ alias, reason }) => reason === 'error' && alias.attentionSoundVersion === (alias.attentionVersion ?? 0));
+      if (soundAsked) this.delivery.show(notice, false); else this.delivery.show(notice);
     }
     this.settleResumed(next);
   }

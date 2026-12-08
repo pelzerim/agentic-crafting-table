@@ -422,6 +422,9 @@ function phase(record: AutoDeployRecord, rollout: RolloutFacts, now: number): Au
   return { kind: 'done' };
 }
 
+/** Whether auto deploy is done with this rollout: its run completed with success, each of its checks passed and no gate remains. */
+export const rolloutDone = (record: AutoDeployRecord, rollout: RolloutFacts, now: number) => phase(record, rollout, now).kind === 'done';
+
 const STEP_OF: Record<Exclude<AutoDeployDecision['kind'], 'wait' | 'halt' | 'stop' | 'done'>, AutoDeployStep> = { ready: 'marking-ready', tag: 'tagging', update: 'updating-branch', rebase: 'rebasing', 'send-findings': 'fixing-findings', merge: 'merging', fix: 'fixing-ci', validate: 'validating', approve: 'approving' };
 /** The record after a decision: the step and its detail for the status line; a halt, stop or done ends it. A stop is a person's
  * doing on GitHub, so it asks nothing of them. */

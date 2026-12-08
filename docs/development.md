@@ -63,7 +63,10 @@ it does not run shell commands or provider sessions.
 
 ```sh
 npm run check          # Typecheck, domain/MCP tests, production build
+npm test -- --domain notes,plugins   # The unit tests of chunks of tests/domains.json
+npm test -- --changed main           # The unit tests that import a file changed since main
 npm run test:desktop   # Electron UI and isolated bridge checks
+npm run test:e2e -- map              # Build, then the e2e specs of a chunk (or --changed main)
 npm run test:visual    # Compare the main views with reviewed screenshot baselines
 npm run test:runtime   # Real PTY, recovery, replay and slow-consumer tests
 npm run test:performance # Dense-map and real terminal performance gates
@@ -74,6 +77,16 @@ npm run install:local  # After quitting: verify and install into release/mac-arm
 npm run install:local -- --applications # macOS: install over /Applications/Agentic Crafting Table.app, where the Homebrew cask put it
 npm run sandbox:linux  # Linux, once per checkout: the AppArmor profile Electron's sandbox needs
 ```
+
+Which of these to run depends on the stage; the [test tiers](testing.md#test-tiers) give
+the commands and what each tier can miss:
+
+- after each fix: `npm run typecheck`, `npm test -- --changed main` and the e2e specs that
+  cover the change;
+- before a merge to main: `npm run check`, `npm run test:e2e -- --changed main` and
+  `npm run test:e2e -- map`;
+- before a release: everything above in full, with the hold property test at 300 seeds
+  (`ACT_PROPERTY_SEEDS=300 npm run check`).
 
 GitHub Actions (`.github/workflows/ci.yml`, macOS and Ubuntu) runs `check`, `test:runtime`, `package` and
 `test:package` on every push.
