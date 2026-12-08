@@ -52,7 +52,7 @@ import { SessionWake } from './session-wake.ts';
 import { managedSessionsSchema, sessionPageSchema, manageSessionSchema, inputSchema, readSessionSchema, resizeSchema, sessionIdSchema } from '../../packages/session-runtime/protocol.ts';
 import { installLifecycle } from './lifecycle.ts';
 import { createQuitQuestion } from './quit-question.ts';
-import { clearUpdateFailure, readUpdateFailure, resolveLauncher, startUpdateRestart, updateCheckout } from './update-restart.ts';
+import { clearUpdateFailure, leaveForUpdate, readUpdateFailure, resolveLauncher, startUpdateRestart, updateCheckout, updateInProgress } from './update-restart.ts';
 import { installedByHomebrew } from '../../packages/core/updates.ts';
 import type { UpdateStatus } from '../../packages/core/updates.ts';
 import { closeHidesWindow, createWindowPresence } from './window-presence.ts';
@@ -594,9 +594,13 @@ async function main() {
 
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
 if (app.requestSingleInstanceLock()) {
-  app.on('second-instance', (_event, argv = []) => {
-    const link = installLinkArgument(argv);
-    if (link) receiveInstallLink(link); else void showWindow();
-  });
-  main().catch(error => { console.error(error); app.exit(1); });
+  const update = updateInProgress(app.getPath('exe'), app.isPackaged);
+  if (update) void leaveForUpdate(update);
+  else {
+    app.on('second-instance', (_event, argv = []) => {
+      const link = installLinkArgument(argv);
+      if (link) receiveInstallLink(link); else void showWindow();
+    });
+    main().catch(error => { console.error(error); app.exit(1); });
+  }
 } else app.quit();

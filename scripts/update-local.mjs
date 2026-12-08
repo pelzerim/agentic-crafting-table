@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { UpdateRefused, planUpdate, releaseRemote } from '../packages/desktop-update/release.ts';
+import { markUpdateRunning } from '../packages/desktop-update/running.ts';
 import { installedBundle, isRunningFrom, stagedBundle } from './local-bundle.mjs';
 import { UPDATE_FAILED, UPDATE_REFUSED } from './update-restart-check.mjs';
 
@@ -35,6 +36,7 @@ try {
   if ('unchanged' in plan) { console.log(`Already at ${plan.unchanged}, the newest release on ${remote.name}. Run npm run install:local if the installed app is older.`); process.exit(0); }
   console.log(`${plan.current} → ${plan.tag} from ${remote.name} (${remote.url})${dryRun ? ' (dry run, nothing runs)' : ''}\n  git fetch --tags ${remote.name}\n  ${plan.steps.join('\n  ')}`);
   if (dryRun) process.exit(0);
+  process.on('exit', markUpdateRunning(process.cwd(), plan.tag));
   const rerun = `The checkout is on ${plan.tag}; its output is above (or in logs/update-restart.log in the app data folder after Update and restart); fix that, then run npm run update again.`;
   run('git', ['checkout', '--quiet', '--detach', plan.tag], { failure: `The checkout stays on ${plan.current}; nothing was installed.` });
   run('npm', ['ci'], { failure: `Installing dependencies failed, often a network or registry problem. ${rerun}` });
