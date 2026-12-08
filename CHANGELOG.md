@@ -5,7 +5,7 @@ their pull request and author.
 
 ## Unreleased
 
-- **Opening the app during an update no longer breaks the update**: the app says it is updating and closes again, and opens by itself when the update is done. A failed second attempt now says why. (#PR, @timohuovinen)
+- **Opening the app during an update no longer breaks the update**: the app says it is updating and closes again, and opens by itself when the update is done. A failed second attempt now says why. (#56, @timohuovinen)
 
 ## 0.31.0 — 2026-12-08
 
