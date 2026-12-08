@@ -102,7 +102,10 @@ and for an install from a checkout:
 npm run update                  # fetches tags, checks out the newest release, npm ci, package, install:local
 ```
 
-`npm run update` refuses while the app runs or the checkout has local changes. Installed plugin packs
+`npm run update` refuses while the app runs or the checkout has local changes. In a checkout install,
+Settings → General → About also offers **Update and restart**, which does the same from the app; tick
+**Back up first** under it to save and verify a [workspace backup](workspace-backups.md) before the
+update. Installed plugin packs
 are checked the same way; their notice opens Settings → Plugins with the new tag to review.
 
 ### 4. Claude Code (and Codex)

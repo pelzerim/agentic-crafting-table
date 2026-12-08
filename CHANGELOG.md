@@ -3,6 +3,10 @@
 Releases are Git tags (`vX.Y.Z`); `npm run update` moves a checkout to the newest one. Entries contributed by others name
 their pull request and author.
 
+## Unreleased
+
+- **Back up first**: Update and restart in Settings → General → About has a **Back up first** box underneath. Ticked, the updater saves and verifies a backup of the table and its session recordings before it updates, beside the app data folder, and keeps the newest three. If the backup fails, nothing is updated and About says why. (#PR, @pmallol)
+
 ## 0.31.0 — 2026-12-08
 
 ### Needs me

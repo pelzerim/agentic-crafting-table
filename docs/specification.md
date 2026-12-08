@@ -7454,7 +7454,14 @@ Cancel leaves nothing running); only after both services have drained it starts
 app relaunches. The script waits until nothing runs from the installed or staged app (2 minutes at
 most), runs `npm run update` with its usual refusals, rebuilds and installs when an earlier run left
 the checkout on the release without installing it, and succeeds only when the installed app carries
-that version; then it opens the app. A failure is written to
+that version; then it opens the app. Under the button, **Back up first** (off by default,
+remembered in the window's local storage) makes the script, once the app has quit and before
+`npm run update`, create and verify a workspace backup (`docs/workspace-backups.md`) in
+`before-update-<UTC yyyymmdd-hhmmss>` inside `<app data folder>-backups`, retrying for at most a
+minute while the services or sessions are still stopping. It then keeps the newest three
+`before-update-*` folders there, leaving any other folder alone; a failed removal is only logged.
+A backup or verification that fails stops the run before anything is updated and is reported like
+any other failure. A failure is written to
 `update-failure.json` in the app data folder; Settings → About shows it as an alert until a later check
 succeeds, which deletes the file.
 

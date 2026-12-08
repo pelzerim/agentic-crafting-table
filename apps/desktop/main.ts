@@ -194,7 +194,7 @@ async function main() {
     assertCaller(event);
     const [checkout, updateFailure] = await Promise.all([updateCheckout(app.getPath('exe'), app.isPackaged), readUpdateFailure(app.getPath('userData'))]);
     const homebrew = app.isPackaged && !checkout && installedByHomebrew(app.getPath('exe'), process.platform, existsSync);
-    return { name: 'Agentic Crafting Table', version: app.getVersion(), packaged: app.isPackaged, updateRestart: Boolean(checkout), homebrew, updateFailure };
+    return { name: 'Agentic Crafting Table', version: app.getVersion(), packaged: app.isPackaged, updateRestart: Boolean(checkout) || (Boolean(testDirectory) && process.env.ACT_TEST_UPDATE_RESTART === '1'), homebrew, updateFailure };
   });
   ipcMain.handle('app:badge', (event, input: unknown) => {
     assertCaller(event);
@@ -436,10 +436,11 @@ async function main() {
         case 'standup.status': result = await workspace.call(method); break;
         case 'updates.status': case 'updates.check': result = await workspace.call<UpdateStatus>(method); void clearUpdateFailure(app.getPath('userData'), result as UpdateStatus); break;
         case 'updates.restart': {
+          const { backup } = z.object({ backup: z.boolean().default(false) }).strict().parse(args ?? {});
           const checkout = await updateCheckout(app.getPath('exe'), app.isPackaged);
           if (!checkout || !lifecycle) throw new Error('This app was not installed from a checkout it can update.');
           const [{ app: subject }, launcher] = await Promise.all([workspace.call<UpdateStatus>('updates.status'), resolveLauncher()]);
-          lifecycle.quit(() => startUpdateRestart(checkout, app.getPath('userData'), subject.latest, launcher)); result = null; break;
+          lifecycle.quit(() => startUpdateRestart(checkout, app.getPath('userData'), subject.latest, launcher, backup)); result = null; break;
         }
         case 'attention.history': result = await workspace.call(method, z.object({ offset: z.number().int().min(0).max(99).default(0), limit: z.number().int().min(1).max(100).default(10) }).strict().parse(args ?? {})); break;
         case 'plugins.discover': result = await workspace.call(method, pluginDiscoverySchema.parse(args)); break;

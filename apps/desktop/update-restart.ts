@@ -3,7 +3,7 @@ import { execFile, spawn } from 'node:child_process';
 import { closeSync, constants, mkdirSync, openSync, writeFileSync } from 'node:fs';
 import { access, readFile, realpath, unlink } from 'node:fs/promises';
 import { userInfo } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { LAUNCHER_SCRIPT, parseLauncher } from '../../packages/desktop-update/release.ts';
 import { defaultShell, findExecutable, profileScriptArgs, sessionPath } from '../../packages/platform/shell.ts';
 import { bundleLayout } from '../../packages/core/bundle-layout.ts';
@@ -21,6 +21,8 @@ export async function updateCheckout(executable: string, packaged: boolean): Pro
 }
 
 export const updateFailurePath = (userData: string) => join(userData, 'update-failure.json');
+/** Where Update and restart saves a backup when asked to: beside the app data folder, since a backup may not sit inside the profile it copies. */
+export const updateBackupsPath = (userData: string) => join(dirname(userData), `${basename(userData)}-backups`);
 export async function readUpdateFailure(userData: string): Promise<UpdateFailure | undefined> {
   try { return updateFailureSchema.parse(JSON.parse(await readFile(updateFailurePath(userData), 'utf8'))); } catch { return undefined; }
 }
@@ -47,7 +49,7 @@ export async function resolveLauncher(): Promise<{ node: string; path: string }>
 }
 
 /** Starts `scripts/update-restart.mjs` from the checkout once the app has drained; if it cannot start, notes why and relaunches the app. */
-export async function startUpdateRestart(checkout: string, userData: string, tag: string | undefined, launcher: { node: string; path: string }) {
+export async function startUpdateRestart(checkout: string, userData: string, tag: string | undefined, launcher: { node: string; path: string }, backup = false) {
   const logs = join(userData, 'logs'), failure = updateFailurePath(userData);
   const failed = (error: Error) => {
     try { writeFileSync(failure, JSON.stringify({ at: Date.now(), ...(tag && { tag }), message: `The updater could not start: ${error.message}` })); } catch {}
@@ -56,7 +58,7 @@ export async function startUpdateRestart(checkout: string, userData: string, tag
   try {
     mkdirSync(logs, { recursive: true });
     const log = openSync(join(logs, 'update-restart.log'), 'a');
-    const child = spawn(launcher.node, ['scripts/update-restart.mjs', '--failure', failure, ...(tag ? ['--tag', tag] : [])],
+    const child = spawn(launcher.node, ['scripts/update-restart.mjs', '--failure', failure, ...(tag ? ['--tag', tag] : []), ...(backup ? ['--backup', updateBackupsPath(userData), '--profile', userData] : [])],
       { cwd: checkout, detached: true, stdio: ['ignore', log, log, 'ipc'], env: { ...process.env, PATH: launcher.path } });
     closeSync(log);
     // `spawn` only proves node started; the helper says ready once its own modules have loaded.

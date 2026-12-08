@@ -175,6 +175,10 @@
 .settings-editor .settings-choices label{display:flex;flex-direction:row;align-items:center;gap:8px;min-height:28px;font-size:var(--act-fs-body);color:var(--act-ink)}
 .settings-editor .settings-content .settings-choice-order button{width:26px;height:26px;padding:0;justify-content:center}
 
+/* Update and restart with its Back up first box underneath */
+.settings-editor .settings-update-action{display:flex;flex-direction:column;align-items:flex-end;gap:6px}
+.settings-editor .settings-update-action label{display:flex;flex-direction:row;align-items:center;gap:6px;font-size:var(--act-fs-meta);color:var(--act-ink-soft);white-space:nowrap}
+
 /* right-click menu order */
 .settings-editor .menu-order-list{display:flex;flex-direction:column;overflow-anchor:none}
 .settings-editor .menu-order-list[data-dragging]{cursor:grabbing;user-select:none}

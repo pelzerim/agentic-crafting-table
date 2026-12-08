@@ -78,6 +78,9 @@ const percent = (value: number) => `${Math.round(value * 100)}%`, pixels = (valu
 
 /** The page Settings last showed; reopening returns there until the app restarts. */
 let lastSection = 'Connections';
+/** Back up first under Update and restart: off until the person ticks it, then remembered on this computer. */
+const BACKUP_BEFORE_UPDATE_KEY = 'act.settings.backupBeforeUpdate';
+const readBackupBeforeUpdate = () => { try { return localStorage.getItem(BACKUP_BEFORE_UPDATE_KEY) === '1'; } catch { return false; } };
 
 /** What each terminal-only agent CLI lacks next to Claude and Codex (AGENT-01b). */
 const AGENT_PROVIDER_LIMITS: Record<string, string[]> = {
@@ -106,7 +109,9 @@ export function Settings({ startGuide, close, providers, plugins, openArchive, c
   const [restartError, setRestartError] = useState<string>();
   const install = { app: updates?.app, checkout: Boolean(appInfo?.updateRestart), packaged: Boolean(appInfo?.packaged), homebrew: Boolean(appInfo?.homebrew) };
   const updateRow = appUpdateRow({ ...install, failure: restartError ? { at: Infinity, message: restartError } : appInfo?.updateFailure });
-  const updateAndRestart = () => { setRestartError(undefined); window.craftingTable.updatesRestart().catch(error => setRestartError(error.message)); };
+  const [backupBeforeUpdate, setBackupBeforeUpdate] = useState(readBackupBeforeUpdate);
+  const changeBackupBeforeUpdate = (on: boolean) => { setBackupBeforeUpdate(on); try { localStorage.setItem(BACKUP_BEFORE_UPDATE_KEY, on ? '1' : '0'); } catch { /* the choice lasts for this window */ } };
+  const updateAndRestart = () => { setRestartError(undefined); window.craftingTable.updatesRestart({ backup: backupBeforeUpdate }).catch(error => setRestartError(error.message)); };
   useEffect(() => { let mounted = true; window.craftingTable.appInfo().then(info => { if (mounted) setAppInfo(info); }).catch(error => { if (mounted) setInfoError(String(error)); }); return () => { mounted = false; }; }, []);
   const sections = ['Connections', 'Items', 'Agents', 'Secrets', 'Remote boxes', 'Map', 'Notifications', 'AI features', 'General', ...adventSettingsPages(), 'Plugins', 'Data & diagnostics'] as const;
   const [section, setSection] = useState<string>(() => installRequest ? 'Plugins' : initialSessionView ? 'Data & diagnostics' : initialSection
@@ -515,7 +520,11 @@ export function Settings({ startGuide, close, providers, plugins, openArchive, c
         <SettingsSection label="About">
           <SettingRow label="Version" description={appUpdateDescription(install)}
             meta={updateRow.failure ? <span className="settings-update-status" role="alert">Update{updateRow.failure.tag ? ` to ${updateRow.failure.tag}` : ''} failed: {updateRow.failure.message}</span> : <span className="settings-update-status" role="status">{updateStatusText(appInfo, updates)}</span>}>
-            {updateRow.action === 'restart' ? <Button size="sm" onClick={updateAndRestart}>Update and restart</Button>
+            {updateRow.action === 'restart' ? <div className="settings-update-action">
+                <Button size="sm" onClick={updateAndRestart}>Update and restart</Button>
+                <label title="Saves and verifies a copy of the table and its session recordings before updating, in the agent-crafting-table-backups folder beside the app data. The newest three are kept. If the backup fails, nothing is updated.">
+                  <input type="checkbox" checked={backupBeforeUpdate} onChange={event => changeBackupBeforeUpdate(event.target.checked)} />Back up first</label>
+              </div>
               : updateRow.action === 'download' ? <Button size="sm" onClick={() => { void window.craftingTable.openUrl(appReleaseUrl(updates!.app.latest!)).catch(() => {}); }}>Download</Button>
               : <Button size="sm" onClick={checkUpdates} disabled={checkingUpdates || Boolean(updates?.checking)} aria-busy={checkingUpdates || Boolean(updates?.checking)}>Check now</Button>}
           </SettingRow>

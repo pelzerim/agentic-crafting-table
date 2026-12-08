@@ -27,6 +27,15 @@ The final command prepares `profile/` and writes `READY.json` on success. It doe
 jobs. An existing destination is never overwritten. Keep the original workspace
 and backup until recovery has been checked.
 
+## Before an update
+
+In an install from a checkout, Settings → General → About → **Update and restart** has a
+**Back up first** box underneath (off until ticked, then remembered on this computer). With it
+ticked, the updater runs `create` and `verify` after the app has quit and before `npm run update`,
+into `agent-crafting-table-backups/before-update-<UTC time>` beside the app data folder. It keeps
+the newest three `before-update-*` folders there and never touches other folders. If the backup or
+its verification fails, nothing is updated and Settings shows why.
+
 ## What is preserved
 
 - Graph, resource IDs, connections, to-dos, layout, camera, settings, command
