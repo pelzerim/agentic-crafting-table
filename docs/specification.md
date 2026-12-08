@@ -7457,6 +7457,10 @@ the checkout on the release without installing it, and succeeds only when the in
 that version; then it opens the app. A failure is written to
 `update-failure.json` in the app data folder; Settings → About shows it as an alert until a later check
 succeeds, which deletes the file.
+While an update runs, from either entry, it keeps `release/update-running.json` in the checkout. An app
+opened from that checkout in the meantime says it is updating and quits after a few seconds, and the
+installer waits up to 15 seconds for running processes to leave before it refuses. A mark whose process
+has ended, or older than 30 minutes, is ignored.
 
 **QUALITY-01:** The same validation controls UI, MCP and provider-originated writes.
 Persist before announcing success. No duplicated processes/comments on uncertain
