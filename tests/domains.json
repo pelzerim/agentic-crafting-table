@@ -50,7 +50,7 @@
         "apps/desktop/renderer/{attention-*,use-attention*,offscreen-attention*,rail-*,reminder*,standup-*,mark-clock*,mute-cover*,completion-notice*,notification-settings*}",
         "apps/desktop/{notifications*,keep-awake*}"
       ],
-      "e2e": ["attention", "needs-me-*", "rail-*", "triage", "mute-project", "standup", "notifications", "mac-notifications", "offscreen-attention", "reminders", "blocking", "dock-badge", "note-badges"]
+      "e2e": ["attention", "needs-me-*", "rail-*", "triage", "mute-project", "standup", "notifications", "mac-notifications", "offscreen-attention", "reminders", "reminder-agents", "blocking", "dock-badge", "note-badges"]
     },
     "agents": {
       "paths": [

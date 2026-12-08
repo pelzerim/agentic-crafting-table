@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { CATCH_UP_MS, REMINDER_SEEDS, SNOOZE_MINUTES, clockTime, localDate, reminderListSchema, reminderSaveSchema, reminderSnoozeSchema, reminderSlot, reminderToday, scheduleWords } from './reminders.ts';
+import { AGENT_CATCH_UP_HOURS, AGENT_CATCH_UP_HOURS_MAX, CATCH_UP_MS, REMINDER_SEEDS, catchUpMs, SNOOZE_MINUTES, clockTime, localDate, reminderListSchema, reminderSaveSchema, reminderSnoozeSchema, reminderSlot, reminderToday, scheduleWords } from './reminders.ts';
 import type { Reminder, ReminderDay } from './reminders.ts';
 
 // 7 October 2026 is a Wednesday; every time below is machine-local.
@@ -63,4 +63,25 @@ test('inputs are bounded: labels, rules, days, times and snooze lengths', () => 
 
 test('first run seeds no reminders', () => {
   assert.deepEqual(REMINDER_SEEDS, []);
+});
+
+const standup: Reminder = { id: 'standup', label: 'Standup prep', enabled: true, rules: [{ days: ['mon', 'tue', 'wed', 'thu', 'fri'], time: '08:30' }],
+  action: { kind: 'agent', provider: 'claude', model: 'opus', cwd: '/Users/example/notes', prompt: 'Prepare my standup notes.', catchUpHours: 2 } };
+
+test('a reminder may start an agent: provider, model, full-path folder, prompt, optional project and catch-up hours', () => {
+  const { catchUpHours: _, ...withoutHours } = standup.action!;
+  assert.equal(reminderListSchema.parse([{ ...standup, action: withoutHours }])[0].action!.catchUpHours, AGENT_CATCH_UP_HOURS, 'catch-up defaults to two hours');
+  assert.equal(reminderListSchema.parse([{ ...standup, action: { ...standup.action, prompt: '  Go.  ', projectId: 'project-1' } }])[0].action!.prompt, 'Go.');
+  for (const action of [{ ...standup.action, cwd: 'notes' }, { ...standup.action, prompt: '   ' }, { ...standup.action, catchUpHours: AGENT_CATCH_UP_HOURS_MAX + 1 },
+    { ...standup.action, model: '' }, { ...standup.action, provider: 'Claude Code' }, { ...standup.action, runsOn: 'box' }])
+    assert.equal(reminderListSchema.safeParse([{ ...standup, action }]).success, false, JSON.stringify(action));
+  assert.deepEqual(reminderListSchema.parse([stretch]), [stretch], 'a plain reminder carries no action');
+});
+
+test("an agent reminder's slot stays runnable for its own catch-up hours", () => {
+  const at830 = new Date(2026, 9, 7, 8, 30).getTime();
+  assert.equal(catchUpMs(stretch), CATCH_UP_MS);
+  assert.equal(catchUpMs(standup), 2 * 3_600_000);
+  assert.equal(reminderToday(standup, at830 + 100 * 60_000).state, 'due', 'later than a notice, inside two hours');
+  assert.equal(reminderToday(standup, at830 + 2 * 3_600_000).state, 'missed');
 });

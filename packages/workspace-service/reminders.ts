@@ -1,9 +1,19 @@
+import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { CATCH_UP_MS, REMINDER_DAYS_KEPT, REMINDER_TICK_MS, changeReminder, localDate, reminderChangeSchema, reminderListSchema, reminderSlot, reminderToday } from '../core/reminders.ts';
-import type { ReminderDay, ReminderDue, RemindersSnapshot } from '../core/reminders.ts';
+import { REMINDER_DAYS_KEPT, REMINDER_TICK_MS, catchUpMs, changeReminder, localDate, reminderChangeSchema, reminderListSchema, reminderSlot, reminderToday } from '../core/reminders.ts';
+import type { Reminder, ReminderDay, ReminderDue, ReminderRun, RemindersSnapshot } from '../core/reminders.ts';
 import type { SqliteStore } from './sqlite-store.ts';
 
-export interface ReminderClockOptions { now?: () => number; schedule?: (tick: () => void, ms: number) => () => void; changed?: () => unknown }
+/** One run of a reminder that starts an agent: the slot it is for and the session its last run started, to sit beside. */
+export interface ReminderLaunch { reminder: Reminder; slotAt: number; lastNodeId?: string }
+export interface ReminderClockOptions {
+  now?: () => number; schedule?: (tick: () => void, ms: number) => () => void; changed?: () => unknown;
+  /** Starts the session of an agent reminder and answers its node id (MAP-REMINDERS-AGENT). */
+  launch?: (launch: ReminderLaunch) => Promise<string>;
+  /** Whether the session a run started still works, so the next slot waits for it. */
+  running?: (nodeId: string) => Promise<boolean>;
+}
+const DETAIL_MAX = 300;
 const interval = (tick: () => void, ms: number) => { const timer = setInterval(tick, ms); return () => clearInterval(timer); };
 
 /** The reminders clock (MAP-REMINDERS). Day rows make firing idempotent per reminder and local
@@ -13,16 +23,20 @@ export class Reminders extends EventEmitter<{ due: [ReminderDue] }> {
   private now: () => number;
   private schedule: (tick: () => void, ms: number) => () => void;
   private changed: () => unknown;
+  private launch?: ReminderClockOptions['launch'];
+  private running: (nodeId: string) => Promise<boolean>;
+  private launches = new Set<Promise<void>>();
   private cancel?: () => void;
   private closed = false;
   private date?: string;
   private revision = 0;
   constructor(store: SqliteStore, options: ReminderClockOptions = {}) {
     super(); this.store = store; this.now = options.now ?? Date.now; this.schedule = options.schedule ?? interval; this.changed = options.changed ?? (() => {});
+    this.launch = options.launch; this.running = options.running ?? (async () => false);
   }
   snapshot(): RemindersSnapshot {
     const now = this.now(), list = this.store.reminders(), days = new Map(this.store.reminderDays(localDate(now)).map(day => [day.reminderId, day]));
-    return { list, today: list.map(reminder => reminderToday(reminder, now, days.get(reminder.id))), revision: this.revision };
+    return { list, today: list.map(reminder => reminderToday(reminder, now, days.get(reminder.id))), revision: this.revision, runs: this.store.reminderRuns() };
   }
   /** Saves the whole list. A reminder new, re-enabled or re-timed after its time today is missed, never fired late. */
   save(input: unknown) {
@@ -76,7 +90,13 @@ export class Reminders extends EventEmitter<{ due: [ReminderDue] }> {
       let next: ReminderDay | undefined;
       if (!day) {
         if (now < slot.dueAt) continue;
-        if (now - slot.dueAt >= CATCH_UP_MS) { this.store.writeReminderDay({ reminderId: reminder.id, date, dueAt: slot.dueAt }); changed = true; continue; }
+        if (now - slot.dueAt >= catchUpMs(reminder)) {
+          this.store.writeReminderDay({ reminderId: reminder.id, date, dueAt: slot.dueAt }); changed = true;
+          if (reminder.action) this.record(reminder.id, slot.dueAt, 'missed');
+          continue;
+        }
+        // An agent reminder is done once its run starts: the session on the map is what asks for attention, not a notice.
+        if (reminder.action) { this.store.writeReminderDay({ reminderId: reminder.id, date, dueAt: slot.dueAt, firedAt: now, doneAt: now }); changed = true; this.run(reminder, slot.dueAt); continue; }
         next = { reminderId: reminder.id, date, dueAt: slot.dueAt, firedAt: now };
       } else if (day.firedAt !== undefined && day.doneAt === undefined && day.snoozedUntil !== undefined && now >= day.snoozedUntil) next = { ...day, firedAt: now, snoozedUntil: undefined };
       if (!next) continue;
@@ -88,6 +108,27 @@ export class Reminders extends EventEmitter<{ due: [ReminderDue] }> {
     void Promise.resolve(this.changed()).catch(() => {});
     return fired;
   }
+  /** Starts the run of one slot in the background and records how it went. */
+  private run(reminder: Reminder, slotAt: number) {
+    const pending = (async () => {
+      const last = this.store.reminderRuns().find(run => run.reminderId === reminder.id && run.outcome === 'started' && run.nodeId);
+      if (last?.nodeId && await this.running(last.nodeId).catch(() => false)) { this.record(reminder.id, slotAt, 'skipped', last.nodeId, 'The last run is still working.'); return; }
+      try {
+        if (!this.launch) throw new Error('Agents are not available in this workspace.');
+        this.record(reminder.id, slotAt, 'started', await this.launch({ reminder, slotAt, ...(last?.nodeId ? { lastNodeId: last.nodeId } : {}) }));
+      } catch (error) { this.record(reminder.id, slotAt, 'failed', undefined, String((error as Error)?.message ?? error)); }
+    })().catch(() => { /* A closing store; the day row keeps the slot from running twice. */ }).finally(() => {
+      this.launches.delete(pending);
+      this.revision++; void Promise.resolve(this.changed()).catch(() => {});
+    });
+    this.launches.add(pending);
+  }
+  private record(reminderId: string, slotAt: number, outcome: ReminderRun['outcome'], nodeId?: string, detail?: string) {
+    const text = detail?.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, DETAIL_MAX);
+    this.store.writeReminderRun({ id: randomUUID(), reminderId, slotAt, at: this.now(), outcome, ...(nodeId ? { nodeId } : {}), ...(text ? { detail: text } : {}) });
+  }
+  /** Resolves once every run started so far is recorded. */
+  async settled() { while (this.launches.size) await Promise.all([...this.launches]); }
   start() {
     if (this.closed || this.cancel) return;
     this.cancel = this.schedule(() => this.safeTick(), REMINDER_TICK_MS);
@@ -95,5 +136,5 @@ export class Reminders extends EventEmitter<{ due: [ReminderDue] }> {
   }
   private safeTick() { try { this.tick(); } catch { /* A closing store; the next tick tries again. */ } }
   async pause() { this.cancel?.(); this.cancel = undefined; }
-  async close() { this.closed = true; await this.pause(); }
+  async close() { this.closed = true; await this.pause(); await this.settled(); }
 }

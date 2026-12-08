@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { WEEKDAYS, scheduleWords } from '../../../packages/core/reminders.ts';
-import type { Reminder, ReminderDue, RemindersSnapshot, Weekday } from '../../../packages/core/reminders.ts';
+import { AGENT_CATCH_UP_HOURS_MAX, REMINDER_PROMPT_MAX, WEEKDAYS, scheduleWords } from '../../../packages/core/reminders.ts';
+import type { Reminder, ReminderAgent, ReminderDue, ReminderRun, RemindersSnapshot, Weekday } from '../../../packages/core/reminders.ts';
+import { agentSession } from '../../../src/resource-plugins/items/agent-session/definition.ts';
+import { SelectField } from './inline-editor.tsx';
+import { DirectoryField, useDirectoryChoices } from './ui/directory-field.tsx';
 import { RailPanel, SHEET_ORIGIN } from './rail-panel.tsx';
 import type { PanelSize } from './rail-panel.tsx';
 import { useRailTool } from './rail-state.ts';
@@ -10,10 +13,44 @@ import { ItemIcon } from './icons.tsx';
 import { Button } from './ui/button.tsx';
 import { PixelGlyph } from './ui/pixel-glyph.tsx';
 import { useAdventReminderArt } from './advent/advent-gifts.tsx';
-import { WEEKDAY_DAYS, addRule, draftProblem, newReminderDraft, noticeReminders, railReminders, reminderStateWords, removeRule, setRuleDays, toggleRuleDay } from './reminder-view.ts';
+import { WEEKDAY_DAYS, addRule, agentStateWords, draftProblem, newAgentAction, newReminderDraft, reminderRunWords, noticeReminders, railReminders, reminderStateWords, removeRule, setRuleDays, toggleRuleDay } from './reminder-view.ts';
 
 const DAY_WORDS: Record<Weekday, string> = { mon: 'Mon', tue: 'Tue', wed: 'Wed', thu: 'Thu', fri: 'Fri', sat: 'Sat', sun: 'Sun' };
 type Editing = { draft: Reminder; added: boolean };
+/** A project an agent reminder can start its session in. */
+export interface ReminderProject { id: string; title: string; workingDirectory?: string }
+const AGENT_FIELDS = agentSession.creation!.fields!;
+const RUNS_SHOWN = 5;
+
+/** What an agent reminder starts (MAP-REMINDERS-AGENT): the start form's agent and model, a project, a folder and a prompt. */
+function AgentFields({ action, projects, change }: { action: ReminderAgent; projects: readonly ReminderProject[]; change(patch: Partial<ReminderAgent>): void }) {
+  const directories = useDirectoryChoices(), project = projects.find(project => project.id === action.projectId);
+  const values = { provider: action.provider, model: action.model };
+  return <div className="reminders-agent" role="group" aria-label="Agent to start">
+    <label className="reminders-field"><span>Agent</span><SelectField pluginId="agent.session" name="provider" field={AGENT_FIELDS.provider} values={values} change={(_, provider) => change({ provider })} /></label>
+    <label className="reminders-field"><span>Model</span><SelectField pluginId="agent.session" name="model" field={AGENT_FIELDS.model} values={values} change={(_, model) => change({ model })} /></label>
+    <label className="reminders-field"><span>Project</span><select aria-label="Project" value={action.projectId ?? ''} onChange={event => { const next = projects.find(project => project.id === event.target.value); change({ projectId: next?.id, ...(!action.cwd && next?.workingDirectory ? { cwd: next.workingDirectory } : {}) }); }}>
+      <option value="">No project</option>{projects.map(project => <option key={project.id} value={project.id}>{project.title}</option>)}
+    </select></label>
+    <div className="reminders-field"><span aria-hidden="true">Working folder</span><DirectoryField label="Working folder" value={action.cwd} change={cwd => change({ cwd })} choices={directories} project={project?.workingDirectory} required /></div>
+    <label className="reminders-field reminders-prompt"><span>Prompt</span><textarea aria-label="Prompt" rows={4} maxLength={REMINDER_PROMPT_MAX} placeholder="What should the agent do at this time?" value={action.prompt} onChange={event => change({ prompt: event.target.value })} /></label>
+    <label className="reminders-field reminders-catch-up"><span>If ACT was closed, run up to</span><input type="number" aria-label="Catch-up hours" min={0} max={AGENT_CATCH_UP_HOURS_MAX} step={1} value={action.catchUpHours}
+      onChange={event => change({ catchUpHours: Math.max(0, Math.min(AGENT_CATCH_UP_HOURS_MAX, Math.round(Number(event.target.value) || 0))) })} /><span>h late</span></label>
+  </div>;
+}
+
+/** The newest runs of an agent reminder; a started one opens its session. */
+function RunHistory({ reminder, runs, now, onOpen }: { reminder: Reminder; runs: readonly ReminderRun[]; now: number; onOpen(nodeId: string): void }) {
+  const [all, setAll] = useState(false), own = runs.filter(run => run.reminderId === reminder.id), shown = all ? own : own.slice(0, RUNS_SHOWN);
+  if (!own.length) return null;
+  return <details className="reminders-runs">
+    <summary>Runs ({own.length})</summary>
+    <ul aria-label={`Runs of ${reminder.label}`}>{shown.map(run => <li key={run.id} data-outcome={run.outcome}>
+      {run.nodeId && run.outcome === 'started' ? <button type="button" className="reminders-run-open" title="Open this session" onClick={() => onOpen(run.nodeId!)}>{reminderRunWords(run, now)}</button> : <span>{reminderRunWords(run, now)}</span>}
+    </li>)}</ul>
+    {own.length > shown.length && <button type="button" className="reminders-runs-more" onClick={() => setAll(true)}>Show all {own.length}</button>}
+  </details>;
+}
 
 function useWindowFocus() {
   const [focused, setFocused] = useState(() => document.hasFocus());
@@ -39,13 +76,13 @@ function ReminderRowArt({ id, due }: { id: string; due: boolean }) {
 
 /** Daily reminders as a rail tool (MAP-REMINDERS): the slot shows what is due, the sheet lists and
  * edits reminders, and a notice beside the slot offers Done and Snooze while the window is in front. */
-export function RemindersTool({ reminders, size, onSize }: { reminders?: RemindersSnapshot; size: PanelSize; onSize(size: PanelSize): void }) {
+export function RemindersTool({ reminders, size, onSize, projects = [], onOpen = () => {} }: { reminders?: RemindersSnapshot; size: PanelSize; onSize(size: PanelSize): void; projects?: readonly ReminderProject[]; onOpen?(nodeId: string): void }) {
   const { rail, open, pinned } = useRailTool('reminders');
   const setOpen = (value: boolean) => { if (value) rail.open('reminders'); else rail.close('reminders'); };
   // A call's own answer shows until the next broadcast snapshot, which already carries it.
   const [answer, setAnswer] = useState<RemindersSnapshot>();
   useEffect(() => setAnswer(undefined), [reminders]);
-  const shown = answer ?? reminders, list = shown?.list ?? [], today = shown?.today ?? [];
+  const shown = answer ?? reminders, list = shown?.list ?? [], today = shown?.today ?? [], runs = shown?.runs ?? [];
   const [editing, setEditing] = useState<Editing>(), [error, setError] = useState(''), [pending, setPending] = useState(false);
   const [events, setEvents] = useState<ReadonlyMap<string, ReminderDue>>(new Map()), [dismissed, setDismissed] = useState<ReadonlyMap<string, number>>(new Map());
   const [pulse, setPulse] = useState(0), [noticeError, setNoticeError] = useState('');
@@ -119,6 +156,9 @@ export function RemindersTool({ reminders, size, onSize }: { reminders?: Reminde
       </div>
     </div>)}
     <button type="button" className="reminders-add-rule" onClick={() => change({ rules: addRule(draft.rules) })}>+ another time</button>
+    <label className="reminders-switch reminders-agent-switch"><input type="checkbox" role="switch" checked={Boolean(draft.action)}
+      onChange={event => change({ action: event.target.checked ? { ...newAgentAction(projects[0]?.workingDirectory), ...(projects[0] ? { projectId: projects[0].id } : {}) } : undefined })} />Start an agent at this time</label>
+    {draft.action && <AgentFields action={draft.action} projects={projects} change={patch => change({ action: { ...draft.action!, ...patch } })} />}
     <div className="reminders-editor-actions">
       <label className="reminders-switch"><input type="checkbox" role="switch" checked={draft.enabled} onChange={event => change({ enabled: event.target.checked })} />On</label>
       {!added && <Button variant="danger" size="sm" disabled={pending} aria-label={`Delete ${draft.label}`} onClick={() => { void remove(draft.id); }}>Delete</Button>}
@@ -141,10 +181,11 @@ export function RemindersTool({ reminders, size, onSize }: { reminders?: Reminde
         if (editing?.draft.id === reminder.id && !editing.added) return <li key={reminder.id}>{editor(editing)}</li>;
         const entry = today[index]?.reminderId === reminder.id ? today[index] : undefined, state = entry?.state ?? (reminder.enabled ? 'none' : 'off');
         return <li key={reminder.id} className="reminders-row" data-reminder-id={reminder.id} data-state={state}>
-          <span className="reminders-label"><ReminderRowArt id={reminder.id} due={state === 'due'} />{reminder.label}</span>
+          <span className="reminders-label"><ReminderRowArt id={reminder.id} due={state === 'due'} />{reminder.action && <span className="reminders-agent-mark" title="Starts an agent"><PixelGlyph name="agent" size={12} /></span>}{reminder.label}</span>
           <button type="button" className="reminders-edit" aria-label={`Edit ${reminder.label}`} title="Edit" disabled={pending} onClick={() => edit(structuredClone(reminder))}><PixelGlyph name="more" /></button>
           <span className="reminders-schedule">{scheduleWords(reminder.rules)}</span>
-          <span className="reminders-state"><span>{entry ? reminderStateWords(entry, now) : reminder.enabled ? 'Not today' : 'Off'}</span>{(state === 'due' || state === 'snoozed') && actions(reminder, state)}</span>
+          <span className="reminders-state"><span>{entry ? (reminder.action ? agentStateWords(entry, runs, now) : reminderStateWords(entry, now)) : reminder.enabled ? 'Not today' : 'Off'}</span>{!reminder.action && (state === 'due' || state === 'snoozed') && actions(reminder, state)}</span>
+          {reminder.action && <RunHistory reminder={reminder} runs={runs} now={now} onOpen={onOpen} />}
         </li>;
       })}{editing?.added && <li>{editor(editing)}</li>}</ul>
       {!list.length && !editing && <p className="reminders-empty">No reminders yet.</p>}

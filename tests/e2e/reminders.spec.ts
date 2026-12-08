@@ -75,7 +75,7 @@ test.describe('with a due reminder, one not today and one off', () => {
     const second = backupEditor.getByRole('group', { name: 'Time 2' });
     await expect(second.getByRole('button', { name: 'Sat' })).toHaveAttribute('aria-pressed', 'true');
     await second.getByLabel('Time', { exact: true }).fill('10:00');
-    await backupEditor.getByRole('switch').uncheck();
+    await backupEditor.getByRole('switch', { name: 'On', exact: true }).uncheck();
     await backupEditor.getByRole('button', { name: 'Save' }).click();
     await expect(row(page, 'backup').locator('.reminders-label')).toHaveText('Back up photos');
     await expect(row(page, 'backup').locator('.reminders-schedule')).toHaveText('Mon–Fri · 15:30 · Sat Sun · 10:00');

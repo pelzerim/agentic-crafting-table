@@ -2,7 +2,7 @@ import { initialFirstRunActive } from './first-run-state.ts';
 import { loadResourceChoices, choiceInput } from '../../../src/resource-plugins/choices.ts';
 import { TodoOverlay } from './todo-overlay.tsx';
 import type { TodoOverlayHandle, TodoUndo } from './todo-overlay.tsx';
-import { hiddenPartner, isArchived, isBelow, surfaceBlocker } from '../../../src/graph/archive.ts';
+import { hiddenPartner, isArchived, isBelow, isOffMap, surfaceBlocker } from '../../../src/graph/archive.ts';
 import { ZOOM_LEVELS } from '../../../src/graph/spatial.ts';
 import { activeMotion, portalWipe, sinkItem, ITEM_SINK_MS } from './below-transition.ts';
 import { PortalArt } from './portal-art.tsx';
@@ -404,6 +404,10 @@ export function WorkspaceMap() {
     if (node) revealRef.current(node.id);
     else if (snapshotRef.current?.layer === 'map') void window.craftingTable.workspaceRead().then(whole => { const below = found(whole.state.nodes); if (below) revealRef.current(below.id); }).catch(() => {});
   }, []);
+  // Projects an agent reminder can start its session in (MAP-REMINDERS-AGENT), as the To-dos list orders them.
+  const reminderNodes = snapshot?.state.nodes;
+  const reminderProjects = useMemo(() => (reminderNodes ?? []).filter(node => !node.resourceId && !node.projectId && !isOffMap(node, reminderNodes ?? []))
+    .sort((a, b) => (a.todoOrder ?? Infinity) - (b.todoOrder ?? Infinity)).map(node => ({ id: node.id, title: node.title, ...(node.workingDirectory ? { workingDirectory: node.workingDirectory } : {}) })), [reminderNodes]);
   const revealRef = useRef((nodeId: string, mode?: 'map' | 'centred') => setReveal({ nodeId, nonce: Date.now(), ...(mode ? { mode } : {}) }));
   const motion = activeMotion(settings?.value.belowAnimation);
   /** The mounted detail views by map item, and the one that is open, so a view can be asked before it closes. */
@@ -1184,7 +1188,7 @@ export function WorkspaceMap() {
     {snapshot && view && plugins && <TodoOverlay ref={todoOverlay} state={snapshot.state} entries={todoEntries} registry={registry} view={view} save={applyAt} saveView={saveView} reveal={nodeId => revealNode(nodeId, 'map')} onDragTodo={setTodoDrag}
       openWeb={nodeId => { if (!openOnWeb(nodeId)) return; if (needsMeIds(snapshotRef.current?.state.nodes ?? []).has(nodeId)) acknowledge(nodeId); }}
       announce={setTodoUndo} doneArchiveDays={doneArchiveDays(pluginSettings['workspace.todo']?.doneArchiveDays)} />}
-    {snapshot && view && <RemindersTool reminders={snapshot.reminders} size={view.remindersPanel ?? {}} onSize={size => saveView({ remindersPanel: size })} />}
+    {snapshot && view && <RemindersTool reminders={snapshot.reminders} size={view.remindersPanel ?? {}} onSize={size => saveView({ remindersPanel: size })} projects={reminderProjects} onOpen={openResource} />}
     {snapshot && view && <GitHubInboxTool openConnections={openConnections} size={view.inboxPanel ?? {}} onSize={size => saveView({ inboxPanel: size })} reveal={nodeId => revealNode(nodeId)} mapCenter={() => {
       const camera = viewRef.current?.camera ?? { x: 70, y: 80, zoom: .85 };
       return { x: (innerWidth / 2 - camera.x) / camera.zoom, y: (innerHeight / 2 - camera.y) / camera.zoom };

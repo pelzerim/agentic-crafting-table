@@ -79,7 +79,8 @@ import { AgentHurry } from './agent-hurry.ts';
 import { SubagentHandoff, movedMarks } from './subagent-handoff.ts';
 import { AgentInterrupts } from './agent-interrupts.ts';
 import { AGENT_MESSAGES_STORAGE } from '../core/agent-messages.ts';
-import type { ReminderClockOptions } from './reminders.ts';
+import type { ReminderClockOptions, ReminderLaunch } from './reminders.ts';
+import { reminderLaunchRequest } from './reminder-launch.ts';
 import { reminderDoneSchema, reminderSaveSchema, reminderSnoozeSchema } from '../core/reminders.ts';
 import { nativeProviderConnections } from '../provider-runtime/connections.ts';
 import { providerAccountsSchema, providerRefreshSchema, providerSelectSchema, selectProviderAccount } from '../core/connections.ts';
@@ -176,7 +177,19 @@ export async function startWorkspaceService(directory: string, registry?: Resour
   const plots = new Plots(store, control, { changed: () => broadcast(), allowed: () => !closing && lifecycle.allowsBackgroundWork, directory, client: providers ? providers.titleClient ?? null : undefined });
   const projectSummaries = new ProjectSummaries(store, control, { changed: () => broadcast(), allowed: () => !closing && lifecycle.allowsBackgroundWork, directory, client: providers ? providers.titleClient ?? null : undefined,
     plots: state => plots.observe(state).list.filter(plot => !plot.hidden) });
-  const reminders = new Reminders(store, { ...providers?.reminderClock, changed: () => broadcast() });
+  // A reminder that starts an agent (MAP-REMINDERS-AGENT) launches the way the person's start form does, on this computer.
+  const launchReminder = async (launch: ReminderLaunch) => {
+    if (!agents) throw new Error('Agents are not available in this workspace.');
+    const request = reminderLaunchRequest(await control.read(), launch), creation = control.registry.get(request.pluginId)?.creation;
+    if (!validateCreationFields(creation?.fields ?? {}, request.data)) throw new Error('The agent of this reminder cannot start with these settings.');
+    await lifecycle.execute(() => agents.startAgent(request));
+    return request.nodeId;
+  };
+  const reminderRunning = async (nodeId: string) => {
+    const state = await control.read(), node = findById(state.nodes, nodeId);
+    return Boolean(node && !node.archivedAt && node.activity === 'working');
+  };
+  const reminders = new Reminders(store, { launch: launchReminder, running: reminderRunning, ...providers?.reminderClock, changed: () => broadcast() });
   reminders.on('due', due => { for (const subscriber of subscribers.keys()) send(subscriber, { event: 'reminder-due', ...due }, 'reminder-due'); });
   let agentMessages: AgentMessageQueues | undefined;
   const saved = async () => { const value = await store.snapshot(); return { ...value, plots: plots.observe(value.state), projectSummaries: projectSummaries.observe(), reminders: reminders.snapshot(), ...(agentMessages ? { agentMessages: agentMessages.counts() } : {}) }; };

@@ -615,6 +615,33 @@ nags and nothing carries over. Nothing fires for a reminder disabled at its time
 **Accessibility.** Rows and controls are focusable in visual order; the notice is
 `role="status"`; the sheet's heading is "Reminders".
 
+**MAP-REMINDERS-AGENT — Reminders that start an agent.**
+A reminder may carry an **action** that starts an agent session at its time instead of a notice:
+`{ kind: 'agent', provider, model, cwd, prompt, projectId?, catchUpHours }`. The folder is a full path, the prompt
+1–20 000 characters, `catchUpHours` 0–12 (default 2). It is stored with the reminder (`reminders.action`, JSON); a plain
+reminder has none. Reminders stay the person's: only `reminders.save` from the window sets an action, agents cannot
+read or change reminders, and an action never names a box.
+**Editor.** Below the times, a switch **Start an agent at this time** shows the fields: Agent and Model (the start
+form's choices), Project (projects on the map, or No project), Working folder (the folder picker; empty takes the
+project's folder), Prompt, and "If ACT was closed, run up to N h late". Save refuses a missing folder or prompt.
+**Row.** The name carries the 12×12 agent glyph. Today's line reads *Starts in 2 h 15*, *Started 08:30*, *Failed
+08:30*, *Skipped 08:30*, *Missed*, *Off* or *Not today*; there is no Done or Snooze, and no in-app or native notice.
+**Runs (N)** folds open the reminder's runs, newest first, five then **Show all**: the slot, the outcome, how late
+a start was and a failure's reason ("Mon 5 Oct · 08:30 · Failed: Claude is turned off."). A started run opens its
+session. The store keeps the newest 20 runs per reminder (`reminder_runs`), deleted with the reminder; the snapshot
+carries them as `reminders.runs`.
+**Firing.** The reminders clock fires an agent reminder like any other, once per slot and local day, and marks the
+day done as it starts the run. The run starts the same session the start form does (`agent.create`, with the
+prompt as its first task), on this computer, in the folder as it is: no worktree and no fetch. It lands in the
+project beside the reminder's last run while that is on the map in the same project, otherwise beside the project,
+at the nearest clear spot. It is then an ordinary session: Needs me, notifications and its card come from it.
+A run is **skipped** while the session of the last started run is still working, **failed** with its reason when the
+start is refused (the provider is off, the project is gone, agents are unavailable), and **started** with its
+session otherwise.
+**Catch-up.** A slot that passed while the service was not running starts on start if it is less than the
+reminder's `catchUpHours` late on the same local day; otherwise it is recorded as **missed** and does not run.
+A day ACT never opened has no slot and no run.
+
 **MAP-22 — Project column, Atlas and map overview.** The bottom-right corner shows
 the **project column** by default; `mapCorner: 'projects' | 'atlas'` (Settings value, default
 `projects`, chosen in Settings → Map → Corners as SETTINGS-MAP-CORNER) switches it to the Atlas described below, which behaves as before.

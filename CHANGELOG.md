@@ -3,6 +3,11 @@
 Releases are Git tags (`vX.Y.Z`); `npm run update` moves a checkout to the newest one. Entries contributed by others name
 their pull request and author.
 
+## Unreleased
+
+### Reminders
+- **Reminders that start an agent**: switch on **Start an agent at this time** in a reminder's editor and choose the agent, model, project, working folder and prompt. At its time ACT starts that session in the project, beside the reminder's last run, in the folder as it is (no worktree), and the session asks for you in Needs me like any other. A time missed while ACT was closed still runs when ACT opens, up to 2 hours late by default (0–12, per reminder); an older one is recorded as missed. A time whose last run still works is skipped. Each such reminder lists its last 20 runs under its row (started, failed with the reason, skipped, missed), and a started run opens its session. (#PR, @pmallol)
+
 ## 0.31.0 — 2026-12-08
 
 ### Needs me

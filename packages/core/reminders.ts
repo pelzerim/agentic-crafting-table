@@ -9,6 +9,12 @@ export const SNOOZE_MINUTES = [10, 30] as const;
 export const CATCH_UP_MS = 90 * 60_000;
 export const REMINDER_DAYS_KEPT = 30;
 export const REMINDER_TICK_MS = 30_000;
+/** A reminder that starts an agent (MAP-REMINDERS-AGENT) runs a slot missed while ACT was closed only this many hours late. */
+export const AGENT_CATCH_UP_HOURS = 2;
+export const AGENT_CATCH_UP_HOURS_MAX = 12;
+/** Runs kept per reminder in its history. */
+export const REMINDER_RUNS_KEPT = 20;
+export const REMINDER_PROMPT_MAX = 20_000;
 
 const WORDS: Record<Weekday, string> = { mon: 'Mon', tue: 'Tue', wed: 'Wed', thu: 'Thu', fri: 'Fri', sat: 'Sat', sun: 'Sun' };
 const reminderId = z.string().min(1).max(200);
@@ -17,12 +23,25 @@ export const reminderRuleSchema = z.object({
     .transform(days => WEEKDAYS.filter(day => days.includes(day))),
   time: z.string().regex(/^\d\d:\d\d$/).refine(time => Number(time.slice(0, 2)) < 24 && Number(time.slice(3)) < 60, 'Enter a time between 00:00 and 23:59'),
 }).strict();
+const absolutePath = (path: string) => path.startsWith('/') || /^[A-Za-z]:[\\/]/.test(path);
+/** What a reminder starts at its time instead of a notice: a new agent session in a project, with a first prompt. */
+export const reminderAgentSchema = z.object({
+  kind: z.literal('agent'),
+  provider: z.string().regex(/^[a-z][a-z0-9-]{0,39}$/, 'Choose an agent'),
+  model: z.string().trim().min(1, 'Choose a model').max(200),
+  cwd: z.string().trim().min(1, 'Choose a working folder').max(4096).refine(absolutePath, 'The working folder must be a full path'),
+  prompt: z.string().max(REMINDER_PROMPT_MAX).transform(prompt => prompt.trim()).pipe(z.string().min(1, 'Write the prompt the agent starts with')),
+  projectId: z.string().min(1).max(200).optional(),
+  catchUpHours: z.number().int().min(0).max(AGENT_CATCH_UP_HOURS_MAX).default(AGENT_CATCH_UP_HOURS),
+}).strict();
+export type ReminderAgent = z.infer<typeof reminderAgentSchema>;
 export const reminderSchema = z.object({
   id: reminderId,
   label: z.string().max(400).transform(label => label.trim().replace(/\s+/g, ' ')).pipe(z.string().min(1).max(120).regex(/^[^\x00-\x1f\x7f]*$/)),
   enabled: z.boolean(),
   // One rule per weekday keeps a single due time, and a single day row, per reminder and date.
   rules: z.array(reminderRuleSchema).min(1).max(8).refine(rules => { const days = rules.flatMap(rule => rule.days); return new Set(days).size === days.length; }, 'Each day can have only one time'),
+  action: reminderAgentSchema.optional(),
 }).strict();
 export const reminderListSchema = z.array(reminderSchema).max(100).refine(list => new Set(list.map(reminder => reminder.id)).size === list.length, 'Reminder ids must be unique');
 export const reminderSaveSchema = z.object({ list: reminderListSchema }).strict();
@@ -42,7 +61,11 @@ export type Reminder = z.infer<typeof reminderSchema>;
 export interface ReminderDay { reminderId: string; date: string; dueAt: number; firedAt?: number; doneAt?: number; snoozedUntil?: number }
 export type ReminderState = 'none' | 'upcoming' | 'due' | 'snoozed' | 'done' | 'missed' | 'off';
 export interface ReminderToday extends Omit<ReminderDay, 'dueAt'> { state: ReminderState; time?: string; dueAt?: number }
-export interface RemindersSnapshot { list: Reminder[]; today: ReminderToday[]; revision: number }
+/** One time a reminder that starts an agent came due: the session it started, why it did not, or that it was missed. */
+export type ReminderRunOutcome = 'started' | 'failed' | 'skipped' | 'missed';
+export interface ReminderRun { id: string; reminderId: string; slotAt: number; at: number; outcome: ReminderRunOutcome; nodeId?: string; detail?: string }
+/** `runs` is every kept run, newest first; older services omit it. */
+export interface RemindersSnapshot { list: Reminder[]; today: ReminderToday[]; revision: number; runs?: ReminderRun[] }
 export interface ReminderDue { reminder: Reminder; day: ReminderDay }
 
 export const REMINDER_SEEDS: readonly Omit<Reminder, 'id'>[] = [];
@@ -68,6 +91,9 @@ export function reminderSlot(reminder: Reminder, now: number): { time: string; d
   return { time: rule.time, dueAt: new Date(date.getFullYear(), date.getMonth(), date.getDate(), Number(rule.time.slice(0, 2)), Number(rule.time.slice(3))).getTime() };
 }
 
+/** How late a slot may still fire: the agent action's own hours, or the notice's 90 minutes. */
+export const catchUpMs = (reminder: Pick<Reminder, 'action'>) => reminder.action ? reminder.action.catchUpHours * 3_600_000 : CATCH_UP_MS;
+
 export function reminderToday(reminder: Reminder, now: number, day?: ReminderDay): ReminderToday {
   const slot = reminderSlot(reminder, now), base: ReminderToday = { reminderId: reminder.id, date: localDate(now), state: 'none', ...slot };
   if (day) Object.assign(base, day, { time: clockTime(day.dueAt) });
@@ -75,6 +101,6 @@ export function reminderToday(reminder: Reminder, now: number, day?: ReminderDay
     : day?.doneAt !== undefined ? 'done'
       : day?.firedAt !== undefined ? (day.snoozedUntil !== undefined && day.snoozedUntil > now ? 'snoozed' : 'due')
         : day ? 'missed'
-          : !slot ? 'none' : now < slot.dueAt ? 'upcoming' : now - slot.dueAt < CATCH_UP_MS ? 'due' : 'missed';
+          : !slot ? 'none' : now < slot.dueAt ? 'upcoming' : now - slot.dueAt < catchUpMs(reminder) ? 'due' : 'missed';
   return { ...base, state };
 }
