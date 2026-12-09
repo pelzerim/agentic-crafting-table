@@ -91,7 +91,7 @@ export function RemindersTool({ reminders, size, onSize, projects = [], onOpen =
   useEffect(() => window.craftingTable.onReminderDue(event => {
     setEvents(current => new Map(current).set(event.reminder.id, event)); setPulse(value => value + 1);
   }), []);
-  const { due, snoozed } = railReminders(today);
+  const { due, snoozed } = railReminders(today, list);
   const notice = noticeReminders(shown, events, dismissed)[0];
   const NoticeArt = useAdventReminderArt(notice?.reminder.id ?? '')?.Notice;
   useEffect(() => setNoticeError(''), [notice?.reminder.id, notice?.firing]);

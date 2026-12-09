@@ -102,3 +102,27 @@ test(`history keeps the newest ${REMINDER_RUNS_KEPT} runs per reminder and goes 
   store.saveReminders([review]);
   assert.deepEqual(store.reminderRuns().map(run => run.id), ['review-run']);
 }));
+
+test('0 catch-up hours starts the run on the first tick after the slot', () => fixture(async ({ store, clock, open, launches }) => {
+  store.saveReminders([{ ...standup, action: { ...agent, catchUpHours: 0 } }]);
+  const reminders = open();
+  clock.now = at(8, 30) + 30_000; reminders.tick();
+  await reminders.settled();
+  assert.equal(launches.length, 1);
+  assert.deepEqual(runs(store).map(run => run.outcome), ['started']);
+}));
+
+test('a notice that fired today and then gains an action is done, never snoozed into a notice or a run', () => fixture(async ({ store, clock, open, launches, due }) => {
+  const { action: _action, ...plain } = standup;
+  store.saveReminders([plain]);
+  const reminders = open();
+  clock.now = at(8, 30); reminders.tick();
+  reminders.snooze('standup', 10);
+  assert.equal(due.length, 1);
+  reminders.save([standup]);
+  assert.equal(reminders.snapshot().today[0].state, 'done');
+  clock.now = at(8, 45); reminders.tick();
+  await reminders.settled();
+  assert.equal(due.length, 1, 'no second notice');
+  assert.equal(launches.length, 0, 'the agent starts at the next slot');
+}));

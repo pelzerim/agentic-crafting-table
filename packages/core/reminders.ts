@@ -9,6 +9,8 @@ export const SNOOZE_MINUTES = [10, 30] as const;
 export const CATCH_UP_MS = 90 * 60_000;
 export const REMINDER_DAYS_KEPT = 30;
 export const REMINDER_TICK_MS = 30_000;
+/** An agent reminder starts on time within this window even with 0 catch-up hours, so a late tick never turns it into a miss. */
+export const AGENT_ON_TIME_MS = 10 * 60_000;
 /** A reminder that starts an agent (MAP-REMINDERS-AGENT) runs a slot missed while ACT was closed only this many hours late. */
 export const AGENT_CATCH_UP_HOURS = 2;
 export const AGENT_CATCH_UP_HOURS_MAX = 12;
@@ -45,8 +47,9 @@ export const reminderSchema = z.object({
 }).strict();
 export const reminderListSchema = z.array(reminderSchema).max(100).refine(list => new Set(list.map(reminder => reminder.id)).size === list.length, 'Reminder ids must be unique');
 export const reminderSaveSchema = z.object({ list: reminderListSchema }).strict();
-/** One reminder added (only when no reminder has its id) or switched on or off (only when it exists), at the newest list. */
-export const reminderChangeSchema = z.object({ change: z.union([z.object({ add: reminderSchema }).strict(), z.object({ id: reminderId, enabled: z.boolean() }).strict()]) }).strict();
+/** One reminder added (only when no reminder has its id) or switched on or off (only when it exists), at the newest list.
+ * An added reminder never carries an action: only `reminders.save` from the window sets one. */
+export const reminderChangeSchema = z.object({ change: z.union([z.object({ add: reminderSchema.omit({ action: true }) }).strict(), z.object({ id: reminderId, enabled: z.boolean() }).strict()]) }).strict();
 export type ReminderChange = z.infer<typeof reminderChangeSchema>['change'];
 export function changeReminder(list: readonly Reminder[], change: ReminderChange): Reminder[] {
   if ('add' in change) return list.some(reminder => reminder.id === change.add.id) ? [...list] : [...list, change.add];
@@ -91,8 +94,8 @@ export function reminderSlot(reminder: Reminder, now: number): { time: string; d
   return { time: rule.time, dueAt: new Date(date.getFullYear(), date.getMonth(), date.getDate(), Number(rule.time.slice(0, 2)), Number(rule.time.slice(3))).getTime() };
 }
 
-/** How late a slot may still fire: the agent action's own hours, or the notice's 90 minutes. */
-export const catchUpMs = (reminder: Pick<Reminder, 'action'>) => reminder.action ? reminder.action.catchUpHours * 3_600_000 : CATCH_UP_MS;
+/** How late a slot may still fire: the agent action's own hours (at least the on-time window), or the notice's 90 minutes. */
+export const catchUpMs = (reminder: Pick<Reminder, 'action'>) => reminder.action ? Math.max(reminder.action.catchUpHours * 3_600_000, AGENT_ON_TIME_MS) : CATCH_UP_MS;
 
 export function reminderToday(reminder: Reminder, now: number, day?: ReminderDay): ReminderToday {
   const slot = reminderSlot(reminder, now), base: ReminderToday = { reminderId: reminder.id, date: localDate(now), state: 'none', ...slot };

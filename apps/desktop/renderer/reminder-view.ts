@@ -40,7 +40,10 @@ export function reminderRunWords(run: ReminderRun, now: number) {
   return `${day}${clockTime(run.slotAt)} · ${RUN_WORDS[run.outcome]}${late}${run.detail && run.outcome === 'failed' ? `: ${run.detail}` : ''}`;
 }
 
-export function railReminders(today: readonly ReminderToday[]) {
+/** The rail's count and snooze mark. An agent reminder never counts: its session on the map is what asks. */
+export function railReminders(today: readonly ReminderToday[], list: readonly Pick<Reminder, 'id' | 'action'>[] = []) {
+  const agents = new Set(list.filter(reminder => reminder.action).map(reminder => reminder.id));
+  today = today.filter(entry => !agents.has(entry.reminderId));
   return { due: today.filter(entry => entry.state === 'due').length, snoozed: today.some(entry => entry.state === 'snoozed') };
 }
 
@@ -82,7 +85,7 @@ export function noticeReminders(snapshot: RemindersSnapshot | undefined, events:
   if (!snapshot) return [];
   return snapshot.list.flatMap((reminder, index) => {
     const entry = snapshot.today[index], event = events.get(reminder.id);
-    if (entry?.reminderId !== reminder.id) return [];
+    if (entry?.reminderId !== reminder.id || reminder.action) return [];
     let firing: number | undefined;
     if (entry.state === 'due') firing = entry.firedAt ?? entry.dueAt;
     else if (event?.day.firedAt !== undefined && event.day.date === entry.date && entry.state !== 'off' && entry.state !== 'none' && entry.doneAt === undefined

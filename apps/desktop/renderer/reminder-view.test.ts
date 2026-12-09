@@ -112,3 +112,11 @@ test('an agent reminder needs a folder and a prompt before it saves', () => {
   assert.equal(draftProblem({ ...draft, action: { ...agentAction, prompt: ' ' } }), 'Write the prompt the agent starts with.');
   assert.deepEqual(newAgentAction('/Users/example/act'), { kind: 'agent', provider: 'claude', model: 'opus', cwd: '/Users/example/act', prompt: '', catchUpHours: 2 });
 });
+
+test('an agent reminder never shows a notice or counts on the rail', () => {
+  const agentic: Reminder = { ...stretch, action: { kind: 'agent', provider: 'claude', model: 'opus', cwd: '/Users/example/notes', prompt: 'Go.', catchUpHours: 2 } };
+  const state = snapshot({ state: 'due', firedAt: at(12, 30) }, agentic);
+  assert.deepEqual(noticeReminders(state, new Map([['stretch', due()]]), new Map()), []);
+  assert.deepEqual(railReminders(state.today, state.list), { due: 0, snoozed: false });
+  assert.deepEqual(railReminders(state.today, [stretch]), { due: 1, snoozed: false });
+});

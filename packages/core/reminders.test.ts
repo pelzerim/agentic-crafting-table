@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { AGENT_CATCH_UP_HOURS, AGENT_CATCH_UP_HOURS_MAX, CATCH_UP_MS, REMINDER_SEEDS, catchUpMs, SNOOZE_MINUTES, clockTime, localDate, reminderListSchema, reminderSaveSchema, reminderSnoozeSchema, reminderSlot, reminderToday, scheduleWords } from './reminders.ts';
+import { AGENT_CATCH_UP_HOURS, AGENT_CATCH_UP_HOURS_MAX, AGENT_ON_TIME_MS, CATCH_UP_MS, reminderChangeSchema, REMINDER_SEEDS, catchUpMs, SNOOZE_MINUTES, clockTime, localDate, reminderListSchema, reminderSaveSchema, reminderSnoozeSchema, reminderSlot, reminderToday, scheduleWords } from './reminders.ts';
 import type { Reminder, ReminderDay } from './reminders.ts';
 
 // 7 October 2026 is a Wednesday; every time below is machine-local.
@@ -84,4 +84,14 @@ test("an agent reminder's slot stays runnable for its own catch-up hours", () =>
   assert.equal(catchUpMs(standup), 2 * 3_600_000);
   assert.equal(reminderToday(standup, at830 + 100 * 60_000).state, 'due', 'later than a notice, inside two hours');
   assert.equal(reminderToday(standup, at830 + 2 * 3_600_000).state, 'missed');
+});
+
+test('an agent reminder with 0 catch-up hours still starts on time, and an add never carries an action', () => {
+  const at830 = new Date(2026, 9, 7, 8, 30).getTime(), onTime: Reminder = { ...standup, action: { ...standup.action!, catchUpHours: 0 } };
+  assert.equal(catchUpMs(onTime), AGENT_ON_TIME_MS);
+  assert.equal(reminderToday(onTime, at830 + 30_000).state, 'due', 'the first tick after the slot');
+  assert.equal(reminderToday(onTime, at830 + AGENT_ON_TIME_MS).state, 'missed');
+  assert.throws(() => reminderChangeSchema.parse({ change: { add: standup } }), 'reminders.change refuses an action');
+  const { action: _action, ...plain } = standup;
+  assert.deepEqual(reminderChangeSchema.parse({ change: { add: plain } }).change, { add: plain });
 });

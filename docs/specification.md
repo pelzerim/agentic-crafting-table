@@ -618,14 +618,16 @@ nags and nothing carries over. Nothing fires for a reminder disabled at its time
 **MAP-REMINDERS-AGENT — Reminders that start an agent.**
 A reminder may carry an **action** that starts an agent session at its time instead of a notice:
 `{ kind: 'agent', provider, model, cwd, prompt, projectId?, catchUpHours }`. The folder is a full path, the prompt
-1–20 000 characters, `catchUpHours` 0–12 (default 2). It is stored with the reminder (`reminders.action`, JSON); a plain
-reminder has none. Reminders stay the person's: only `reminders.save` from the window sets an action, agents cannot
+1–20 000 characters, `catchUpHours` 0–12 (default 2); a start up to 10 minutes after the slot always counts as on time, so 0 means
+"only on time". It is stored with the reminder (`reminders.action`, JSON); a plain
+reminder has none. Reminders stay the person's: only `reminders.save` from the window sets an action (`reminders.change` refuses one), agents cannot
 read or change reminders, and an action never names a box.
 **Editor.** Below the times, a switch **Start an agent at this time** shows the fields: Agent and Model (the start
-form's choices), Project (projects on the map, or No project), Working folder (the folder picker; empty takes the
+form's choices), Project (projects on the map, or No project), Working folder (the folder picker; it starts with the
 project's folder), Prompt, and "If ACT was closed, run up to N h late". Save refuses a missing folder or prompt.
 **Row.** The name carries the 12×12 agent glyph. Today's line reads *Starts in 2 h 15*, *Started 08:30*, *Failed
-08:30*, *Skipped 08:30*, *Missed*, *Off* or *Not today*; there is no Done or Snooze, and no in-app or native notice.
+08:30*, *Skipped 08:30*, *Missed*, *Off* or *Not today*; there is no Done or Snooze, no rail count and no in-app or native notice, even for a notice that fired today
+before the reminder gained its action (saving marks that day done).
 **Runs (N)** folds open the reminder's runs, newest first, five then **Show all**: the slot, the outcome, how late
 a start was and a failure's reason ("Mon 5 Oct · 08:30 · Failed: Claude is turned off."). A started run opens its
 session. The store keeps the newest 20 runs per reminder (`reminder_runs`), deleted with the reminder; the snapshot

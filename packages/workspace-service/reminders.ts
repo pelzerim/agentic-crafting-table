@@ -45,6 +45,8 @@ export class Reminders extends EventEmitter<{ due: [ReminderDue] }> {
     this.store.saveReminders(list);
     for (const reminder of list) {
       const slot = reminderSlot(reminder, now), old = before.get(reminder.id), day = days.get(reminder.id);
+      // A notice that fired today and then gains an action is done: the agent starts at the next slot, never from a notice.
+      if (reminder.action && !old?.action && day?.firedAt !== undefined && day.doneAt === undefined) { this.store.writeReminderDay({ ...day, doneAt: now, snoozedUntil: undefined }); continue; }
       if (old?.enabled && reminder.enabled && reminderSlot(old, now)?.time === slot?.time) continue;
       if (day?.firedAt !== undefined || day?.doneAt !== undefined) continue;
       if (day) this.store.deleteReminderDay(reminder.id, date);
@@ -98,7 +100,7 @@ export class Reminders extends EventEmitter<{ due: [ReminderDue] }> {
         // An agent reminder is done once its run starts: the session on the map is what asks for attention, not a notice.
         if (reminder.action) { this.store.writeReminderDay({ reminderId: reminder.id, date, dueAt: slot.dueAt, firedAt: now, doneAt: now }); changed = true; this.run(reminder, slot.dueAt); continue; }
         next = { reminderId: reminder.id, date, dueAt: slot.dueAt, firedAt: now };
-      } else if (day.firedAt !== undefined && day.doneAt === undefined && day.snoozedUntil !== undefined && now >= day.snoozedUntil) next = { ...day, firedAt: now, snoozedUntil: undefined };
+      } else if (!reminder.action && day.firedAt !== undefined && day.doneAt === undefined && day.snoozedUntil !== undefined && now >= day.snoozedUntil) next = { ...day, firedAt: now, snoozedUntil: undefined };
       if (!next) continue;
       this.store.writeReminderDay(next); fired.push({ reminder, day: next });
     }
