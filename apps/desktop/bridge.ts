@@ -7,6 +7,8 @@ export interface AppInfo {
   /** Installed by the Homebrew cask, so Settings names the brew upgrade command. */
   homebrew?: boolean;
   updateFailure?: import('../../packages/core/updates.ts').UpdateFailure;
+  /** Where Update and restart saves its backup when Settings names no folder. */
+  updateBackups?: string;
 }
 
 export interface DesktopBridge {
@@ -78,7 +80,7 @@ export interface DesktopBridge {
   updatesStatus(): Promise<import('../../packages/core/updates.ts').UpdateStatus>;
   updatesCheck(): Promise<import('../../packages/core/updates.ts').UpdateStatus>;
   /** Quits through the normal close path, then updates from the checkout and reopens the app; with `backup`, saves and verifies a workspace backup first. */
-  updatesRestart(options?: { backup?: boolean }): Promise<void>;
+  updatesRestart(): Promise<void>;
   standupStatus(): Promise<import('../../packages/core/standup.ts').StandupStatus>;
   attentionHistory(offset?: number, limit?: number): Promise<{ entries: import('../../packages/workspace-service/sqlite-store.ts').AttentionHistoryEntry[]; more: boolean }>;
   /** Saves the whole reminder list in order; each call returns the reminders as the next snapshot carries them. */

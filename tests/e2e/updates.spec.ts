@@ -2,6 +2,7 @@ import { expect } from '@playwright/test';
 import { createServer } from 'node:http';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import { access, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from './visual-fixture.ts';
 
@@ -92,22 +93,28 @@ test('an unreachable tag source is reported in Settings and raises no notice', a
 
 test.describe('installed from a checkout', () => {
   test.use({ launchEnv: { ACT_TEST_UPDATE_TAGS_URL: `http://127.0.0.1:${port}/tags`, ACT_TEST_UPDATE_RESTART: '1' } });
-  test('Update and restart offers Back up first underneath, off until ticked and then remembered', async ({ visual: { page } }) => {
+  test('Update and restart always backs up first, into the default folder or the one set in Settings', async ({ visual: { page } }) => {
     tags = ['v0.1.0', 'v9.9.0'];
+    const backups = join(tmpdir(), 'act-update-backups-e2e');
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Settings' });
     await dialog.getByRole('treeitem', { name: 'General', exact: true }).click();
     await dialog.getByRole('button', { name: 'Check now' }).click();
     await expect(dialog.getByRole('button', { name: 'Update and restart' })).toBeVisible();
-    const backup = dialog.getByRole('checkbox', { name: 'Back up first' });
-    await expect(backup).not.toBeChecked();
-    await backup.check();
-    await dialog.getByRole('button', { name: 'Update and restart' }).scrollIntoViewIfNeeded();
+    await expect(dialog.getByRole('checkbox', { name: 'Back up first' })).toHaveCount(0);
+    await expect(dialog.getByText('Before it updates, it saves and verifies a backup of the table')).toBeVisible();
+    const folder = dialog.getByLabel('Backup folder before an update', { exact: true });
+    await expect(dialog.getByText(/^Default: .+-backups$/)).toBeVisible();
+    await folder.scrollIntoViewIfNeeded();
     await page.screenshot({ path: 'test-results/pr/update-backup.png' });
-    await dialog.getByRole('button', { name: 'Close settings' }).click();
+    await folder.fill(backups);
+    await dialog.getByRole('button', { name: 'Save settings' }).click();
+    await expect(dialog).toBeHidden();
     await page.reload();
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await dialog.getByRole('treeitem', { name: 'General', exact: true }).click();
-    await expect(dialog.getByRole('checkbox', { name: 'Back up first' })).toBeChecked();
+    await expect(dialog.getByLabel('Backup folder before an update', { exact: true })).toHaveValue(backups);
+    await dialog.getByRole('button', { name: 'Use default' }).click();
+    await expect(dialog.getByText(/^Default: .+-backups$/)).toBeVisible();
   });
 });

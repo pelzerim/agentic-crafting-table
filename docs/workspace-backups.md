@@ -29,11 +29,12 @@ and backup until recovery has been checked.
 
 ## Before an update
 
-In an install from a checkout, Settings → General → About → **Update and restart** has a
-**Back up first** box underneath (off until ticked, then remembered on this computer). With it
-ticked, the updater runs `create` and `verify` after the app has quit and before `npm run update`,
-into `agent-crafting-table-backups/before-update-<UTC time>` beside the app data folder. It keeps
-the newest three `before-update-*` folders there and never touches other folders. If the backup or
+In an install from a checkout, Settings → General → About → **Update and restart** always runs
+`create` and `verify` after the app has quit and before `npm run update`, into
+`before-update-<UTC time>`. By default that is in `agent-crafting-table-backups` beside the app
+data folder; **Backup folder before an update** in the same section shows the path and lets you
+choose another folder. It keeps the newest three `before-update-*` folders there and never
+touches other folders. If the backup or
 its verification fails, nothing is updated and Settings shows why.
 
 ## What is preserved

@@ -103,9 +103,8 @@ npm run update                  # fetches tags, checks out the newest release, n
 ```
 
 `npm run update` refuses while the app runs or the checkout has local changes. In a checkout install,
-Settings → General → About also offers **Update and restart**, which does the same from the app; tick
-**Back up first** under it to save and verify a [workspace backup](workspace-backups.md) before the
-update. Installed plugin packs
+Settings → General → About also offers **Update and restart**, which does the same from the app and
+first saves and verifies a [workspace backup](workspace-backups.md). Installed plugin packs
 are checked the same way; their notice opens Settings → Plugins with the new tag to review.
 
 ### 4. Claude Code (and Codex)

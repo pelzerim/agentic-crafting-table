@@ -978,6 +978,8 @@ export class SqliteStore implements WorkspaceStore, ValidatorStore {
         try { exists = isAbsolute(folder) && statSync(folder).isDirectory(); } catch { /* Reported below. */ }
         if (!exists) throw new Error('The default working directory must be an existing folder.');
       }
+      const backups = request.value.updates.backupDirectory;
+      if (backups && backups !== current.value.updates.backupDirectory && !isAbsolute(backups)) throw new Error('The update backup folder must be a full path.');
       for (const connection of request.value.connections) {
         const previous = current.value.connections.find(saved => saved.id === connection.id);
         if (previous && (previous.providerId !== connection.providerId || previous.account !== connection.account)) throw new Error('Provider account bindings are immutable. Choose a new binding for another account.');

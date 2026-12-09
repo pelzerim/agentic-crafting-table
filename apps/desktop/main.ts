@@ -52,7 +52,7 @@ import { SessionWake } from './session-wake.ts';
 import { managedSessionsSchema, sessionPageSchema, manageSessionSchema, inputSchema, readSessionSchema, resizeSchema, sessionIdSchema } from '../../packages/session-runtime/protocol.ts';
 import { installLifecycle } from './lifecycle.ts';
 import { createQuitQuestion } from './quit-question.ts';
-import { clearUpdateFailure, readUpdateFailure, resolveLauncher, startUpdateRestart, updateCheckout } from './update-restart.ts';
+import { clearUpdateFailure, readUpdateFailure, resolveLauncher, startUpdateRestart, updateBackupsPath, updateCheckout } from './update-restart.ts';
 import { installedByHomebrew } from '../../packages/core/updates.ts';
 import type { UpdateStatus } from '../../packages/core/updates.ts';
 import { closeHidesWindow, createWindowPresence } from './window-presence.ts';
@@ -194,7 +194,7 @@ async function main() {
     assertCaller(event);
     const [checkout, updateFailure] = await Promise.all([updateCheckout(app.getPath('exe'), app.isPackaged), readUpdateFailure(app.getPath('userData'))]);
     const homebrew = app.isPackaged && !checkout && installedByHomebrew(app.getPath('exe'), process.platform, existsSync);
-    return { name: 'Agentic Crafting Table', version: app.getVersion(), packaged: app.isPackaged, updateRestart: Boolean(checkout) || (Boolean(testDirectory) && process.env.ACT_TEST_UPDATE_RESTART === '1'), homebrew, updateFailure };
+    return { name: 'Agentic Crafting Table', version: app.getVersion(), packaged: app.isPackaged, updateRestart: Boolean(checkout) || (Boolean(testDirectory) && process.env.ACT_TEST_UPDATE_RESTART === '1'), homebrew, updateFailure, updateBackups: updateBackupsPath(app.getPath('userData')) };
   });
   ipcMain.handle('app:badge', (event, input: unknown) => {
     assertCaller(event);
@@ -436,11 +436,12 @@ async function main() {
         case 'standup.status': result = await workspace.call(method); break;
         case 'updates.status': case 'updates.check': result = await workspace.call<UpdateStatus>(method); void clearUpdateFailure(app.getPath('userData'), result as UpdateStatus); break;
         case 'updates.restart': {
-          const { backup } = z.object({ backup: z.boolean().default(false) }).strict().parse(args ?? {});
+          z.object({}).strict().parse(args ?? {});
           const checkout = await updateCheckout(app.getPath('exe'), app.isPackaged);
           if (!checkout || !lifecycle) throw new Error('This app was not installed from a checkout it can update.');
-          const [{ app: subject }, launcher] = await Promise.all([workspace.call<UpdateStatus>('updates.status'), resolveLauncher()]);
-          lifecycle.quit(() => startUpdateRestart(checkout, app.getPath('userData'), subject.latest, launcher, backup)); result = null; break;
+          const [{ app: subject }, launcher, settings] = await Promise.all([workspace.call<UpdateStatus>('updates.status'), resolveLauncher(), workspace.call<SettingsSnapshot>('settings.read')]);
+          const backups = settings.value.updates.backupDirectory || updateBackupsPath(app.getPath('userData'));
+          lifecycle.quit(() => startUpdateRestart(checkout, app.getPath('userData'), subject.latest, launcher, backups)); result = null; break;
         }
         case 'attention.history': result = await workspace.call(method, z.object({ offset: z.number().int().min(0).max(99).default(0), limit: z.number().int().min(1).max(100).default(10) }).strict().parse(args ?? {})); break;
         case 'plugins.discover': result = await workspace.call(method, pluginDiscoverySchema.parse(args)); break;
