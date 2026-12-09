@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addRule, draftProblem, newReminderDraft, noticeReminders, railReminders, reminderStateWords, removeRule, setRuleDays, toggleRuleDay } from './reminder-view.ts';
-import type { Reminder, ReminderDue, ReminderToday, RemindersSnapshot } from '../../../packages/core/reminders.ts';
+import { addRule, agentStateWords, draftProblem, newAgentAction, newReminderDraft, reminderRunWords, noticeReminders, railReminders, reminderStateWords, removeRule, setRuleDays, toggleRuleDay } from './reminder-view.ts';
+import type { Reminder, ReminderDue, ReminderRun, ReminderToday, RemindersSnapshot } from '../../../packages/core/reminders.ts';
 
 const at = (hours: number, minutes = 0) => new Date(2026, 9, 7, hours, minutes).getTime();
 const today = (state: ReminderToday['state'], extra: Partial<ReminderToday> = {}): ReminderToday => ({ reminderId: 'stretch', date: '2026-10-07', state, ...extra });
@@ -80,4 +80,43 @@ test('the in-app notice shows due reminders until they are acted on, closed or t
   assert.deepEqual(noticeReminders(snapshot({ state: 'upcoming', date: '2026-10-08', dueAt: at(36, 30) }), events, none), [], 'the day changed');
   assert.deepEqual(noticeReminders(snapshot({ state: 'due', firedAt: at(12, 30) }), events, new Map([['stretch', at(12, 30)]])), [], 'closed with Escape');
   assert.equal(noticeReminders(snapshot({ state: 'due', firedAt: at(12, 40) }), events, new Map([['stretch', at(12, 30)]])).length, 1, 'a later firing shows again after Escape');
+});
+
+const agentAction = { kind: 'agent', provider: 'claude', model: 'opus', cwd: '/Users/example/notes', prompt: 'Prepare my standup notes.', catchUpHours: 2 } as const;
+const run = (extra: Partial<ReminderRun> = {}): ReminderRun => ({ id: 'run', reminderId: 'stretch', slotAt: at(8, 30), at: at(8, 30), outcome: 'started', nodeId: 'node-1', ...extra });
+
+test('an agent reminder row says when it starts and how its run today went', () => {
+  const now = at(10, 15);
+  assert.equal(agentStateWords(today('upcoming', { time: '12:30', dueAt: at(12, 30) }), [], now), 'Starts in 2 h 15');
+  assert.equal(agentStateWords(today('done', { time: '08:30' }), [run()], now), 'Started 08:30');
+  assert.equal(agentStateWords(today('done', { time: '08:30' }), [run({ outcome: 'failed', detail: 'Claude is turned off.' })], now), 'Failed 08:30');
+  assert.equal(agentStateWords(today('done', { time: '08:30' }), [run({ outcome: 'skipped' })], now), 'Skipped 08:30');
+  assert.equal(agentStateWords(today('done', { time: '08:30' }), [], now), 'Starting…', 'the run is not recorded yet');
+  assert.equal(agentStateWords(today('missed', { time: '08:30' }), [run({ slotAt: at(8, 30) - 86_400_000 })], now), 'Missed', "yesterday's run is not today's");
+  assert.equal(agentStateWords(today('off'), [], now), 'Off');
+});
+
+test('a run in the history reads as its slot and outcome, late starts and reasons included', () => {
+  const now = at(10, 15);
+  assert.equal(reminderRunWords(run(), now), '08:30 · Started');
+  assert.equal(reminderRunWords(run({ at: at(9, 10) }), now), '08:30 · Started 40 min late');
+  assert.equal(reminderRunWords(run({ outcome: 'failed', detail: 'Claude is turned off.' }), now), '08:30 · Failed: Claude is turned off.');
+  assert.equal(reminderRunWords(run({ outcome: 'missed', slotAt: new Date(2026, 9, 5, 8, 30).getTime() }), now), 'Mon 5 Oct · 08:30 · Missed');
+});
+
+test('an agent reminder needs a folder and a prompt before it saves', () => {
+  const draft: Reminder = { id: 'standup', label: 'Standup prep', enabled: true, rules: [{ days: [...weekdays], time: '08:30' }], action: { ...agentAction } };
+  assert.equal(draftProblem(draft), undefined);
+  assert.equal(draftProblem({ ...draft, action: { ...agentAction, cwd: '' } }), 'Choose a working folder.');
+  assert.equal(draftProblem({ ...draft, action: { ...agentAction, cwd: 'notes' } }), 'The working folder must be a full path.');
+  assert.equal(draftProblem({ ...draft, action: { ...agentAction, prompt: ' ' } }), 'Write the prompt the agent starts with.');
+  assert.deepEqual(newAgentAction('/Users/example/act'), { kind: 'agent', provider: 'claude', model: 'opus', cwd: '/Users/example/act', prompt: '', catchUpHours: 2 });
+});
+
+test('an agent reminder never shows a notice or counts on the rail', () => {
+  const agentic: Reminder = { ...stretch, action: { kind: 'agent', provider: 'claude', model: 'opus', cwd: '/Users/example/notes', prompt: 'Go.', catchUpHours: 2 } };
+  const state = snapshot({ state: 'due', firedAt: at(12, 30) }, agentic);
+  assert.deepEqual(noticeReminders(state, new Map([['stretch', due()]]), new Map()), []);
+  assert.deepEqual(railReminders(state.today, state.list), { due: 0, snoozed: false });
+  assert.deepEqual(railReminders(state.today, [stretch]), { due: 1, snoozed: false });
 });

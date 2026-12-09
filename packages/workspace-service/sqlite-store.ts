@@ -22,8 +22,8 @@ import { applyBackground } from './agent-background.ts';
 import type { BackgroundChange, BackgroundState } from './agent-background.ts';
 import type { JsonValue } from '../../src/resource-plugins/types.ts';
 import type { PluginRecord, PluginStorage } from '../plugin-sdk/host.ts';
-import { REMINDER_SEEDS } from '../core/reminders.ts';
-import type { Reminder, ReminderDay } from '../core/reminders.ts';
+import { REMINDER_RUNS_KEPT, REMINDER_SEEDS } from '../core/reminders.ts';
+import type { Reminder, ReminderDay, ReminderRun } from '../core/reminders.ts';
 import type { StandupEvidence } from '../core/standup.ts';
 import { migrateTodoHorizons } from './todo-horizon-migration.ts';
 import { migrateValidationLinks } from './validation-link-migration.ts';
@@ -132,6 +132,11 @@ export const migrations = [
   // Validation instructions (VALIDATION-INSTRUCTIONS): what the person told a validation, as a JSON array of `{ pull, text }`, added once
   // as the `instructions` column (`VALIDATION_INSTRUCTIONS_VERSION`); NULL (old rows) is nothing.
   `SELECT 1; -- rollout_validations.instructions`,
+  // Reminders that start an agent (MAP-REMINDERS-AGENT): the action as JSON, added once as the `action` column
+  // (`REMINDER_ACTION_VERSION`), NULL for a plain reminder; and each run of such a reminder.
+  `SELECT 1; -- reminders.action`,
+  `CREATE TABLE IF NOT EXISTS reminder_runs (id TEXT PRIMARY KEY, reminder_id TEXT NOT NULL, slot_at INTEGER NOT NULL, at INTEGER NOT NULL, outcome TEXT NOT NULL, node_id TEXT, detail TEXT);
+   CREATE INDEX IF NOT EXISTS reminder_runs_reminder ON reminder_runs(reminder_id, at);`,
 ] as const;
 const CONFLICTS_KEPT = 1000, CONFLICT_LANDED_SHOWN = 20;
 /** Revisions whose changes are kept; a command naming an older revision is refused. */
@@ -154,6 +159,7 @@ const PLOT_LOCK_PINS_VERSION = migrations.findIndex(migration => migration.inclu
 const VALIDATION_SPEED_VERSION = migrations.findIndex(migration => migration.includes('rollout_validations.speed')) + 1;
 const CONFLICT_OUTCOME_VERSION = migrations.findIndex(migration => migration.includes('revision_conflicts.outcome')) + 1;
 const VALIDATION_INSTRUCTIONS_VERSION = migrations.findIndex(migration => migration.includes('rollout_validations.instructions')) + 1;
+const REMINDER_ACTION_VERSION = migrations.findIndex(migration => migration.includes('reminders.action')) + 1;
 /** Per-package storage quota and largest single record, in bytes of stored JSON. */
 export const PLUGIN_STORAGE_BYTES = 16 * 1024 * 1024, PLUGIN_RECORD_BYTES = 1024 * 1024;
 /** Conditional-request cache bounds per provider account (least recently used first out). */
@@ -298,6 +304,10 @@ export class SqliteStore implements WorkspaceStore, ValidatorStore {
         if (current < VALIDATION_INSTRUCTIONS_VERSION) {
           const columns = new Set(this.db.prepare('PRAGMA table_info(rollout_validations)').all().map(row => String(row.name)));
           if (!columns.has('instructions')) this.db.exec('ALTER TABLE rollout_validations ADD COLUMN instructions TEXT');
+        }
+        if (current < REMINDER_ACTION_VERSION) {
+          const columns = new Set(this.db.prepare('PRAGMA table_info(reminders)').all().map(row => String(row.name)));
+          if (!columns.has('action')) this.db.exec('ALTER TABLE reminders ADD COLUMN action TEXT');
         }
         // A migration may rewrite the workspace without a new revision, so what earlier revisions changed no longer tells the whole story.
         if (current < migrations.length) { this.db.exec('DELETE FROM revision_changes'); this.raiseRevisionFloor(Number(this.db.prepare('SELECT revision FROM workspace WHERE id = 1').get()?.revision ?? 0)); }
@@ -852,17 +862,18 @@ export class SqliteStore implements WorkspaceStore, ValidatorStore {
   /** The ordered reminder list; the first access in a workspace seeds the defaults. */
   reminders(): Reminder[] {
     if (!this.observation(REMINDERS_SEEDED).revision) this.saveReminders(this.reminderSeeds.map(seed => ({ ...seed, id: randomUUID() })));
-    return this.db.prepare('SELECT id, label, enabled, rules FROM reminders ORDER BY ordinal').all()
-      .map(row => ({ id: String(row.id), label: String(row.label), enabled: Boolean(row.enabled), rules: decode<Reminder['rules']>(row.rules) }));
+    return this.db.prepare('SELECT id, label, enabled, rules, action FROM reminders ORDER BY ordinal').all()
+      .map(row => ({ id: String(row.id), label: String(row.label), enabled: Boolean(row.enabled), rules: decode<Reminder['rules']>(row.rules), ...(row.action ? { action: decode<NonNullable<Reminder['action']>>(row.action) } : {}) }));
   }
   saveReminders(list: readonly Reminder[]) {
     this.transaction(() => {
       const created = new Map(this.db.prepare('SELECT id, created_at FROM reminders').all().map(row => [String(row.id), Number(row.created_at)]));
       const ids = JSON.stringify(list.map(reminder => reminder.id)), now = this.now();
       this.db.prepare('DELETE FROM reminder_days WHERE reminder_id NOT IN (SELECT value FROM json_each(?))').run(ids);
+      this.db.prepare('DELETE FROM reminder_runs WHERE reminder_id NOT IN (SELECT value FROM json_each(?))').run(ids);
       this.db.exec('DELETE FROM reminders');
-      const insert = this.db.prepare('INSERT INTO reminders(id, ordinal, label, enabled, rules, created_at) VALUES (?, ?, ?, ?, ?, ?)');
-      list.forEach((reminder, ordinal) => insert.run(reminder.id, ordinal, reminder.label, Number(reminder.enabled), JSON.stringify(reminder.rules), created.get(reminder.id) ?? now));
+      const insert = this.db.prepare('INSERT INTO reminders(id, ordinal, label, enabled, rules, created_at, action) VALUES (?, ?, ?, ?, ?, ?, ?)');
+      list.forEach((reminder, ordinal) => insert.run(reminder.id, ordinal, reminder.label, Number(reminder.enabled), JSON.stringify(reminder.rules), created.get(reminder.id) ?? now, reminder.action ? JSON.stringify(reminder.action) : null));
       this.db.prepare('INSERT OR IGNORE INTO provider_observations(scope, revision, body) VALUES (?, 1, ?)').run(REMINDERS_SEEDED, '{}');
     });
   }
@@ -878,6 +889,19 @@ export class SqliteStore implements WorkspaceStore, ValidatorStore {
   }
   deleteReminderDay(reminderId: string, date: string) { this.db.prepare('DELETE FROM reminder_days WHERE reminder_id = ? AND date = ?').run(reminderId, date); }
   /** Removes day rows dated before `date`. */
+  /** Every kept run of every reminder, newest first. */
+  reminderRuns(): ReminderRun[] {
+    return this.db.prepare('SELECT * FROM reminder_runs ORDER BY at DESC, rowid DESC').all().map(row => ({ id: String(row.id), reminderId: String(row.reminder_id), slotAt: Number(row.slot_at), at: Number(row.at),
+      outcome: String(row.outcome) as ReminderRun['outcome'], ...(row.node_id ? { nodeId: String(row.node_id) } : {}), ...(row.detail ? { detail: String(row.detail) } : {}) }));
+  }
+  /** Records a run and keeps only the newest {@link REMINDER_RUNS_KEPT} of its reminder. */
+  writeReminderRun(run: ReminderRun) {
+    this.transaction(() => {
+      this.db.prepare('INSERT OR REPLACE INTO reminder_runs(id, reminder_id, slot_at, at, outcome, node_id, detail) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .run(run.id, run.reminderId, run.slotAt, run.at, run.outcome, run.nodeId ?? null, run.detail ?? null);
+      this.db.prepare('DELETE FROM reminder_runs WHERE reminder_id = ? AND id NOT IN (SELECT id FROM reminder_runs WHERE reminder_id = ? ORDER BY at DESC, rowid DESC LIMIT ?)').run(run.reminderId, run.reminderId, REMINDER_RUNS_KEPT);
+    });
+  }
   pruneReminderDays(date: string) { this.db.prepare('DELETE FROM reminder_days WHERE date < ?').run(date); }
 
   readSettings(): SettingsSnapshot {

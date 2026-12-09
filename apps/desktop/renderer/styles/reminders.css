@@ -252,3 +252,99 @@
 .reminders-notice .reminders-error {
   margin: 0;
 }
+
+/* A reminder that starts an agent (MAP-REMINDERS-AGENT): a play mark before its name, its fields in the editor, its runs under the row. */
+.reminders-agent-mark {
+  display: inline-flex;
+  margin-right: var(--act-sp-1);
+  vertical-align: -2px;
+  color: var(--act-accent);
+}
+
+.reminders-agent-mark .act-glyph {
+  width: 12px;
+  height: 12px;
+}
+
+.reminders-agent {
+  display: grid;
+  gap: var(--act-sp-2);
+  padding: var(--act-sp-2);
+  border: 1px solid var(--act-line);
+  background: var(--act-sunken);
+}
+
+.reminders-field {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  font-size: var(--act-fs-meta);
+  color: var(--act-ink-soft);
+}
+
+.reminders-agent :is(select, textarea) {
+  font: inherit;
+  font-size: var(--act-fs-ui);
+  color: var(--act-ink);
+  background: var(--act-raised);
+  border: 1px solid var(--act-line-control);
+  padding: 3px 6px;
+  min-width: 0;
+}
+
+.reminders-prompt textarea {
+  resize: vertical;
+  min-height: 64px;
+}
+
+.reminders-catch-up {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--act-sp-1);
+}
+
+.reminders-catch-up input {
+  width: 52px;
+}
+
+.reminders-runs {
+  grid-column: 1 / -1;
+  font-size: var(--act-fs-meta);
+  color: var(--act-ink-soft);
+}
+
+.reminders-runs summary {
+  cursor: pointer;
+  color: var(--act-ink-faint);
+}
+
+.reminders-runs ul {
+  margin: var(--act-sp-1) 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 2px;
+}
+
+.reminders-runs li[data-outcome=failed] {
+  color: var(--act-error);
+}
+
+.reminders-runs li:is([data-outcome=missed], [data-outcome=skipped]) {
+  color: var(--act-ink-faint);
+}
+
+.live-workspace .reminders-tool :is(.reminders-run-open, .reminders-runs-more) {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+  color: var(--act-accent);
+  cursor: pointer;
+}
+
+.live-workspace .reminders-tool :is(.reminders-run-open, .reminders-runs-more):focus-visible {
+  outline: 1px solid var(--act-line-accent);
+}
