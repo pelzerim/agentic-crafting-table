@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { NO_TABLE_TOOLS_NOTE, prepareTerminalAgent } from './terminal-agents.ts';
+import { delimiter, join } from 'node:path';
+import { NO_TABLE_TOOLS_NOTE, prepareTerminalAgent, probeTerminalAgent } from './terminal-agents.ts';
 import type { TerminalAgentId } from './terminal-agents.ts';
 import { WorkspaceControl, MemoryStore } from '../core/control.ts';
 import { CLAUDE_ORIENTATION_PROMPT } from '../../src/agents/claude-orientation.ts';
@@ -40,6 +40,34 @@ test('OpenCode gets the table tools and guide through a private config merged ov
   assert.equal(data.provider, 'opencode'); assert.equal(data.nativeSessionId, undefined, 'OpenCode names its own sessions');
   const chosen = prepareTerminalAgent('opencode', { request: request('opencode', { model: 'example/model-1' }), state: await control.read(), directory, runtime, capability });
   assert.deepEqual(chosen.launch.args, ['--model', 'example/model-1'], 'no task, no first prompt');
+}));
+
+test('OpenCode 2 probes and launches mini with the per-launch MCP config', { skip: process.platform === 'win32' }, () => fixture(async ({ directory, control, request }) => {
+  const executable = join(directory, 'opencode');
+  await writeFile(executable, `#!/bin/sh
+case "$*" in
+  --version) echo 'opencode v2.4.6' ;;
+  --help) printf '%s\\n' '  --prompt  Prompt to use' '  mini  Start the minimal interactive interface' ;;
+  'mini --help') echo '--model --prompt --standalone' ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o700 });
+  const previousPath = process.env.PATH;
+  const detected = await (async () => {
+    process.env.PATH = [directory, previousPath].join(delimiter);
+    try { return await probeTerminalAgent('opencode'); }
+    finally { if (previousPath === undefined) delete process.env.PATH; else process.env.PATH = previousPath; }
+  })();
+  assert.equal(detected.executable, await realpath(executable));
+  const plan = prepareTerminalAgent('opencode', { request: request('opencode', { task: 'Check the build', model: 'example/model-1' }), state: await control.read(), directory, runtime, capability: detected });
+  assert.deepEqual(plan.launch.args.slice(0, -1), ['mini', '--standalone', '--model', 'example/model-1', '--prompt']);
+  assert.match(plan.launch.args.at(-1)!, /Your task\nCheck the build/);
+  const config = JSON.parse(await readFile(plan.launch.bindings!.OPENCODE_CONFIG!, 'utf8'));
+  assert.deepEqual(config.mcp.servers.crafting_table.command, ['/Example App/Electron', '/Example App/dist/mcp-bridge.cjs']);
+  assert.equal(config.mcp.servers.crafting_table.environment.ACT_NODE_ID, plan.nodeId);
+  assert.match(await readFile(config.instructions[0], 'utf8'), /Keep the map in sync/);
+  const defaultPlan = prepareTerminalAgent('opencode', { request: request('opencode'), state: await control.read(), directory, runtime, capability: detected });
+  assert.deepEqual(defaultPlan.launch.args, ['mini', '--standalone']);
 }));
 
 test('Pi keeps its conversation under the table id and is told it has no table tools', () => fixture(async ({ directory, control, request }) => {

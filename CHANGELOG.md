@@ -3,6 +3,10 @@
 Releases are Git tags (`vX.Y.Z`); `npm run update` moves a checkout to the newest one. Entries contributed by others name
 their pull request and author.
 
+## Unreleased
+
+- Start OpenCode 2 sessions through its interactive `mini` command, with the selected model, opening prompt and table tools.
+
 ## 0.31.0 — 2026-12-08
 
 ### Needs me
