@@ -74,7 +74,7 @@ export function appUpdateRow({ app, checkout, packaged = false, homebrew = false
 /** How this install updates, for the Version row in Settings → About. */
 export function appUpdateDescription(install: AppInstall): string {
   const { action } = appUpdateRow(install), latest = install.app?.available ? install.app.latest : undefined;
-  if (action === 'restart') return `${latest} is available. Update and restart quits the app, checks out the newest release in your checkout, builds and installs it, then reopens the app. Sessions come back as after any quit.`;
+  if (action === 'restart') return `${latest} is available. Update and restart quits the app, checks out the newest release in your checkout, builds and installs it, then reopens the app. Sessions come back as after any quit. Before it updates, it saves and verifies a backup of the table; if that fails, nothing is updated.`;
   if (action === 'homebrew') return `${latest} is available. Quit the app and run ${HOMEBREW_UPDATE_COMMAND}: Homebrew replaces the app in Applications with the new release.`;
   if (action === 'download') return `${latest} is available. Download opens its release page: quit the app and replace it with the new build.`;
   if (latest) return `${latest} is available. In your checkout, quit the app and run ${UPDATE_COMMAND}: it checks out the newest release, builds it and installs it in place.`;

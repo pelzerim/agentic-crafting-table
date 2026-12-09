@@ -1,7 +1,8 @@
 import { expect } from '@playwright/test';
 import { createServer } from 'node:http';
-import type { Server } from 'node:http';
+import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import { access, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from './visual-fixture.ts';
 
@@ -9,11 +10,12 @@ import { test } from './visual-fixture.ts';
 const port = 41000 + (process.pid % 2000);
 let server: Server, tags = ['v0.1.0', 'v9.9.0', 'nightly'];
 test.use({ launchEnv: { ACT_TEST_UPDATE_TAGS_URL: `http://127.0.0.1:${port}/tags` } });
+const serveTags = (request: IncomingMessage, response: ServerResponse) => {
+  if (request.url !== '/tags') { response.writeHead(404); response.end(); return; }
+  response.writeHead(200, { 'content-type': 'application/json' }); response.end(JSON.stringify(tags.map(name => ({ name }))));
+};
 test.beforeAll(async () => {
-  server = createServer((request, response) => {
-    if (request.url !== '/tags') { response.writeHead(404); response.end(); return; }
-    response.writeHead(200, { 'content-type': 'application/json' }); response.end(JSON.stringify(tags.map(name => ({ name }))));
-  });
+  server = createServer(serveTags);
   await new Promise<void>(resolve => server.listen(port, '127.0.0.1', resolve));
 });
 test.afterAll(async () => { await new Promise(resolve => server.close(resolve)); });
@@ -84,7 +86,35 @@ test('an unreachable tag source is reported in Settings and raises no notice', a
     await dialog.getByRole('button', { name: 'Close settings' }).click();
     await expect(page.locator('.act-toast[data-tone=info]')).toHaveCount(0);
   } finally {
-    server = createServer((_request, response) => { response.writeHead(200, { 'content-type': 'application/json' }); response.end('[]'); });
+    server = createServer(serveTags);
     await new Promise<void>(resolve => server.listen(port, '127.0.0.1', resolve));
   }
+});
+
+test.describe('installed from a checkout', () => {
+  test.use({ launchEnv: { ACT_TEST_UPDATE_TAGS_URL: `http://127.0.0.1:${port}/tags`, ACT_TEST_UPDATE_RESTART: '1' } });
+  test('Update and restart always backs up first, into the default folder or the one set in Settings', async ({ visual: { page } }) => {
+    tags = ['v0.1.0', 'v9.9.0'];
+    const backups = join(tmpdir(), 'act-update-backups-e2e');
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Settings' });
+    await dialog.getByRole('treeitem', { name: 'General', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Check now' }).click();
+    await expect(dialog.getByRole('button', { name: 'Update and restart' })).toBeVisible();
+    await expect(dialog.getByRole('checkbox', { name: 'Back up first' })).toHaveCount(0);
+    await expect(dialog.getByText('Before it updates, it saves and verifies a backup of the table')).toBeVisible();
+    const folder = dialog.getByLabel('Backup folder before an update', { exact: true });
+    await expect(dialog.getByText(/^Default: .+-backups$/)).toBeVisible();
+    await folder.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: 'test-results/pr/update-backup.png' });
+    await folder.fill(backups);
+    await dialog.getByRole('button', { name: 'Save settings' }).click();
+    await expect(dialog).toBeHidden();
+    await page.reload();
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await dialog.getByRole('treeitem', { name: 'General', exact: true }).click();
+    await expect(dialog.getByLabel('Backup folder before an update', { exact: true })).toHaveValue(backups);
+    await dialog.getByRole('button', { name: 'Use default' }).click();
+    await expect(dialog.getByText(/^Default: .+-backups$/)).toBeVisible();
+  });
 });
