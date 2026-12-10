@@ -8,9 +8,10 @@ import { githubRollout } from './definition.ts';
 import { stageRule, stageRulesSetting } from './stages.ts';
 import { rolloutFactsOf } from './rollout-facts.ts';
 import { annotateValidations } from './validation.ts';
+import { validationAgentProviderSetting } from './validation-agent.ts';
 import type { RolloutObservation } from '../../../../packages/provider-runtime/github-rollout.ts';
 import type { StageRule } from './stages.ts';
-import { AUTO_DEPLOY_PACKAGE, AutoDeploys, autoDeployArmed, autoDeployFollowing } from '../../../../packages/workspace-service/auto-deploy.ts';
+import { AUTO_DEPLOY_PACKAGE, AutoDeploys, autoDeployArmed, autoDeployFollowing, pullAutoDeployFollows } from '../../../../packages/workspace-service/auto-deploy.ts';
 import { AUTO_DEPLOY_OPERATION, AUTO_DEPLOY_PERSON_ONLY } from './auto-deploy.ts';
 
 /** Validation verdicts, recorded events and an armed auto deploy following the rollout drawn on its map card, and its phase pips read with these stage rules. */
@@ -29,7 +30,9 @@ const service: ServiceModule = {
   activate(host) {
     host.presentation(githubRollout.id, rolloutPresentationWith(() => stageRulesSetting(host.settings().stageRules)));
     host.onWorkspace(workspace => {
-      const validations = new RolloutValidations(workspace.store, workspace.control, workspace.resources, workspace.terminals, workspace.broadcast, { allowed: workspace.allowed, starter: workspace.agents, stageRules: () => stageRulesSetting(host.settings().stageRules), deploying: id => autoDeployArmed(workspace.storage, id) });
+      const validations = new RolloutValidations(workspace.store, workspace.control, workspace.resources, workspace.terminals, workspace.broadcast, { allowed: workspace.allowed, starter: workspace.agents, stageRules: () => stageRulesSetting(host.settings().stageRules), deploying: id => autoDeployArmed(workspace.storage, id),
+        autoDeployFollows: (state, pullResourceId, rolloutResourceId) => pullAutoDeployFollows(workspace.storage, state, pullResourceId, rolloutResourceId),
+        validationAgentProvider: () => validationAgentProviderSetting(host.settings().validationAgentProvider) });
       host.runtimeOperation('rollout.validation', context => context.execute(() => validations.run(context.nodeId, context.arguments)));
       const deploys = new AutoDeploys({ storage: workspace.storage, store: workspace.store, control: workspace.control, resources: workspace.resources, validations, changed: workspace.broadcast, ...(workspace.findings ? { findings: workspace.findings } : {}),
         allowed: workspace.allowed, stageRules: () => stageRulesSetting(host.settings().stageRules), ...(workspace.terminals ? { sessions: workspace.terminals } : {}), ...(workspace.agents ? { starter: workspace.agents } : {}) });

@@ -11,10 +11,14 @@ import type { ResourceCoordinator } from './resources.ts';
 import type { SessionCoordinator } from './sessions.ts';
 import { connectedAgents, discoveringPulls, RolloutValidations, validationAttentionCommand } from './rollout-validation.ts';
 import { discoveredLinkId } from './resources.ts';
+import { isArchived } from '../../src/graph/archive.ts';
 import { rolloutDiscoveryKey } from '../provider-runtime/github-status.ts';
 import type { RolloutObservation } from '../provider-runtime/github-rollout.ts';
 import { parseStageRules } from '../../src/resource-plugins/items/github-rollout/stages.ts';
 import type { StageRule } from '../../src/resource-plugins/items/github-rollout/stages.ts';
+import { AUTO_DEPLOY_COLLECTION, AUTO_DEPLOY_PACKAGE, autoDeployArmed, pullAutoDeployFollows } from './auto-deploy.ts';
+import { armRecord } from '../../src/resource-plugins/items/github-rollout/auto-deploy.ts';
+import type { JsonValue } from '../../src/resource-plugins/types.ts';
 
 const STAGED = parseStageRules(JSON.stringify([{ id: 'web-release', workflow: '^web\\s*/\\s*release$', stages: [
   { key: 'preview', environment: 'preview' }, { key: 'live', environment: 'live' }, { key: 'settle', environment: 'live', delayMinutes: 10 }] }]));
@@ -48,20 +52,28 @@ async function fixture() {
     run: { id: 101, name: 'App / Deploy', display_title: 'Ship', run_number: 28, run_attempt: 1, workflow_id: 9, head_branch: 'main', head_sha: 'a'.repeat(40), status: 'in_progress', conclusion: null, updated_at: '2026-09-30T13:00:00Z', repository: { full_name: 'acme/app' } },
     jobs: [job(201, 'deploy / env-a', 'completed', 'success'), job(202, 'deploy / env-b', 'in_progress', null)] };
   let presented = 0, held: Promise<void> | undefined;
+  const bodies: Record<string, { body: string }> = {};
   const reads: { nodeId: string; actionId: string; input: object }[] = [], files = ['services/api/billing/invoices.ts', 'services/api/billing/export.ts'];
   const shipped = { since: { runId: 95, commit: 'c'.repeat(40), url: 'https://github.com/acme/app/actions/runs/95' }, commits: 3, truncated: true,
     pulls: [{ number: 32, title: 'Export invoices as CSV', url: 'https://github.com/acme/app/pull/32' }, { number: 28, title: 'Batch billing exports', url: 'https://github.com/acme/app/pull/28' }] };
   const resources = { async context() { return { resourceId: 'rollout-r', title: 'App / Deploy', sourceUrl: 'https://github.com/acme/app/actions/runs/101', content: 'App / Deploy\nPassed · 3/3 jobs finished' }; },
-    async cached(nodeId: string) { return nodeId === 'pr' ? { detail: { pull: { head: { sha: 'c'.repeat(40) }, base: { sha: 'b'.repeat(40) } } } } : { detail: observation }; },
+    async cached(nodeId: string) {
+      const state = await control.read(), node = state.nodes.find(candidate => candidate.id === nodeId);
+      if (node && isArchived(node, state.nodes)) return null;
+      return nodeId === 'pr' ? { detail: { pull: { head: { sha: 'c'.repeat(40) }, base: { sha: 'b'.repeat(40) }, ...bodies[nodeId] } } } : nodeId in bodies ? { detail: { pull: bodies[nodeId] } } : { detail: observation }; },
     async content(nodeId: string, actionId: string, input: object) { reads.push({ nodeId, actionId, input });
       return { content: actionId === 'rollout.shipped' ? shipped : { files: files.map(filename => ({ filename })) } }; },
     async refreshPresentation() { presented++; await held; } } as unknown as ResourceCoordinator;
   let now = Date.parse('2026-09-30T13:10:00Z'), broadcasts = 0, rules: readonly StageRule[] = STAGED;
-  const deploying = new Set<string>();
-  const create = () => new RolloutValidations(store, control, resources, sessions, async () => { broadcasts++; }, { now: () => now, stageRules: () => rules, deploying: id => deploying.has(id) });
+  const deployments = store.pluginStorage(AUTO_DEPLOY_PACKAGE);
+  const create = () => new RolloutValidations(store, control, resources, sessions, async () => { broadcasts++; }, { now: () => now, stageRules: () => rules, deploying: id => autoDeployArmed(deployments, id),
+    autoDeployFollows: (state, pullResourceId, rolloutResourceId) => pullAutoDeployFollows(deployments, state, pullResourceId, rolloutResourceId) });
   let validations = create();
   const run = (input: object) => validations.run('rollout', input);
-  return { control, store, inputs, run, get validations() { return validations; }, terminals, apply, reads, now: () => now, observation, presented: () => presented, broadcasts: () => broadcasts, tick(ms: number) { now += ms; }, stageRules(next: readonly StageRule[]) { rules = next; }, deploy(pullResourceId: string) { deploying.add(pullResourceId); }, hold(until: Promise<void>) { held = until; },
+  return { control, store, inputs, run, get validations() { return validations; }, terminals, apply, reads, bodies, shipped, now: () => now, observation, presented: () => presented, broadcasts: () => broadcasts, tick(ms: number) { now += ms; }, stageRules(next: readonly StageRule[]) { rules = next; }, deploy(pullResourceId: string, rolloutNodeIds?: string[]) {
+    const record = armRecord({ id: randomUUID(), pullResourceId, pullNodeId: 'pr', now, ...(rolloutNodeIds ? { takeover: { catchUp: 'validate' as const, rolloutNodeIds } } : {}) });
+    deployments.put(AUTO_DEPLOY_COLLECTION, pullResourceId, record as unknown as JsonValue);
+  }, hold(until: Promise<void>) { held = until; },
     async restart() { await validations.close(); validations = create(); }, close() { store.close(); rmSync(directory, { recursive: true, force: true }); } };
 }
 
@@ -551,6 +563,57 @@ test('Auto validate leaves a rollout to an armed Auto deploy of the pull request
   } finally { f.close(); }
 });
 
+/** A second rollout the pull request's merge discovered; the fixture's GitHub reads it as the same run. */
+const secondRollout = (f: Awaited<ReturnType<typeof fixture>>) => f.apply([
+  { type: 'item.add', id: 'rollout-b', resourceId: 'rollout-b-r', pluginId: 'github.rollout', title: 'App / Deploy workers', position: { x: 0, y: 1200 }, data: { owner: 'acme', repo: 'app', runId: 102 } },
+  { type: 'link.save', link: { id: discoveredLinkId('pr-r', rolloutDiscoveryKey(102)), sourceId: 'pr', targetId: 'rollout-b', kind: 'reference', label: '' } }]);
+const validationsOf = async (f: Awaited<ReturnType<typeof fixture>>, nodeId: string) => ((await f.validations.run(nodeId, { operation: 'list' }) as any).validations as any[]).map(view => [view.label, view.scope.focus, view.scope.jobs, view.automatic === true]);
+
+test('Auto validate leaves to an armed Auto deploy only the rollouts it follows: another rollout of the same pull request is validated at its gate', async () => {
+  const f = await fixture();
+  try {
+    phased(f, 1, true); await merged(f); await secondRollout(f); f.deploy('pr-r', ['rollout']);
+    await f.validations.reconcile(); await f.validations.reconcile();
+    assert.deepEqual(await validationsOf(f, 'rollout'), [], 'the rollout the auto deploy follows is left to it');
+    assert.deepEqual(await validationsOf(f, 'rollout-b'), [['V1', 'before production (apply (prod-1))', [301], true]]);
+  } finally { f.close(); }
+});
+
+test('Auto validate validates an ungated rollout the armed Auto deploy does not follow once per attempt', async () => {
+  const f = await fixture();
+  try {
+    await merged(f); await secondRollout(f); f.deploy('pr-r', ['rollout']);
+    await f.validations.reconcile(); f.tick(20_000); await f.validations.reconcile();
+    assert.deepEqual(await validationsOf(f, 'rollout'), []);
+    assert.deepEqual(await validationsOf(f, 'rollout-b'), [['V1', 'whole run', undefined, true]]);
+  } finally { f.close(); }
+});
+
+test('an armed Auto deploy without a takeover follows every rollout the merge discovered, so Auto validate leaves them all to it', async () => {
+  const f = await fixture();
+  try {
+    phased(f, 1, true); await merged(f); await secondRollout(f); f.deploy('pr-r');
+    await f.validations.reconcile(); await f.validations.reconcile();
+    assert.deepEqual([await validationsOf(f, 'rollout'), await validationsOf(f, 'rollout-b')], [[], []]);
+  } finally { f.close(); }
+});
+
+test('the approval of a rollout the armed Auto deploy does not follow is held for its validation; the followed rollout asks at once', async () => {
+  const f = await fixture();
+  const ping = (id: string) => f.apply([{ type: 'attention.set', id, source: 'provider:github.rollout', reason: 'input', note: 'Production needs approval', eventId: `gate-${id}` }]).catch(() => {});
+  const asked = async (id: string) => (await f.control.read()).nodes.find(node => node.id === id)!.attentionSources?.['provider:github.rollout'] ?? null;
+  try {
+    phased(f, 1, true); await merged(f); await secondRollout(f); f.deploy('pr-r', ['rollout']);
+    await ping('rollout'); await ping('rollout-b');
+    assert.deepEqual([await asked('rollout'), await asked('rollout-b')], ['input', null]);
+    await f.validations.reconcile();
+    assert.equal(await asked('rollout-b'), null, 'held while its validation runs');
+    await f.validations.run('rollout-b', { ...report('V1', 1, final('passed')), agentNodeId: 'author' }); await f.apply([{ type: 'node.update', id: 'author', activity: 'idle' }]);
+    await f.validations.reconcile();
+    assert.equal(await asked('rollout-b'), 'input', 'the validation is final: the person is asked');
+  } finally { f.close(); }
+});
+
 test('without stage rules a run of the same workflow keeps one whole-run validation per attempt', async () => {
   const f = await fixture();
   try {
@@ -638,6 +701,38 @@ test('the request carries the context the table has: pull requests, the run, job
       'changed files come from the pull request\'s cached read-only files action');
     assert.deepEqual(f.reads.find(read => read.actionId === 'rollout.shipped'), { nodeId: 'rollout', actionId: 'rollout.shipped', input: { runId: 101, workflowId: 9, runNumber: 28, head: 'a'.repeat(40), branch: 'main' } },
       'what the run ships comes from the rollout\'s cached read-only action');
+  } finally { f.close(); }
+});
+
+test('the request carries pull request descriptions: the discovering pull request\'s from its cached detail, a shipped one\'s from the lookup or a pull request item on the map', async () => {
+  const f = await fixture();
+  try {
+    await merged(f);
+    await f.apply([{ type: 'item.add', id: 'pr32', resourceId: 'pr32-r', pluginId: 'github.pull-request', title: 'Export invoices as CSV', position: { x: 400, y: 300 }, data: { owner: 'acme', repo: 'app', number: 32 } }]);
+    f.bodies.pr = { body: 'Moves region-a.<!-- template -->' };
+    f.bodies.pr32 = { body: 'Exports invoices in region-b.' };
+    Object.assign(f.shipped.pulls[1], { description: 'Batches exports in cluster-c.' });
+    await f.run({ operation: 'trigger', sourceResourceId: 'rollout-r', value: 'direct', requestId: randomUUID() });
+    const context = payloadOf(prompts(f).at(-1)!);
+    assert.deepEqual(context.pullRequests, [{ number: 42, title: 'Ship the reading list', url: 'https://github.com/acme/app/pull/42', description: ['Moves region-a.'] }]);
+    assert.deepEqual(context.merged.pullRequests, [{ number: 32, title: 'Export invoices as CSV', url: 'https://github.com/acme/app/pull/32', description: ['Exports invoices in region-b.'] },
+      { number: 28, title: 'Batch billing exports', url: 'https://github.com/acme/app/pull/28', description: ['Batches exports in cluster-c.'] }]);
+    assert.deepEqual([...new Set(f.reads.map(read => read.actionId))], ['files', 'rollout.shipped'], 'no read beyond the files and what the run ships: descriptions come from what is cached');
+  } finally { f.close(); }
+});
+
+test('a shipped pull request takes its description from a live item of the matching pull request, never from one in another repository', async () => {
+  const f = await fixture();
+  try {
+    const add = (id: string, resourceId: string, owner: string, number: number) => ({ type: 'item.add' as const, id, resourceId, pluginId: 'github.pull-request', title: 'Export invoices as CSV', position: { x: 400, y: 300 }, data: { owner, repo: 'app', number } });
+    await f.apply([add('pr32-old', 'pr32-r', 'acme', 32), { type: 'node.archive', id: 'pr32-old' }]);
+    await f.apply([add('pr32', 'pr32-r', 'acme', 32), add('other28', 'other28-r', 'other', 28)]);
+    assert.deepEqual((await f.control.read()).nodes.filter(node => node.resourceId === 'pr32-r').map(node => node.id), ['pr32-old', 'pr32'], 'the archived item comes first');
+    f.bodies['pr32-old'] = f.bodies.pr32 = { body: 'Exports invoices in region-b.' };
+    f.bodies.other28 = { body: 'Changes cluster-d of another repository.' };
+    await f.run({ operation: 'trigger', sourceResourceId: 'rollout-r', value: 'direct', requestId: randomUUID() });
+    const shipped = payloadOf(prompts(f).at(-1)!).merged.pullRequests;
+    assert.deepEqual(shipped.map((pull: { description?: string[] }) => pull.description), [['Exports invoices in region-b.'], undefined]);
   } finally { f.close(); }
 });
 

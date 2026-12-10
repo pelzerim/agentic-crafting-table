@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { GitHubRolloutClient, rolloutStatus } from './github-rollout.ts';
+import { GitHubRolloutClient, PULL_DESCRIPTION_LIMITS, pullDescription, rolloutStatus } from './github-rollout.ts';
 import { githubRolloutApprovalTransport, githubRolloutTransport } from './github-transport.ts';
 import { githubRolloutConnector } from '../../src/resource-plugins/items/github-rollout/connector.ts';
 import { rolloutFixture } from '../../tests/fixtures/rollout.ts';
@@ -322,6 +322,26 @@ test('a run ships the pull requests merged since the previous successful run of 
   assert.deepEqual([many.pulls.length, many.pulls[0].number, many.commits, many.truncated], [30, 4099, 300, true]);
   f.queue.successes = [{ ...other(101, 'completed', 30, 'a', { conclusion: 'success' }), run_number: 30 }];
   assert.deepEqual(await f.client.shipped(key, f.run, signal()), { pulls: [], commits: 0 }, 'no earlier successful run');
+});
+
+test('a pull request description is kept without HTML comments, runs of blank lines or control characters, and clipped recognisably', () => {
+  assert.equal(pullDescription('## Summary\r\n<!-- Describe the change -->\r\nMoves region-a and region-b.\n\n\n\n<!-- unclosed\nhidden'), '## Summary\n\nMoves region-a and region-b.');
+  assert.equal(pullDescription('Ship\u001b[31m it‮'), 'Ship[31m it');
+  assert.equal(pullDescription('<!-- only a template -->\n\n'), undefined);
+  assert.equal(pullDescription(null), undefined);
+  const clipped = pullDescription('word '.repeat(2_000))!;
+  assert.ok(clipped.length <= PULL_DESCRIPTION_LIMITS.characters && clipped.length > PULL_DESCRIPTION_LIMITS.characters - 10 && clipped.endsWith('…'));
+});
+
+test('a shipped pull request found by the commit lookup carries its description, bounded; one named by its merge commit has none', async () => {
+  const f = rolloutFixture(), sha = (n: number) => n.toString(16).padStart(40, '0');
+  f.run = { ...f.run, run_number: 30, created_at: minute(30) };
+  f.queue.successes = [{ ...other(95, 'completed', 20, 'c', { conclusion: 'success' }), run_number: 25 }];
+  f.queue.compare = { total_commits: 2, commits: [{ sha: sha(3), commit: { message: 'Tidy outputs' } }, { sha: 'a'.repeat(40), commit: { message: 'Export invoices as CSV (#16)' } }] };
+  f.queue.pulls[sha(3)] = [{ ...pulls(15, 'Move region-a')[0], body: `Changes region-a and region-b.<!-- template -->\n${'x '.repeat(40_000)}` }];
+  const shipped = await f.client.shipped(key, f.run, signal());
+  assert.equal(shipped.pulls[0].description, undefined);
+  assert.ok(shipped.pulls[1].description!.startsWith('Changes region-a and region-b.\nx x') && shipped.pulls[1].description!.length <= PULL_DESCRIPTION_LIMITS.characters);
 });
 
 test('the rollout transport allows comparing two commits and nothing wider', async () => {

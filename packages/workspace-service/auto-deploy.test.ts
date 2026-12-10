@@ -497,6 +497,21 @@ test('a second rollout of a pull request already under auto deploy joins that au
   assert.deepEqual(f.record()!.takeover?.rolloutNodeIds, ['rollout', 'rollout-2'], 'joining twice adds nothing');
 });
 
+test('a rollout joining an armed auto deploy while a validation of its attempt runs follows that validation instead of asking for the phase again', async () => {
+  const f = await fixture({ tagging: false, validated: [...passedPreview, { label: 'V2', state: 'running', requestedAt: T0, scope: { runId: 101, attempt: 1, jobs: [3] } }] });
+  f.github.merged = true; f.github.readiness.lifecycle = 'merged';
+  await midRollout(f);
+  await f.apply([
+    { type: 'item.add', id: 'rollout-2', resourceId: 'rollout-2-r', pluginId: 'github.rollout', title: 'Workers / Release', projectId: 'web', position: { x: 600, y: 400 }, data: { owner: 'acme', repo: 'app', runId: 102 } },
+    { type: 'link.save', link: { id: discoveredLinkId('pr-r', rolloutDiscoveryKey(102)), sourceId: 'pr', targetId: 'rollout-2', kind: 'reference', label: '' } }]);
+  await f.run({ operation: 'set', value: 'arm', from: 'here', catchUp: 'validate', sourceResourceId: 'rollout-r', requestId: randomUUID() }, 'rollout');
+  await f.pass();
+  await f.run({ operation: 'set', value: 'arm', from: 'here', catchUp: 'validate', sourceResourceId: 'rollout-2-r', requestId: randomUUID() }, 'rollout-2');
+  await f.pass();
+  assert.deepEqual(f.triggers, [], 'no validation is asked for: the running one covers the phase');
+  assert.deepEqual(f.record()!.checks.filter(check => check.rolloutNodeId === 'rollout-2').map(check => [check.validationId, check.seeded === true, check.adopted === true]), [['V1', true, false], ['V2', false, true]]);
+});
+
 test('a merged pull request offers auto deploy of the running rollout its merge discovered, and arms the same takeover', async () => {
   const f = await fixture({ tagging: false });
   f.github.merged = true; f.github.readiness.lifecycle = 'merged';

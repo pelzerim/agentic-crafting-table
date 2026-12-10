@@ -5,6 +5,8 @@ import type { JsonObject, ResourceSnapshot } from '../../src/resource-plugins/ty
 import type { ResourceIndicator } from '../../src/resource-plugins/indicators.ts';
 import type { AttentionOutcome } from '../../src/graph/attention.ts';
 import { githubRollout } from '../../src/resource-plugins/items/github-rollout/definition.ts';
+import { cleaned } from '../../src/resource-plugins/items/github-rollout/validation-instructions.ts';
+import { clip } from '../../src/pull-requests/review-findings.ts';
 
 const id = z.number().int().positive().safe(), text = z.string().max(1000);
 const runSchema = z.object({ id, name: text.nullable(), display_title: text, run_number: id, run_attempt: id, workflow_id: id,
@@ -18,8 +20,17 @@ const gateSchema = z.object({ environment: z.object({ id, name: text }), wait_ti
 export type RolloutRun = z.infer<typeof runSchema>;
 export type RolloutJob = z.infer<typeof jobSchema>;
 export type RolloutGate = z.infer<typeof gateSchema>;
-const pullSchema = z.object({ number: id, title: text, html_url: text, merged_at: text.nullable().optional(), user: z.object({ login: text }).nullable().optional() });
-export interface RolloutPull { number: number; title: string; url?: string; author?: string; mergedBy?: string; mergedAt?: string }
+const pullSchema = z.object({ number: id, title: text, html_url: text, merged_at: text.nullable().optional(), user: z.object({ login: text }).nullable().optional(), body: z.string().max(200_000).nullable().optional() });
+/** `description` is the pull request's description as `pullDescription` keeps it, when the read that found the pull request held one. */
+export interface RolloutPull { number: number; title: string; url?: string; author?: string; mergedBy?: string; mergedAt?: string; description?: string }
+/** At most this many characters of one pull request's description are kept, and this many of all descriptions in one validation's context. */
+export const PULL_DESCRIPTION_LIMITS = { characters: 3_000, perContext: 12_000 } as const;
+/** A pull request's description without what a template leaves behind (HTML comments, runs of blank lines), cleaned like a text
+ * (no control or format characters, no half surrogate pair) and clipped to `max` with “…”; undefined when nothing is left. */
+export function pullDescription(body: string | null | undefined, max: number = PULL_DESCRIPTION_LIMITS.characters) {
+  const text = cleaned((body ?? '').replace(/<!--[\s\S]*?(?:-->|$)/g, '').replace(/[\p{Cf}\p{Cs}]/gu, '')).replace(/[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n');
+  return text ? clip(text, max) : undefined;
+}
 /** What a run deploys: the pull requests merged since `since`, the workflow's previous successful run on the same branch (none without one),
  * newest first; `commits` counts the commits between them and `truncated` says some pull requests or commits were left out. */
 export interface RolloutShipped { since?: { runId: number; commit: string; url: string }; pulls: RolloutPull[]; commits: number; truncated?: true }
@@ -200,14 +211,15 @@ export class GitHubRolloutClient {
     const pulls: RolloutPull[] = [], seen = new Set<number>(); let lookups = 0, truncated = compare.total_commits > compare.commits.length;
     for (const commit of [...compare.commits].reverse()) {
       if (pulls.length >= SHIPPED_LIMITS.pulls) { truncated = true; break; }
-      let found: { number: number; title: string } | undefined = pullFromMessage(commit.commit.message);
+      let found: { number: number; title: string; description?: string } | undefined = pullFromMessage(commit.commit.message);
       if (!found && lookups < SHIPPED_LIMITS.lookups) {
         lookups++;
         const listed = await this.get(`${path}/commits/${commit.sha}/pulls`, z.array(pullSchema).max(100), signal).then(({ value }) => value.find(entry => entry.merged_at), () => { signal.throwIfAborted(); return undefined; });
-        found = listed && { number: listed.number, title: listed.title };
+        const description = pullDescription(listed?.body);
+        found = listed && { number: listed.number, title: listed.title, ...(description ? { description } : {}) };
       } else if (!found) truncated = true;
       if (!found || seen.has(found.number)) continue;
-      seen.add(found.number); pulls.push({ number: found.number, title: found.title.slice(0, 200), url: `https://github.com/${repository}/pull/${found.number}` });
+      seen.add(found.number); pulls.push({ number: found.number, title: found.title.slice(0, 200), url: `https://github.com/${repository}/pull/${found.number}`, ...(found.description ? { description: found.description } : {}) });
     }
     return { since: { runId: previous.id, commit: previous.head_sha, url: `https://github.com/${repository}/actions/runs/${previous.id}` }, pulls, commits: compare.total_commits, ...(truncated ? { truncated: true as const } : {}) };
   }

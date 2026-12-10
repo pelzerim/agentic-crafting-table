@@ -67,6 +67,11 @@ function followed(state: WorkspaceState, record: AutoDeployRecord) {
 /** Whether a record follows the rollout resource: its own rollout's, or one its pull request on the map follows. */
 const followsRollout = (state: WorkspaceState, record: AutoDeployRecord, rolloutResourceId: string | undefined) => record.pullResourceId
   ? Boolean(pullNode(state, record)) && followed(state, record).some(rollout => rollout.resourceId === rolloutResourceId) : record.rolloutResourceId === rolloutResourceId;
+/** Whether the pull request's armed auto deploy follows the rollout resource, from its stored record and the map. */
+export const pullAutoDeployFollows = (storage: Pick<PluginStorage, 'get'>, state: WorkspaceState, pullResourceId: string, rolloutResourceId: string) => {
+  const record = storage.get(AUTO_DEPLOY_COLLECTION, pullResourceId)?.value as unknown as AutoDeployRecord | undefined;
+  return record?.state === 'armed' && followsRollout(state, record, rolloutResourceId);
+};
 /** Whether an armed auto deploy follows the rollout resource and is not done with it, from the stored records, the map and, given
  * `rollout`, what each followed node of the resource reads as. */
 export const autoDeployFollowing = (storage: Pick<PluginStorage, 'list'>, state: WorkspaceState, rolloutResourceId: string, rollout?: (node: Node) => RolloutFacts, now = Date.now()) =>

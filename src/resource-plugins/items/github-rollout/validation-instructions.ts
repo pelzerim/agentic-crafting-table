@@ -13,7 +13,7 @@ const LINE_BREAK = /\r\n?|[\u0085\u2028\u2029]/g;
 /** Control characters, C1 included, other than tab and newline. */
 const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g;
 /** A text as it is saved, sent and shown: every line break a newline, no other control character, trimmed. */
-const cleaned = (text: string) => text.replace(LINE_BREAK, '\n').replace(CONTROL, '').trim();
+export const cleaned = (text: string) => text.replace(LINE_BREAK, '\n').replace(CONTROL, '').trim();
 /** A title as one plain line: cleaned like a text, every line break a space, no format character (zero-width, bidi), runs of whitespace one space. */
 export const oneLine = (title: string) => cleaned(title).replace(/\p{Cf}/gu, '').replace(/\s+/g, ' ').trim();
 /** A cleaned text within the cap, without half a character at the cut. */

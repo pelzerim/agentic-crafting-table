@@ -33,7 +33,9 @@ export function codexGuide(project: GuideProject, binding: { agentNodeId: string
 const fieldsSchema = z.object({ provider: z.literal('codex').default('codex'), cwd: z.string().min(1, 'Select a working directory for this session or its project').max(4096), model: z.string().trim().min(1).max(100), task: z.string().max(32_000).default('') });
 export function prepareCodex(input: AgentPreparation): PreparedSession {
   const { request, state, runtime, capability } = input;
-  const source = JSON.parse(JSON.stringify(input.originRequest ? { request: input.originRequest } : { request, ...(input.resumeNodeId ? { resumeNodeId: input.resumeNodeId } : {}), ...(input.continueWork ? { continueWork: true } : {}) }));
+  const source = JSON.parse(JSON.stringify(input.originRequest ? { request: input.originRequest } : { request, ...(input.resumeNodeId ? { resumeNodeId: input.resumeNodeId } : {}), ...(input.continueWork ? { continueWork: true } : {}), ...(input.hosted ? { hosted: input.hosted } : {}) }));
+  const { tools, withoutPermissionPrompts, permissionMode, environment, agentType } = input.hosted ?? {};
+  if (tools || withoutPermissionPrompts || permissionMode || environment || agentType) throw new Error('Codex cannot start this agent: it needs launch options only Claude takes.');
   const saved = readAgentPlan(input.directory, request.requestId);
   if (saved) { if (canonical(saved.source) !== canonical(source)) throw new Error('Agent launch ID was reused with different input'); return saved; }
   const resumedNode = input.resumeNodeId ? state.nodes.find(node => node.id === input.resumeNodeId) : undefined;
@@ -48,8 +50,8 @@ export function prepareCodex(input: AgentPreparation): PreparedSession {
   const binding = { agentNodeId: nodeId, workspaceId };
   const context = codexGuide(project, binding, fields.task);
   const runtimeDirectory = dirname(runtime.entrypoint);
-  // A resumed or imported conversation keeps the effort it already has.
-  const config = { check_for_update_on_startup: false, ...(!resumed && !input.native ? { model_reasoning_effort: DEFAULT_CODEX_EFFORT } : {}),
+  // A resumed or imported conversation keeps the effort it already has; a hosted launch may name its own.
+  const config = { check_for_update_on_startup: false, ...(!resumed && !input.native ? { model_reasoning_effort: input.hosted?.effort ?? DEFAULT_CODEX_EFFORT } : {}),
     'mcp_servers.crafting_table': { command: runtime.executable, args: [join(runtimeDirectory, 'mcp-bridge.cjs')], env: {
       ...(runtime.electronRuntime ? { ELECTRON_RUN_AS_NODE: '1' } : {}), ACT_DATA_DIR: input.directory, ACT_NODE_ID: nodeId, ACT_WORKSPACE_ID: workspaceId, ...(projectId ? { ACT_PROJECT_ID: projectId } : {}),
     } },
@@ -58,14 +60,14 @@ export function prepareCodex(input: AgentPreparation): PreparedSession {
   // working, which was most of what it wrote, and each write went through the recording and the open view.
   const args = nativeConfigArguments(config), terminalArgs = [...args, ...nativeConfigArguments({ 'tui.terminal_title': [] })], launchDirectory = join(input.directory, 'agent-launches', request.requestId);
   const referenceContext = context.referenceContext;
-  const data = { ...(resumed?.data ?? {}), sessionId: request.requestId, ...(nativeSessionId ? { nativeSessionId } : {}), provider: 'codex', workspaceId, cwd, model: fields.model,
+  const data = { ...(resumed?.data ?? {}), ...(!resumed ? input.hosted?.data ?? {} : {}), sessionId: request.requestId, ...(nativeSessionId ? { nativeSessionId } : {}), provider: 'codex', workspaceId, cwd, model: fields.model,
     cliVersion: capability.version, guideVersion: context.toolContext.version, projectSummary: context.projectSummary, launchDirectory,
     ...(input.skill ? { skill: { id: input.skill.id, name: input.skill.name } } : {}) };
   delete (data as Record<string, unknown>).nativeStartedAt;
   const plan: PreparedSession = { requestId: request.requestId, expectedRevision: request.expectedRevision, nodeId, action: resumed ? 'agent.resume' : 'agent.create', source,
     launch: { sessionId: request.requestId, requestId: request.requestId, nodeId, ...(resumed ? { predecessorId: String(resumed.data.sessionId) } : {}), workspaceId, executable: capability.executable, args: terminalArgs, cwd, cols: 100, rows: 30,
       native: { provider: 'codex', nativeSessionId, ...(!resumed && !input.native ? { model: fields.model } : {}), ...(resumed?.data.guideVersion === context.toolContext.version ? { contextDelivered: true } : {}), instructions: context.systemPrompt, context: referenceContext, config,
-        serverArguments: args, ...(input.continueWork ? { initialPrompt: RECOVERY_PROMPT } : input.skill ? { initialPrompt: input.skill.prompt } : fields.task ? { initialPrompt: context.initialPrompt } : {}) } },
+        serverArguments: args, ...(input.continueWork ? { initialPrompt: RECOVERY_PROMPT } : input.skill ? { initialPrompt: input.skill.prompt } : input.hosted ? { initialPrompt: input.hosted.prompt } : fields.task ? { initialPrompt: context.initialPrompt } : {}) } },
     commands: resumed ? [{ type: 'item.update', id: nodeId, data }, { type: 'node.update', id: nodeId, activity: 'unknown', attention: 'none', summary: 'Resuming Codex…' }]
       : [{ type: 'item.add', id: nodeId, resourceId: request.resourceId, pluginId: 'agent.session', title: request.title, data, projectId, position: request.position, ...creationNear(request), ...(request.hidden ? { hidden: request.hidden } : {}) }, { type: 'node.update', id: nodeId, activity: 'unknown', attention: 'none', summary: 'Starting Codex…' }],
   };

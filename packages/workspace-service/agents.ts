@@ -65,10 +65,10 @@ type HookEvent = z.infer<typeof hookSchema>;
 const TEAM_TOOLS = ['SendMessage'];
 type Observations = Pick<SqliteStore, 'observeAgent' | 'readSettings' | 'agentObservation' | 'agentBackground' | 'observeBackground' | 'clearBackground'>;
 
-/** What first-party services use to start a Claude session on a prompt they built. */
+/** What first-party services use to start a session on a prompt they built: Claude unless the request names another provider. */
 export interface HostedAgents {
-  /** Rejects with the reason Claude cannot be started here. */
-  ready(): Promise<unknown>;
+  /** Rejects with the reason the provider, Claude by default, cannot be started here. */
+  ready(provider?: string): Promise<unknown>;
   launch(request: ResourceCreate, hosted: HostedLaunch): Promise<unknown>;
   /** Shows an agent the person placed on a box before its box is ready, and launches it later as the same item. */
   place?(request: ResourceCreate): Promise<void>;
@@ -351,14 +351,18 @@ export class AgentCoordinator {
     return provider.prepare({ request, state, directory: this.directory, runtime: this.options, capability }, this.observations.readSettings().value);
   }
   async launchHosted(request: ResourceCreate, hosted: HostedLaunch) {
-    const saved = readAgentPlan(this.directory, request.requestId);
+    const id = request.data.provider ?? 'claude', saved = readAgentPlan(this.directory, request.requestId);
+    // Another provider than Claude needs a model: one the request does not name is the provider's default, frozen with the plan.
+    const withModel = (model: unknown) => id === 'claude' || (typeof request.data.model === 'string' && request.data.model.trim()) ? request : { ...request, data: { ...request.data, model: model as string } };
     if (saved) {
-      if (canonical(saved.source) !== canonical({ request, hosted })) throw new Error('Agent launch ID was reused with different input');
+      const launched = withModel((saved.source as { request?: ResourceCreate }).request?.data.model);
+      if (canonical(saved.source) !== canonical({ request: launched, hosted })) throw new Error('Agent launch ID was reused with different input');
       return this.sessions.launchPrepared(saved);
     }
-    const provider = agentProvider('claude'), capability = await capabilityFor('claude', boxOf(request.data)), state = await this.control.read();
+    const provider = agentProvider(id), capability = await capabilityFor(id, boxOf(request.data)), state = await this.control.read();
     this.checkBox(state, request.nodeId, request.data);
-    return this.sessions.launchPrepared(provider.prepare({ request, state, directory: this.directory, runtime: this.options, capability, hosted }, this.observations.readSettings().value));
+    const model = id === 'claude' ? undefined : (await provider.models()).default;
+    return this.sessions.launchPrepared(provider.prepare({ request: withModel(model), state, directory: this.directory, runtime: this.options, capability, hosted }, this.observations.readSettings().value));
   }
   private async importNative(request: ResourceCreate, id: string) {
     const saved = readAgentPlan(this.directory, request.requestId);

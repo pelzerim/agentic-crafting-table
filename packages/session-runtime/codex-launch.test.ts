@@ -79,6 +79,31 @@ test('a new Codex session runs at high effort, and a launch the supervisor would
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
+test('a hosted Codex launch opens on the service\'s prompt, keeps its launch data on the item, runs at its effort and is frozen with it', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'craft-codex-hosted-'));
+  try {
+    const control = new WorkspaceControl(new MemoryStore());
+    await control.apply({ type: 'project.create', id: 'p', title: 'Billing', workingDirectory: directory, position: { x: 0, y: 0 } }, 0);
+    const request = () => ({ requestId: randomUUID(), nodeId: randomUUID(), resourceId: randomUUID(), pluginId: 'agent.session', title: 'Validate · App / Deploy', projectId: 'p', hidden: { label: 'validation agent', for: 'rollout' }, data: { provider: 'codex', model: 'fixture-model', cwd: directory } });
+    const input = { state: await control.read(), directory, runtime: { directory, electronRuntime: false, executable: '/host/node', entrypoint: '/host/session-supervisor.cjs' }, capability: { executable: '/native/codex', version: 'fixture' } };
+    const validation = { rolloutNodeId: 'rollout', validationId: 'V1', requestId: 'request-1' };
+    const quick = request(), hosted = { prompt: 'Check whether this rollout works as intended.', data: { validation }, effort: 'low' as const };
+    const plan = prepareCodex({ ...input, request: quick, hosted });
+    assert.equal(plan.launch.native?.initialPrompt, 'Check whether this rollout works as intended.');
+    assert.equal(plan.launch.native?.config.model_reasoning_effort, 'low');
+    assert.ok(plan.launch.native?.serverArguments.includes('model_reasoning_effort="low"'));
+    const added = plan.commands[0] as { type: string; data: Record<string, unknown>; hidden?: unknown };
+    assert.deepEqual([added.type, added.data.validation, added.data.provider, added.hidden], ['item.add', validation, 'codex', { label: 'validation agent', for: 'rollout' }]);
+    assert.deepEqual(plan.source, { request: quick, hosted });
+    assert.equal(canonical(prepareCodex({ ...input, request: quick, hosted })), canonical(plan));
+    assert.throws(() => prepareCodex({ ...input, request: quick, hosted: { ...hosted, prompt: 'Another prompt.' } }), /reused/);
+    const critical = prepareCodex({ ...input, request: request(), hosted: { ...hosted, effort: 'high' } }), normal = prepareCodex({ ...input, request: request(), hosted: { prompt: 'Check.', data: {} } });
+    assert.deepEqual([critical.launch.native?.config.model_reasoning_effort, normal.launch.native?.config.model_reasoning_effort], ['high', 'high']);
+    for (const option of [{ tools: ['workspace_run'] }, { withoutPermissionPrompts: true as const }, { permissionMode: 'plan' }, { environment: { GITHUB_TOKEN: 'placeholder' } }, { agentType: 'reviewer' }])
+      assert.throws(() => prepareCodex({ ...input, request: request(), hosted: { ...hosted, ...option } as typeof hosted }), /Codex cannot start this agent/, JSON.stringify(option));
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
 test('a resumed conversation gets the guide again only when its version changed', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'craft-codex-guide-'));
   try {

@@ -3,7 +3,12 @@
 Releases are Git tags (`vX.Y.Z`); `npm run update` moves a checkout to the newest one. Entries contributed by others name
 their pull request and author.
 
-## Unreleased
+## 0.32.0 — 2026-12-10
+
+### Rollouts
+- **Validations read the pull requests first**: a validation now gets the description of each pull request behind the rollout and of those it ships, as far as the table already has them (up to 3,000 characters each and 12,000 in all, template comments left out), and is told to read them first, check what they say the change does in the regions, clusters and components they name, and follow an “Agent validation instructions” section as added checks, which cannot change what counts as a pass. A description that is clipped or missing sends it to the pull request itself. Quick checks too.
+- **Auto validate covers every rollout an auto deploy does not follow**: when auto deploy was started from one rollout of a merged pull request, the pull request's other rollouts were validated by nobody and their approvals were not held. Auto validate now steps back only for the rollouts the armed auto deploy follows.
+- **Validations on Codex**: Settings → Items → Rollout → **Validation agent** chooses whether the validation agents the table starts itself run on Claude (the default) or Codex: Validate, Approve and validate, Auto validate, Auto deploy and Start a new agent. Quick checks run Codex on low effort and Slow and critical ones on high. After a switch, the next validation starts a new hidden agent on the chosen provider instead of asking the rollout's earlier one; an agent already on the map is asked as before. Known limit: on Codex a validation of a larger rollout (about eight or more shipped pull requests with descriptions) cannot start yet, because its request is longer than the opening prompt the app allows Codex; it ends inconclusive. Use Claude for those until this is fixed.
 
 ### Fixes
 - **A large board no longer freezes when an item is merged or converted**: rechecking every connection after a provider item resolved to one already on the board, or after a link became a typed item, compared each connection with every other. On a board of about 2,000 items and 2,400 connections that held the workspace service for 30 to 40 seconds at a time, so the map stuttered and calls ended in “timed out; reconcile before retrying”. The check now reads the board once (about 20 ms on that board). (#58, @shiini2)

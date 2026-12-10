@@ -268,7 +268,7 @@ export async function startWorkspaceService(directory: string, registry?: Resour
   // An injected provider set is isolated: omitted capabilities must never fall
   // through to a real account or native provider during fixture execution.
   const reviewSources = providers ? providers.reviews ?? {} : nativeReviewSources(connections);
-  const hostedAgents: HostedAgents | undefined = agents && terminals ? { ready: () => agentProvider('claude').probe(), launch: (request, hosted) => agents.launchHosted(request, hosted), place: request => agents.place(request), launchPlaced: request => agents.launchPlaced(request), resume: nodeId => agents.resume(nodeId, randomUUID()), fallbackDirectory: () => terminals.fallbackDirectory() } : undefined;
+  const hostedAgents: HostedAgents | undefined = agents && terminals ? { ready: (provider = 'claude') => agentProvider(provider).probe(), launch: (request, hosted) => agents.launchHosted(request, hosted), place: request => agents.place(request), launchPlaced: request => agents.launchPlaced(request), resume: nodeId => agents.resume(nodeId, randomUUID()), fallbackDirectory: () => terminals.fallbackDirectory() } : undefined;
   const architecture = new ArchitectureRequests(directory, store, control, reviewSources, agents ? (request, hosted) => agents.launchHosted(request, hosted) : undefined, folder => { trustClaudeFolder(folder); });
   const reviews = terminals && Object.keys(reviewSources).length ? new ReviewCoordinator(directory, store, control, terminals, reviewSources, broadcast, providers?.reviewRuntime) : undefined;
   const checkouts = new ComparisonPruner(directory, store, terminals, () => !closing && lifecycle.allowsBackgroundWork);

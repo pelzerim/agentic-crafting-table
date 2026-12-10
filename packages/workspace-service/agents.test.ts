@@ -1059,6 +1059,9 @@ test('a hosted launch for a box, such as the setup agent, uses the box\'s CLI an
     assert.equal(launched[0].supervisorId, box);
     assert.equal(launched[0].launch.executable, '/usr/local/bin/claude');
     assert.equal(launched[0].launch.args.at(-1), 'Set the box up');
+    await assert.rejects(coordinator.launchHosted({ requestId: randomUUID(), nodeId: setupNode, resourceId: randomUUID(), pluginId: 'agent.session', title: 'Validate', position: { x: 0, y: 0 }, data: { provider: 'codex', runsOn: box, cwd: '/home/ubuntu' } }, { prompt: 'Check the rollout', data: {} }),
+      /Codex does not run on a box yet/, 'a hosted launch starts the provider its request names');
+    assert.equal(launched.length, 1);
   } finally { store.close(); await rm(directory, { recursive: true, force: true }); }
 });
 

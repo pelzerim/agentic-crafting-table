@@ -18,12 +18,13 @@ import { RolloutValidations } from './rollout-validation.ts';
 import { rolloutDiscoveryKey } from '../provider-runtime/github-status.ts';
 import type { RolloutObservation } from '../provider-runtime/github-rollout.ts';
 import { NEW_VALIDATION_AGENT, VALIDATION_AGENT } from '../../src/resource-plugins/items/github-rollout/validation.ts';
+import type { ValidationAgentProvider } from '../../src/resource-plugins/items/github-rollout/validation-agent.ts';
 import { ARCHIVED_VALIDATION_AGENT_KEPT_MS, HIDDEN_AGENT_IDLE_MS, NO_REPORT_AFTER_MS, NO_REPORT_DEADLINE_MS } from './rollout-validation.ts';
 
 const NOT_INSTALLED = 'Claude Code is not installed. Install and sign in to the Claude CLI, then retry.';
 /** A rollout in a project, discovered by a merged pull request in another project, with no agent connected. The
  * starter commits a launch as the Claude provider does: one item placed by its anchors, with its connections. */
-async function fixture(options: { starter?: boolean; floating?: boolean; speed?: 'quick' | 'critical'; instructions?: string; deploying?: (pullResourceId: string) => boolean } = {}) {
+async function fixture(options: { starter?: boolean; floating?: boolean; speed?: 'quick' | 'critical'; instructions?: string; deploying?: (pullResourceId: string) => boolean; provider?: ValidationAgentProvider } = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'craft-validation-start-')), store = new SqliteStore(join(directory, 'workspace.sqlite')), control = new WorkspaceControl(store);
   const apply = async (commands: WorkspaceCommand[]) => control.dispatch({ commandId: randomUUID(), expectedRevision: (await control.read()).revision, actor: { kind: 'user', id: 'test' }, commands });
   const home = options.floating ? {} : { projectId: 'web' };
@@ -43,27 +44,29 @@ async function fixture(options: { starter?: boolean; floating?: boolean; speed?:
   const resources = { async context() { return { resourceId: 'rollout-r', title: 'App / Deploy', sourceUrl: observation.url, content: 'App / Deploy\nOngoing · 0/1 jobs finished' }; },
     async cached() { return { detail: observation }; }, async refreshPresentation() {} } as unknown as ResourceCoordinator;
   const launches: { request: ResourceCreate; hosted: HostedLaunch }[] = [];
-  const starter = { unready: undefined as string | undefined, failure: undefined as Error | undefined, probes: 0,
-    async ready() { this.probes++; if (this.unready) throw new Error(this.unready); },
+  const starter = { unready: undefined as string | undefined, failure: undefined as Error | undefined, probes: 0, probed: [] as (string | undefined)[],
+    async ready(provider?: string) { this.probes++; this.probed.push(provider); if (this.unready) throw new Error(this.unready); },
     fallbackDirectory: () => '/work/recent',
     async launch(request: ResourceCreate, hosted: HostedLaunch) {
       launches.push({ request, hosted });
       if (this.failure) throw this.failure;
       await applyAtHead(control, { commandId: `${request.requestId}:node`, actor: { kind: 'user', id: 'desktop' }, commands: [
         { type: 'item.add', id: request.nodeId, resourceId: request.resourceId, pluginId: 'agent.session', title: request.title, projectId: request.projectId, position: request.position, ...creationNear(request),
-          ...(request.hidden ? { hidden: request.hidden } : {}), data: { ...hosted.data, provider: 'claude', sessionId: request.requestId, cwd: request.data.cwd } },
+          ...(request.hidden ? { hidden: request.hidden } : {}), data: { ...hosted.data, provider: request.data.provider, sessionId: request.requestId, cwd: request.data.cwd } },
         ...creationConnections(requestConnections(request), request.nodeId)] });
     } };
   let now = Date.parse('2026-10-07T13:10:00Z');
   const skillLists: [string, string][] = [];
   const skills = async (provider: string, cwd: string) => { skillLists.push([provider, cwd]); return ['grafana', 'kubectl-logs']; };
-  const validations = new RolloutValidations(store, control, resources, sessions, async () => {}, { now: () => now, skills, ...(options.deploying ? { deploying: options.deploying } : {}), ...(options.starter === false ? {} : { starter }) });
+  let provider = options.provider;
+  const validations = new RolloutValidations(store, control, resources, sessions, async () => {}, { now: () => now, skills, ...(options.deploying ? { deploying: options.deploying } : {}), ...(options.starter === false ? {} : { starter }),
+    ...(provider ? { validationAgentProvider: () => provider ?? 'claude' } : {}) });
   const run = (input: object) => validations.run('rollout', input);
   const start = (requestId = randomUUID()) => run({ operation: 'trigger', sourceResourceId: 'rollout-r', value: NEW_VALIDATION_AGENT, requestId });
   const listed = async () => (await run({ operation: 'list' }) as any).validations as any[];
   const validate = (requestId = randomUUID()) => run({ operation: 'trigger', sourceResourceId: 'rollout-r', value: VALIDATION_AGENT, requestId });
   const node = async (id: string) => (await control.read()).nodes.find(candidate => candidate.id === id)!;
-  return { control, store, apply, run, start, validate, node, listed, validations, starter, launches, inputs, calls, observation, skillLists, now: () => now, tick(ms: number) { now += ms; }, close() { store.close(); rmSync(directory, { recursive: true, force: true }); } };
+  return { control, store, apply, run, start, validate, node, listed, validations, starter, launches, inputs, calls, observation, skillLists, now: () => now, tick(ms: number) { now += ms; }, useProvider(next: ValidationAgentProvider) { provider = next; }, close() { store.close(); rmSync(directory, { recursive: true, force: true }); } };
 }
 
 test('the agent list ends with Start a new agent, which is the only entry when no agent is connected', async () => {
@@ -637,5 +640,90 @@ test('a pull request archived while its auto deploy runs still sets the speed of
     armed = false;
     await f.start();
     assert.equal(f.launches[1].hosted.effort, undefined); assert.equal((await f.listed())[1].speed, undefined);
+  } finally { f.close(); }
+});
+
+test('VALIDATION-AGENT: a new validation agent starts on Claude by default and on Codex when the setting says so, with its record, session and skills', async () => {
+  const plain = await fixture({ speed: 'critical' }), codex = await fixture({ speed: 'critical', provider: 'codex' });
+  try {
+    await plain.start(); await codex.start();
+    assert.deepEqual(plain.launches[0].request.data, { provider: 'claude', cwd: '/work/web' });
+    assert.deepEqual((await plain.listed())[0].agent, { title: 'Validate · App / Deploy', provider: 'claude' });
+    assert.deepEqual(plain.skillLists, [['claude', '/work/web']]);
+    assert.ok(plain.starter.probed.length > 0 && plain.starter.probed.every(provider => provider === 'claude'), JSON.stringify(plain.starter.probed));
+    assert.deepEqual(codex.launches[0].request.data, { provider: 'codex', cwd: '/work/web' });
+    assert.deepEqual((await codex.listed())[0].agent, { title: 'Validate · App / Deploy', provider: 'codex' });
+    assert.deepEqual(codex.skillLists, [['codex', '/work/web']]);
+    assert.ok(codex.starter.probed.length > 0 && codex.starter.probed.every(provider => provider === 'codex'), JSON.stringify(codex.starter.probed));
+    assert.equal(codex.launches[0].hosted.effort, 'high');
+    assert.deepEqual(codex.launches[0].hosted.data.validation, { rolloutNodeId: 'rollout', validationId: 'V1', requestId: (await codex.listed())[0].requestId });
+    assert.match(((await codex.run({ operation: 'options' })) as any).options.at(-1).description, /A new Codex session beside this rollout/);
+    assert.match(((await plain.run({ operation: 'options' })) as any).options.at(-1).description, /A new Claude session beside this rollout/);
+  } finally { plain.close(); codex.close(); }
+});
+
+test('VALIDATION-AGENT: one click and Auto validate ask the rollout\'s hidden validation agent again only while it runs on the chosen provider', async () => {
+  const f = await fixture({ provider: 'claude' });
+  try {
+    const first = await f.validate() as any;
+    await f.run({ operation: 'report', agentNodeId: first.agentNodeId, validationId: 'V1', sequence: 1, ...FINAL });
+    await f.apply([{ type: 'node.update', id: first.agentNodeId, activity: 'idle' }]);
+    f.useProvider('codex');
+    const switched = await f.validate() as any;
+    assert.equal(f.launches.length, 2, 'the idle hidden Claude agent is not asked once the setting is Codex');
+    assert.notEqual(switched.agentNodeId, first.agentNodeId); assert.equal(f.launches[1].request.data.provider, 'codex'); assert.equal(f.inputs.length, 0);
+    await f.run({ operation: 'report', agentNodeId: switched.agentNodeId, validationId: switched.validationId, sequence: 1, ...FINAL });
+    await f.apply([{ type: 'node.update', id: switched.agentNodeId, activity: 'idle' }]);
+    const again = await f.validate() as any;
+    assert.deepEqual([f.launches.length, again.validationId, (await f.listed()).at(-1).agentNodeId], [2, 'V3', switched.agentNodeId], 'the same provider is still asked again');
+    f.useProvider('claude');
+    await f.validate();
+    assert.deepEqual([f.launches.length, (await f.listed()).at(-1).agentNodeId], [2, first.agentNodeId], 'the hidden Claude agent is asked again once the setting is Claude');
+  } finally { f.close(); }
+  const auto = await fixture({ provider: 'claude' });
+  try {
+    await auto.validations.reconcile();
+    const [view] = await auto.listed();
+    await auto.run({ operation: 'report', agentNodeId: view.agentNodeId, validationId: 'V1', sequence: 1, ...FINAL });
+    await auto.apply([{ type: 'node.update', id: view.agentNodeId, activity: 'idle' }]);
+    auto.useProvider('codex');
+    auto.observation.run = { ...auto.observation.run!, run_attempt: 2 }; auto.observation.jobs = auto.observation.jobs.map(job => ({ ...job, id: job.id + 100 }));
+    await auto.validations.reconcile();
+    assert.equal(auto.launches.length, 2, 'Auto validate starts a Codex agent instead of asking the hidden Claude one');
+    assert.equal(auto.launches[1].request.data.provider, 'codex'); assert.equal(auto.inputs.length, 0);
+  } finally { auto.close(); }
+});
+
+test('VALIDATION-AGENT: an agent already on the map is asked on its own provider whatever the setting', async () => {
+  const f = await fixture({ speed: 'critical', provider: 'codex' });
+  try {
+    await connectAgent(f, 'author');
+    await f.apply([{ type: 'link.save', link: { id: 'rollout-author', sourceId: 'rollout', targetId: 'author', kind: 'context', label: '' } }]);
+    const asked = await f.run({ operation: 'trigger', sourceResourceId: 'rollout-r', value: 'author', requestId: randomUUID() }) as any;
+    assert.equal(asked.sent, true); assert.equal(f.launches.length, 0);
+    assert.deepEqual((await f.listed())[0].agent, { title: 'Agent author', provider: 'claude' });
+    assert.ok(!f.skillLists.some(([provider]) => provider === 'codex'), 'no Codex skills are looked up for it');
+    assert.equal((f.inputs[0] as { sessionId: string }).sessionId, 'author-session');
+  } finally { f.close(); }
+});
+
+test('VALIDATION-AGENT: Start a new agent says why the chosen provider cannot start, and a failed probe of one provider is not kept for the other', async () => {
+  const f = await fixture({ provider: 'codex' });
+  try {
+    const entry = async () => (await f.run({ operation: 'options' }) as any).options.at(-1);
+    f.starter.unready = 'Codex CLI is not installed. Install and sign in to Codex, then retry.';
+    assert.deepEqual([(await entry()).disabled, (await entry()).description], [true, 'Codex CLI is not installed. Install and sign in to Codex, then retry.']);
+    f.starter.unready = undefined; f.useProvider('claude');
+    assert.equal((await entry()).disabled, undefined, 'Claude is probed on its own');
+  } finally { f.close(); }
+});
+
+test('VALIDATION-AGENT: a Codex launch that fails ends the validation inconclusive with the launch error', async () => {
+  const f = await fixture({ provider: 'codex' });
+  try {
+    f.starter.failure = Object.assign(new Error('Codex CLI is not installed. Install and sign in to Codex, then retry.'), { code: 'INVALID_REQUEST' });
+    await assert.rejects(f.start(), /^Error: The new agent could not start\. Codex CLI is not installed/);
+    const [view] = await f.listed();
+    assert.deepEqual([view.state, view.verdict, view.agent.provider], ['final', 'inconclusive', 'codex']);
   } finally { f.close(); }
 });

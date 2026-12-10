@@ -206,10 +206,23 @@ test('rollout stage rules are a JSON setting, empty by default; a draft that doe
   await expect(rules).toHaveAttribute('placeholder', /"delayMinutes": 10/);
   await rules.fill('[{ "id": "web", "workflow": "(", "stages": [{ "key": "live", "environment": "production" }] }]');
   await dialog.getByRole('button', { name: 'Save settings', exact: true }).click();
-  await expect(dialog.getByRole('alert')).toContainText('Rollout stages settings are invalid: stage rules at 0.workflow: workflow must be a valid regular expression');
+  await expect(dialog.getByRole('alert')).toContainText('Rollout validations settings are invalid: stage rules at 0.workflow: workflow must be a valid regular expression');
   const valid = '[{ "id": "web", "workflow": "^web / release$", "stages": [{ "key": "live", "environment": "live", "delayMinutes": 5 }] }]';
   await rules.fill(valid);
   await dialog.getByRole('button', { name: 'Save settings', exact: true }).click();
   await expect(dialog).toBeHidden();
-  expect((await page.evaluate(() => window.craftingTable.settingsRead())).value.plugins['github.rollout']).toEqual({ stageRules: valid });
+  expect((await page.evaluate(() => window.craftingTable.settingsRead())).value.plugins['github.rollout']).toEqual({ stageRules: valid, validationAgentProvider: 'claude' });
+});
+
+test('the validation agent is a Rollout setting, Claude by default, saved as Codex when chosen', async ({ visual: { page } }) => {
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Settings' });
+  await dialog.getByRole('treeitem', { name: 'Items', exact: true }).locator(':scope > .settings-tree-row').click();
+  await dialog.getByRole('treeitem', { name: 'Rollout', exact: true }).click();
+  const agent = dialog.getByLabel('Validation agent', { exact: true });
+  await expect(agent).toHaveValue('claude');
+  await agent.selectOption('codex');
+  await dialog.getByRole('button', { name: 'Save settings', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  expect((await page.evaluate(() => window.craftingTable.settingsRead())).value.plugins['github.rollout']).toMatchObject({ validationAgentProvider: 'codex' });
 });

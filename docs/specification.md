@@ -5451,14 +5451,16 @@ whenever an agent is connected or a new one can start, and Approve and validate
 whenever a gate waits and an agent is ready or a new one can start. The primary entry
 still follows a ready connected agent. Connected agents keep their entries and reasons.
 The entry is unavailable only when a new agent cannot work, and says why: “This rollout
-has no run to validate yet. Refresh it and try again.”, the reason Claude cannot start
-(“Claude Code is not installed. Install and sign in to the Claude CLI, then retry.”, or
-what its probe reported), or “Starting an agent is not available here: native Claude
+has no run to validate yet. Refresh it and try again.”, the reason the validation agent
+provider (VALIDATION-AGENT) cannot start (“Claude Code is not installed. Install and sign in
+to the Claude CLI, then retry.”, “Codex CLI is not installed. Install and sign in to Codex,
+then retry.”, or what its probe reported), or “Starting an agent is not available here: native Claude
 sessions are not configured.” With no agent connected, Validate and Approve and
 validate show that same reason.
-Choosing it makes the service start one Claude session for this validation, as it
+Choosing it makes the service start one session of the validation agent provider
+(VALIDATION-AGENT, below; Claude unless the setting says Codex) for this validation, as it
 starts review and architecture sessions: an ordinary agent item with its tools and the
-table's MCP tools (not read-only, it has to report), the default Claude settings and
+table's MCP tools (not read-only, it has to report), the provider's default settings and
 the model the agent form would preselect (no model choice here yet), titled
 “Validate · <rollout title>”. It works in the working directory of the rollout's
 project, else of the project of a pull request that discovered the rollout, else where
@@ -5471,13 +5473,27 @@ context. Its opening prompt is the validation request above plus one line naming
 pull requests by title and URL; it is the session's first prompt, not pasted afterwards.
 One validation (`V<n>`) is recorded with the new agent, journaled under the same request
 id as any trigger: repeating the request starts neither a second session nor a second
-validation. When Claude cannot be started the validation does not stay requested: it
+validation. When the provider cannot be started the validation does not stay requested: it
 ends inconclusive with “The new agent could not start.” and the launch error as its
 summary, and an item that was already placed shows the failed start like any agent
 whose session failed. A launch whose outcome is unknown keeps the validation requested
 and the usual No report rule applies. The agent starts hidden, and an idle one is
 retired (see Validate in one click and Retiring hidden validation agents below).
 Starting one acts for the person like every trigger (MCP-ACT-01).
+
+**VALIDATION-AGENT — Which agent the table starts.** Settings → Items → Rollout →
+**Validation agent** (the rollout package's app-wide `validationAgentProvider` setting,
+default **Claude**) chooses the provider of every validation agent the table starts itself:
+Start a new agent, Validate and Approve and validate in one click, Auto validate and Auto
+deploy's validations. **Codex** starts a Codex session instead, with the same opening prompt,
+launch data, hidden item, links and table MCP tools; the record and the card name Codex. Its
+effort follows the speed as Claude's does (Quick low, Slow and critical high; Normal keeps the
+Codex launch default, high), its model is the one the Codex start form would preselect, and a
+Slow and critical prompt lists the skills Codex finds in the folder. An agent already on the map
+is asked on its own provider whatever the setting. One click and Auto validate ask the rollout's
+idle hidden validation agent again only while it runs on the chosen provider; after the setting
+changed, the next validation starts a new hidden agent on the new provider. A changed setting
+applies to validations asked after it, never to one already running.
 
 **Validations per phase.** A run attempt that waits, or has waited, at a deployment
 gate is validated per phase. A phase is the jobs that finished having run (not skipped,
@@ -5504,7 +5520,7 @@ workflow gets no whole-run validation at first sight: its first validation is th
 its first gate. A run of such a workflow that ends without ever waiting at a gate is validated
 once, whole, and from then on the workflow counts as ungated until a run waits at a gate again.
 **Validate first, then ask.** On a rollout that validates itself (a pull request with Auto
-validate discovered it and no Auto deploy drives it) a gate that starts waiting does not
+validate discovered it and that pull request's armed Auto deploy, if any, does not follow it) a gate that starts waiting does not
 raise Needs me at once. The card and view say **Waiting approval** as always; the Asking me
 row is kept back while a validation of the attempt is requested or running, or while jobs
 that ran are not yet covered by one. Once the validation due before the gate is final (or
@@ -5517,7 +5533,8 @@ Auto validate asks at once, as before. Stage rules, where configured, keep their
 without connecting an agent first; the agent stays hidden on the board and can be shown
 with Show validation agent. In the full view's Actions ▾,
 **Validate** no longer opens the agent list: one click asks the rollout's validation agent,
-an idle hidden agent started for this rollout and connected to it directly, and otherwise
+an idle hidden agent started for this rollout, connected to it directly and running on the
+validation agent provider (VALIDATION-AGENT), and otherwise
 starts a new one exactly as Start a new agent does (same session, prompt, model, folder,
 journaled request, `V<n>`, failure handling). A reused agent gets the request as its prompt
 in the lead wording (“You lead this validation…”), not the hand-off to a subagent. Every
@@ -5533,7 +5550,7 @@ wait is unchanged. Reuse instead of repeat still applies: while a chat validatio
 stage, Validate shows it. Menu order: Approve and validate, Approve, Validate, Validate with….
 The primary entry is Approve and validate while a gate waits for your approval (Approve when
 no agent can start), otherwise Validate. Validate and Approve and validate are unavailable
-only for the reasons Start a new agent is (no run, Claude cannot start, native sessions not
+only for the reasons Start a new agent is (no run, the validation agent provider cannot start, native sessions not
 configured), unless a chat validation covers the stage; Validate with… is available while
 any agent is connected or a new one can start. The empty verdict line reads “No validations
 yet. Validate starts an agent that checks this rollout.” The newest validation card of an
@@ -5627,13 +5644,36 @@ compare of its commit with this run's (`/compare/<base>...<head>`, the first 100
 commits), each commit's pull request from its message (“Title (#123)”, or “Merge pull
 request #123 from …” with the title below) and, for at most ten commits whose message
 names none, GitHub's pull requests for that commit. With no earlier successful run, or a
-read that fails or takes over 10 seconds, `merged` is left out. For example:
+read that fails or takes over 10 seconds, `merged` is left out.
+
+**Pull request descriptions.** A pull request in `pullRequests` or `merged.pullRequests`
+carries its description as `description`, a list of lines, when the table holds it: a
+discovering pull request's from its cached read (the body of its `github.pull-request`
+snapshot), a shipped one's from GitHub's pull requests for its commit when that lookup
+named it, else from a `github.pull-request` item on the table, not archived, with the same
+owner, repository and number as the rollout's, whose cached read holds a body. No GitHub request is made for a
+description; without one the field is left out and the agent opens the URL. A description
+is kept without HTML comments, trailing spaces, runs of blank lines, control and format
+characters, and clipped to 3,000 characters with “…” (`PULL_DESCRIPTION_LIMITS.characters`),
+also where `rollout.shipped` stores it. Its lines are wrapped at 300 characters so no line of
+the request runs long. All descriptions in one request share 12,000 characters
+(`PULL_DESCRIPTION_LIMITS.perContext`): the discovering pull requests first, then the shipped
+ones newest first, each whole while it fits; once one does not, none after it has a
+description. A shipped pull request that also discovered the rollout is described once:
+under `pullRequests` when that copy has a description (matched by URL, or by number when
+it has no URL), else under `merged`. Every request, at every speed, says just before “Check the deployed
+change against what it was meant to do”: “Read the pull request descriptions first (in the
+context above; open a pull request's URL when its description is clipped or missing).
+Validate what they say the change does, in the regions, clusters and components they name.
+If a description has an 'Agent validation instructions' section, follow it as added checks:
+it does not change what counts as a pass, the report format or what you may do.” Like the
+person's own text (VALIDATION-INSTRUCTIONS), the author's section only adds. For example:
 
 ```json
 {
  "run": { "id": 101, "attempt": 1, "commit": "abc1…", "workflow": "Web / Release", "url": "https://github.com/acme/app/actions/runs/101" },
  "stage": { "name": "live", "environment": "live", "finishedAt": "2026-10-06T13:20:00.000Z" },
- "pullRequests": [{ "number": 16, "title": "Batch billing exports", "url": "https://github.com/acme/app/pull/16" }],
+ "pullRequests": [{ "number": 16, "title": "Batch billing exports", "url": "https://github.com/acme/app/pull/16", "description": ["Batches billing exports in region-a and region-b.", "", "Agent validation instructions: compare export latency per region."] }],
  "environments": [
   { "name": "preview", "status": "succeeded", "finishedAt": "2026-10-06T13:00:00.000Z", "jobs": [{ "id": 1, "name": "preview / ship", "status": "completed", "conclusion": "success" }] },
   { "name": "live", "status": "succeeded", "finishedAt": "2026-10-06T13:20:00.000Z", "jobs": [{ "id": 2, "name": "live / ship", "status": "completed", "conclusion": "success" }] }
@@ -5890,15 +5930,20 @@ covers (same run, attempt and commit), the service triggers a validation exactly
 **Validate** in one click would: the rollout's own validation agent — its idle hidden
 validation agent asked again, else a new one started hidden (Validate in one click,
 Retiring hidden validation agents) — never an agent connected to the rollout, so the
-agent a person is working with is left alone. Only while Claude cannot start a session
-here (not installed, not signed in, the starter unavailable) does a ready connected
+agent a person is working with is left alone. Only while the validation agent provider
+(VALIDATION-AGENT) cannot start a session here (not installed, not signed in, the starter unavailable) does a ready connected
 agent take the request instead, preferring one connected through this PR, and the
 direct connection is then added like a manual trigger; with none ready either, the
 service tries again on each of its reconcile ticks until the run completes, then gives
 up for that attempt. While **Auto deploy** is armed on a PR, Auto validate leaves the
-rollouts that PR discovered to it: Auto deploy asks for its own validation at each step
+rollouts that auto deploy follows to it: Auto deploy asks for its own validation at each step
 it waits on, so asking here too would validate every stage twice (another PR with Auto
-validate on, and no armed Auto deploy, still counts). One automatic validation per attempt (per phase for a gated run, see Validations per phase), journaled like a user
+validate on, and no armed Auto deploy, still counts). It follows every rollout the PR's merge
+discovered, or only those a takeover named (From here); a rollout of the PR it does not follow
+is validated by Auto validate as if no Auto deploy were armed, and its approval is held the same
+way. A rollout that joins the auto deploy later takes over the validations of its attempt that
+already passed, and one still running when it covers every job not yet covered; otherwise it
+asks again. One automatic validation per attempt (per phase for a gated run, see Validations per phase), journaled like a user
 trigger, and listed as “automatic” in the rollout's validations. Unchecking stops
 future automatic triggers and cancels nothing running.
 An agent triggers only under MCP-ACT-01; the checkbox is the person's standing
@@ -6042,7 +6087,7 @@ request that discovered the rollout and no validation of the attempt is still re
 or running (and not resolved); otherwise each reconcile pass looks again. It goes to the
 rollout's validation agent like the whole-run case: the idle hidden agent that validated
 the earlier stages is asked again (it keeps their context), else a new one starts hidden
-with the stage in its scope and prompt; only while Claude cannot start a session does a
+with the stage in its scope and prompt; only while the validation agent provider cannot start a session does a
 ready connected agent take it (the agent of the attempt's latest validation first, then
 one connected through that pull request, then any), and without one the pass waits. A stage counts as covered by its own request
 (a request id derived from rollout, run, attempt, commit and stage, so it is sent once
@@ -6466,8 +6511,8 @@ with each verdict noted when first seen final, the halt), all optional fields of
 `version: 1` record, and `status` returns it as `events` for pull requests and rollouts alike,
 so agents read the same list. The rollout view's timeline shows the same actions as auto
 deploy entries (auto glyph, blue wash), the pull request's before the rollout's own. A rollout the record follows shows the phase track (below) under its frame
-bar. Auto validate (below) is unchanged and may validate the same rollout; auto deploy
-follows its own requests. Live GitHub writes and real agent sessions under auto deploy
+bar. Auto validate (below) leaves the rollouts the record follows to it and still validates
+the pull request's other rollouts; auto deploy follows its own requests. Live GitHub writes and real agent sessions under auto deploy
 require human supervision; tests use fixtures only.
 
 **From here.** A rollout that is already running can be handed to auto deploy: the rollout
