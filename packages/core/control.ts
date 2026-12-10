@@ -6,7 +6,7 @@ import type { MapLayout } from '../../src/graph/snap.ts';
 import { snapPosition } from '../../src/graph/snap.ts';
 import * as z from 'zod/v4';
 import { resourceCardinality } from '../../src/graph/resource-links.ts';
-import { ITEM_SIZES, existingRelationship, saveLink } from '../../src/graph/graph.ts';
+import { ITEM_SIZES, existingRelationship, saveLink, validateLinks } from '../../src/graph/graph.ts';
 import type { GraphNode } from '../../src/graph/graph.ts';
 import { ITEM_GAP, layoutFootprints, moveItems, repairLayout, resizeItem } from '../../src/graph/movement.ts';
 import { arrivalPlacement } from '../../src/graph/project-arrival.ts';
@@ -701,7 +701,7 @@ function applyToDraft(state: WorkspaceState, command: WorkspaceCommand, registry
             // are immutable historical context, not rewritten here.
             for (const node of state.nodes) if (node.resourceId === record.id) node.resourceId = existing.id;
             state.resources = state.resources.filter(r => r.id !== record.id);
-            for (const link of state.links) saveLink(state.nodes, state.links, link, resourceCardinality(state.resources, registry));
+            validateLinks(state.nodes, state.links, resourceCardinality(state.resources, registry));
           } else state.resources = state.resources.map(r => r.id === record.id ? updated : r);
           break;
         }
@@ -726,7 +726,7 @@ function applyToDraft(state: WorkspaceState, command: WorkspaceCommand, registry
             // A kept title is recorded like a generated one: provider refreshes leave it alone.
             if (command.keepTitle) alias.generatedTitle = alias.title; else delete alias.generatedTitle;
           }
-          for (const link of state.links) saveLink(state.nodes, state.links, link, resourceCardinality(state.resources, registry));
+          validateLinks(state.nodes, state.links, resourceCardinality(state.resources, registry));
           break;
         }
         case 'item.update':
@@ -750,7 +750,7 @@ function applyToDraft(state: WorkspaceState, command: WorkspaceCommand, registry
             if (command.type === 'item.update') throw new Error('Another resource already represents this provider item');
             for (const node of state.nodes) if (node.resourceId === record.id) node.resourceId = existing.id;
             state.resources = state.resources.filter(r => r.id !== record.id).map(r => r.id === existing.id ? { ...r, data: command.data } : r);
-            for (const link of state.links) saveLink(state.nodes, state.links, link, resourceCardinality(state.resources, registry));
+            validateLinks(state.nodes, state.links, resourceCardinality(state.resources, registry));
           } else state.resources = state.resources.map(r => r.id === record.id ? updated : r);
           break;
         }

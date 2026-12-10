@@ -52,13 +52,34 @@ export function unblockedSince<T extends Node>(before: BlockingState<Node>, node
 }
 
 /** Refuses a blocks link whose target already blocks its source, directly or through other items. */
+/** Whether the blocks links form no cycle between items (aliases count as one item): then no single link can close one. */
+export function blockingAcyclic(nodes: readonly GraphNode[], links: readonly GraphLink[]) {
+  const byId = new Map(nodes.map(node => [node.id, node])), next = new Map<string, string[]>(), incoming = new Map<string, number>();
+  for (const link of links) {
+    const from = byId.get(link.sourceId), to = byId.get(link.targetId);
+    if (link.kind !== 'blocks' || !from || !to) continue;
+    const source = identity(from), target = identity(to), held = next.get(source);
+    if (held) held.push(target); else next.set(source, [target]);
+    incoming.set(target, (incoming.get(target) ?? 0) + 1);
+    if (!incoming.has(source)) incoming.set(source, 0);
+  }
+  const free = [...incoming].filter(([, count]) => !count).map(([key]) => key);
+  for (let i = 0; i < free.length; i++) for (const to of next.get(free[i]) ?? []) {
+    const left = incoming.get(to)! - 1;
+    incoming.set(to, left);
+    if (!left) free.push(to);
+  }
+  return free.length === incoming.size;
+}
+
 export function assertNoBlockingCycle(nodes: readonly GraphNode[], links: readonly GraphLink[], link: GraphLink) {
   const byId = new Map(nodes.map(node => [node.id, node])), source = byId.get(link.sourceId)!, target = byId.get(link.targetId)!;
   const next = new Map<string, string[]>();
   for (const existing of links) {
     const from = byId.get(existing.sourceId), to = byId.get(existing.targetId);
     if (existing.kind !== 'blocks' || existing.id === link.id || !from || !to) continue;
-    next.set(identity(from), [...next.get(identity(from)) ?? [], identity(to)]);
+    const held = next.get(identity(from));
+    if (held) held.push(identity(to)); else next.set(identity(from), [identity(to)]);
   }
   const goal = identity(source), direct = next.get(identity(target))?.includes(goal);
   const seen = new Set<string>(), queue = [identity(target)];
