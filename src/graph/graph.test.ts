@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { automaticLink, collectConnectedContext, impliedLinks, incomingContextSources, moveNode, moveProject, saveLink, shownLinks } from './graph.ts';
+import { automaticLink, collectConnectedContext, impliedLinks, incomingContextSources, moveNode, moveProject, saveLink, shownLinks, validateLinks } from './graph.ts';
 import type { GraphLink, GraphNode } from './graph.ts';
 import { buildAgentLaunch } from '../agents/project-context.ts';
 
@@ -202,4 +202,20 @@ test('an implied link is drawn like a hover link: while an end or the link itsel
   assert.deepEqual(shown(['C']), ['AB', 'BC', 'AC']);
   assert.deepEqual(shown(['AC']), ['AB', 'BC', 'AC']);
   assert.deepEqual(shownLinks(links, new Set()).map(link => link.id), ['AB', 'BC', 'AC']);
+});
+
+test('checking every link of a large board stays fast and still refuses what one link would', () => {
+  const many: GraphNode[] = Array.from({ length: 2000 }, (_, i) => ({ id: `n${i}`, resourceId: `r${i}`, title: `Item ${i}`, position: { x: i, y: 0 } }));
+  const chain: GraphLink[] = Array.from({ length: 1999 }, (_, i) => ({ id: `l${i}`, sourceId: `n${i}`, targetId: `n${i + 1}`, kind: 'reference', label: '' }));
+  const started = performance.now();
+  validateLinks(many, chain);
+  assert.ok(performance.now() - started < 2000, 'one pass over the board, not one per link');
+  const fan: GraphLink[] = chain.map((link, i) => ({ ...link, id: `b${i}`, sourceId: 'n0', targetId: `n${i + 1}`, kind: 'blocks' }));
+  const fanned = performance.now();
+  validateLinks(many, fan);
+  assert.ok(performance.now() - fanned < 2000, 'one item blocking many is checked for cycles once');
+  assert.throws(() => validateLinks(many, [...fan, { ...fan[0], id: 'back', sourceId: 'n7', targetId: 'n0' }]), /Item 7 already blocks Item 0\. .*cycle/);
+  const alias: GraphNode = { ...many[0], id: 'alias' };
+  assert.throws(() => validateLinks([...many, alias], [...chain, { ...chain[0], id: 'again', sourceId: 'n1', targetId: 'alias' }]), /already have/);
+  assert.throws(() => validateLinks(many, chain, node => node.id === 'n5' ? 'one' : 'many'), /Item 5 can connect to only one item/);
 });

@@ -1,6 +1,6 @@
 import type { CardPips, ResourceIndicator } from '../resource-plugins/indicators.ts';
 import type { AttentionOutcome } from './attention.ts';
-import { assertNoBlockingCycle } from './blocking.ts';
+import { assertNoBlockingCycle, blockingAcyclic } from './blocking.ts';
 export const ITEM_SIZES = ['small', 'medium', 'large'] as const;
 export type ItemSize = typeof ITEM_SIZES[number];
 
@@ -182,45 +182,74 @@ export function moveProject(nodes: readonly GraphNode[], projectId: string, posi
 export type RelationshipCardinality = (node: GraphNode) => 'one' | 'many';
 
 const identity = (node: GraphNode) => node.resourceId ? `resource:${node.resourceId}` : `node:${node.id}`;
-const sameEndpoint = (nodes: readonly GraphNode[], nodeId: string, node: GraphNode) => {
-  const candidate = nodes.find(n => n.id === nodeId);
-  return candidate && identity(candidate) === identity(node);
+interface LinkIndex<L extends GraphLink> { byId: Map<string, GraphNode>; touching: Map<string, L[]> }
+/** Nodes by id and links by the items they touch, in link order: validation reads these instead of scanning the board per link. */
+function indexLinks<L extends GraphLink>(nodes: readonly GraphNode[], links: readonly L[]): LinkIndex<L> {
+  const byId = new Map<string, GraphNode>(), touching = new Map<string, L[]>();
+  for (const node of nodes) if (!byId.has(node.id)) byId.set(node.id, node);
+  for (const link of links) {
+    const source = byId.get(link.sourceId), target = byId.get(link.targetId);
+    for (const key of new Set([source && identity(source), target && identity(target)])) {
+      if (!key) continue;
+      const held = touching.get(key);
+      if (held) held.push(link); else touching.set(key, [link]);
+    }
+  }
+  return { byId, touching };
+}
+const sameEndpoint = (byId: ReadonlyMap<string, GraphNode>, nodeId: string, node: GraphNode) => {
+  const candidate = byId.get(nodeId);
+  return candidate !== undefined && identity(candidate) === identity(node);
 };
+function heldRelationship<L extends GraphLink>({ byId, touching }: LinkIndex<L>, link: GraphLink): L | undefined {
+  const source = byId.get(link.sourceId), target = byId.get(link.targetId);
+  if (!source || !target) return undefined;
+  return touching.get(identity(source))?.find(existing => existing.id !== link.id && existing.kind === link.kind && (
+    (sameEndpoint(byId, existing.sourceId, source) && sameEndpoint(byId, existing.targetId, target)) ||
+    (link.kind === 'reference' && sameEndpoint(byId, existing.sourceId, target) && sameEndpoint(byId, existing.targetId, source))
+  ));
+}
 /** Another link that already holds this relationship: same kind between the same items (aliases count as one item),
  * in the same direction, or either direction for a reference. */
 export function existingRelationship<L extends GraphLink>(nodes: readonly GraphNode[], links: readonly L[], link: GraphLink): L | undefined {
-  const source = nodes.find(node => node.id === link.sourceId), target = nodes.find(node => node.id === link.targetId);
-  if (!source || !target) return undefined;
-  return links.find(existing => existing.id !== link.id && existing.kind === link.kind && (
-    (sameEndpoint(nodes, existing.sourceId, source) && sameEndpoint(nodes, existing.targetId, target)) ||
-    (link.kind === 'reference' && sameEndpoint(nodes, existing.sourceId, target) && sameEndpoint(nodes, existing.targetId, source))
-  ));
+  return heldRelationship(indexLinks(nodes, links), link);
 }
 
-export function validateLink(nodes: readonly GraphNode[], links: readonly GraphLink[], link: GraphLink, cardinality: RelationshipCardinality = () => 'many'): void {
+function validateIndexed(nodes: readonly GraphNode[], links: readonly GraphLink[], index: LinkIndex<GraphLink>, link: GraphLink, cardinality: RelationshipCardinality, cycles = true) {
+  const { byId, touching } = index;
   if (!link.id.trim()) throw new Error('A link id is required');
-  const source = nodes.find(node => node.id === link.sourceId);
-  const target = nodes.find(node => node.id === link.targetId);
+  const source = byId.get(link.sourceId);
+  const target = byId.get(link.targetId);
   if (!source || !target) throw new Error('Both endpoints must exist');
   if (source.id === target.id || (source.resourceId && source.resourceId === target.resourceId)) {
     throw new Error('Cannot connect an item to itself');
   }
   if (!['reference', 'context', 'blocks'].includes(link.kind)) throw new Error('Unknown relationship type');
   if (link.kind === 'context' && !target.acceptsContext) throw new Error('Context must point to an agent');
-  if (existingRelationship(nodes, links, link)) throw new Error('These items already have this relationship');
-  if (link.kind === 'blocks') assertNoBlockingCycle(nodes, links, link);
+  if (heldRelationship(index, link)) throw new Error('These items already have this relationship');
+  if (cycles && link.kind === 'blocks') assertNoBlockingCycle(nodes, links, link);
   for (const [endpoint, other] of [[source, target], [target, source]]) {
     if (cardinality(endpoint) !== 'one') continue;
     const neighbors = new Set([identity(other)]);
-    for (const existing of links) {
+    for (const existing of touching.get(identity(endpoint)) ?? []) {
       if (existing.id === link.id) continue; // A link edit replaces its old endpoints atomically.
-      const otherId = sameEndpoint(nodes, existing.sourceId, endpoint) ? existing.targetId
-        : sameEndpoint(nodes, existing.targetId, endpoint) ? existing.sourceId : undefined;
-      const neighbor = nodes.find(n => n.id === otherId);
+      const otherId = sameEndpoint(byId, existing.sourceId, endpoint) ? existing.targetId : existing.sourceId;
+      const neighbor = byId.get(otherId);
       if (neighbor) neighbors.add(identity(neighbor));
     }
     if (neighbors.size > 1) throw new Error(`${endpoint.title} can connect to only one item. Remove or update its existing connection first.`);
   }
+}
+
+export function validateLink(nodes: readonly GraphNode[], links: readonly GraphLink[], link: GraphLink, cardinality: RelationshipCardinality = () => 'many'): void {
+  validateIndexed(nodes, links, indexLinks(nodes, links), link, cardinality);
+}
+
+/** Checks every link against the others, as `validateLink` would one at a time, reading the board once. */
+export function validateLinks(nodes: readonly GraphNode[], links: readonly GraphLink[], cardinality: RelationshipCardinality = () => 'many'): void {
+  // Links that form no cycle together cannot close one alone; a cycle is named link by link.
+  const index = indexLinks(nodes, links), cycles = !blockingAcyclic(nodes, links);
+  for (const link of links) validateIndexed(nodes, links, index, link, cardinality, cycles);
 }
 
 export function saveLink(nodes: readonly GraphNode[], links: readonly GraphLink[], link: GraphLink, cardinality?: RelationshipCardinality): GraphLink[] {
