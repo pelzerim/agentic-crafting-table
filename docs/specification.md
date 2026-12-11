@@ -633,13 +633,14 @@ a start was and a failure's reason ("Mon 5 Oct · 08:30 · Failed: Claude is tur
 session. The store keeps the newest 20 runs per reminder (`reminder_runs`), deleted with the reminder; the snapshot
 carries them as `reminders.runs`.
 **Firing.** The reminders clock fires an agent reminder like any other, once per slot and local day, and marks the
-day done as it starts the run. The run starts the same session the start form does (`agent.create`, with the
-prompt as its first task), on this computer, in the folder as it is: no worktree and no fetch. It lands in the
+day done as it starts the run. The run starts the same session the start form does, through the same create path as `item.create` (placing,
+field checks and `agent.create`, with the prompt as its first task), on this computer, in the folder as it is: no worktree and no fetch. It lands in the
 project beside the reminder's last run while that is on the map in the same project, otherwise beside the project,
 at the nearest clear spot. It is then an ordinary session: Needs me, notifications and its card come from it.
 A run is **skipped** while the session of the last started run is still working, **failed** with its reason when the
 start is refused (the provider is off, the project is gone, agents are unavailable), and **started** with its
-session otherwise.
+session otherwise. Closing the service waits for runs that are starting before it pauses agents, so a run is never
+cut off half-started.
 **Catch-up.** A slot that passed while the service was not running starts on start if it is less than the
 reminder's `catchUpHours` late on the same local day; otherwise it is recorded as **missed** and does not run.
 A day ACT never opened has no slot and no run.

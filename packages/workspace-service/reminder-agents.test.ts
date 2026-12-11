@@ -126,3 +126,11 @@ test('a notice that fired today and then gains an action is done, never snoozed 
   assert.equal(due.length, 1, 'no second notice');
   assert.equal(launches.length, 0, 'the agent starts at the next slot');
 }));
+
+test('pausing the clock waits for a run that is starting, so a shutdown records it', () => fixture(async ({ store, clock, open }) => {
+  store.saveReminders([standup]);
+  const reminders = open();
+  clock.now = at(8, 30); reminders.tick();
+  await reminders.pause();
+  assert.deepEqual(runs(store).map(run => run.outcome), ['started']);
+}));

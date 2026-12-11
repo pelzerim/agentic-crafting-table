@@ -137,6 +137,7 @@ export class Reminders extends EventEmitter<{ due: [ReminderDue] }> {
     this.safeTick();
   }
   private safeTick() { try { this.tick(); } catch { /* A closing store; the next tick tries again. */ } }
-  async pause() { this.cancel?.(); this.cancel = undefined; }
+  /** Stops the clock and waits for runs already starting, so a shutdown never cuts one off half-started. */
+  async pause() { this.cancel?.(); this.cancel = undefined; await this.settled(); }
   async close() { this.closed = true; await this.pause(); await this.settled(); }
 }

@@ -180,9 +180,9 @@ export async function startWorkspaceService(directory: string, registry?: Resour
   // A reminder that starts an agent (MAP-REMINDERS-AGENT) launches the way the person's start form does, on this computer.
   const launchReminder = async (launch: ReminderLaunch) => {
     if (!agents) throw new Error('Agents are not available in this workspace.');
-    const request = reminderLaunchRequest(await control.read(), launch), creation = control.registry.get(request.pluginId)?.creation;
-    if (!validateCreationFields(creation?.fields ?? {}, request.data)) throw new Error('The agent of this reminder cannot start with these settings.');
-    await lifecycle.execute(() => agents.startAgent(request));
+    const request = reminderLaunchRequest(await control.read(), launch);
+    // The same checks and start as item.create from the window; a reminder never names a box.
+    await createItem(request, 'reminder');
     return request.nodeId;
   };
   const reminderRunning = async (nodeId: string) => {
@@ -434,6 +434,20 @@ export async function startWorkspaceService(directory: string, registry?: Resour
     'terminal.create': request => terminals.create({ ...request, sessionId: request.requestId, cwd: request.data.cwd }),
     'agent.create': request => agents!.startAgent(request),
   } : {}) };
+  /** Creates one item the way the start form does: placed, checked against its creation fields and started.
+   * Both item.create and a reminder that starts an agent (MAP-REMINDERS-AGENT) come through here. */
+  async function createItem(fields: unknown, caller: unknown) {
+    const request = placedRequest(resourceCreateSchema.parse(fields), (await control.read()).nodes), creation = control.registry.get(request.pluginId)?.creation;
+    const where = PERSON_ONLY_AGENT_FIELDS.filter(name => request.data[name] !== undefined);
+    if (where.length && (caller !== 'window' || request.placedBy)) throw new Error('Only the person chooses where an agent runs, in the app; an agent cannot start one on a box.');
+    if (!creation?.action || !creators[creation.action]) throw new Error('This item creation action is not available');
+    if (creation.mode !== 'url' && !(creation.resume && (typeof request.data.resumeNodeId === 'string' || typeof request.data.resumeNativeSessionId === 'string')) && !validateCreationFields(creation.fields ?? {}, request.data)) throw new Error('Invalid item creation fields');
+    // An agent item an agent starts is not one the person put in its project (SECRET-09).
+    const agentPlaced = Boolean(request.placedBy) && request.pluginId === 'agent.session';
+    if (agentPlaced) secrets.placedByAgent(request.nodeId);
+    if (typeof request.data.runsOn === 'string') placements.place(await control.read(), request.nodeId, request.data.runsOn, typeof request.data.boxSetupFor === 'string' ? request.data.boxSetupFor : undefined);
+    try { return await lifecycle.execute(() => creators[creation.action!](request)); } finally { if (agentPlaced) secrets.placedByAgent(request.nodeId, false); }
+  }
   const server = createServer(socket => {
     sockets.add(socket); socket.setEncoding('utf8'); socket.setTimeout(5000, () => socket.destroy());
     const writer = new FrameWriter(socket, health);
@@ -553,7 +567,7 @@ export async function startWorkspaceService(directory: string, registry?: Resour
           case 'attention.history': { const input = z.object({ offset: z.number().int().min(0).max(99).default(0), limit: z.number().int().min(1).max(100).default(10) }).strict().parse(args ?? {}); result = store.attentionHistory(input.offset, input.limit); break; }
           case 'lifecycle.active': result = await lifecycle.active(); break;
           case 'lifecycle.preview': result = { sessions: await lifecycle.active(), pending: lifecycle.pendingCount }; break;
-          case 'lifecycle.close': inbox.stop(); terminals?.unwatchGoals(); await agents?.pause(); await reportAdoption.close(); await workflows.pause(); await servicePlugins.pause(); await findings?.close(); await loops.close(); await autoReviews.close(); await reviews?.close(); await architecture.close(); await assignments.pause(); await triage.pause(); await todoSweeper.pause(); await recaps.pause(); await names?.pause(); await checkouts.pause(); await resources.pause(); await summaries?.pause(); await titles?.pause(); await agentTitles?.pause(); await attachTitles?.pause(); await standup.pause(); await updates.pause(); await plots.pause(); await projectSummaries.pause(); await reminders.pause(); result = await lifecycle.close(); break;
+          case 'lifecycle.close': inbox.stop(); terminals?.unwatchGoals(); await reminders.pause(); await agents?.pause(); await reportAdoption.close(); await workflows.pause(); await servicePlugins.pause(); await findings?.close(); await loops.close(); await autoReviews.close(); await reviews?.close(); await architecture.close(); await assignments.pause(); await triage.pause(); await todoSweeper.pause(); await recaps.pause(); await names?.pause(); await checkouts.pause(); await resources.pause(); await summaries?.pause(); await titles?.pause(); await agentTitles?.pause(); await attachTitles?.pause(); await standup.pause(); await updates.pause(); await plots.pause(); await projectSummaries.pause(); result = await lifecycle.close(); break;
           case 'lifecycle.recover': { const input = z.object({ retry: z.boolean().default(false), startupId: z.string().uuid().optional() }).parse(args); result = lifecycle.recover(input.retry, input.startupId); summaries?.start(); titles?.start(); agentTitles?.start(); attachTitles?.start(); standup.start(); updates.start(); plots.start(); projectSummaries.start(); reminders.start(); assignments.start(); triage.start(); todoSweeper.start(); recaps.start(); names?.start(); checkouts.start(); resources.start(); workflows.resume(); findings?.start(); loops.start(); autoReviews.start(); reportAdoption.start(); servicePlugins.start(); agents?.start(); terminals?.monitor(); if (goals) terminals?.watchGoals((supervisorId, goal) => goals.apply(supervisorId, goal)); break; }
           case 'agent.hook': if (!agents) throw new Error('Native agents are not configured'); result = await agents.hook(args); break;
           case 'plugins.discover': {
@@ -589,16 +603,7 @@ export async function startWorkspaceService(directory: string, registry?: Resour
           case 'capabilities': result = { creationActions: [...Object.keys(creators), ...control.registry.describe().filter(plugin => plugin.creation?.action === 'resource.attach' && plugins.capabilities(plugin.id).load).map(plugin => `resource.attach:${plugin.id}`)], providers: connections.describe() }; break;
           case 'item.create': {
             const { caller, ...fields } = args as Record<string, unknown>;
-            const request = placedRequest(resourceCreateSchema.parse(fields), (await control.read()).nodes), creation = control.registry.get(request.pluginId)?.creation;
-            const where = PERSON_ONLY_AGENT_FIELDS.filter(name => request.data[name] !== undefined);
-            if (where.length && (caller !== 'window' || request.placedBy)) throw new Error('Only the person chooses where an agent runs, in the app; an agent cannot start one on a box.');
-            if (!creation?.action || !creators[creation.action]) throw new Error('This item creation action is not available');
-            if (creation.mode !== 'url' && !(creation.resume && (typeof request.data.resumeNodeId === 'string' || typeof request.data.resumeNativeSessionId === 'string')) && !validateCreationFields(creation.fields ?? {}, request.data)) throw new Error('Invalid item creation fields');
-            // An agent item an agent starts is not one the person put in its project (SECRET-09).
-            const agentPlaced = Boolean(request.placedBy) && request.pluginId === 'agent.session';
-            if (agentPlaced) secrets.placedByAgent(request.nodeId);
-            if (typeof request.data.runsOn === 'string') placements.place(await control.read(), request.nodeId, request.data.runsOn, typeof request.data.boxSetupFor === 'string' ? request.data.boxSetupFor : undefined);
-            try { result = await lifecycle.execute(() => creators[creation.action!](request)); } finally { if (agentPlaced) secrets.placedByAgent(request.nodeId, false); }
+            result = await createItem(fields, caller);
             break;
           }
           case 'apply': {
@@ -660,6 +665,8 @@ export async function startWorkspaceService(directory: string, registry?: Resour
       health.stop();
       await reportAdoption.close();
       await workflows.pause();
+      // Reminder runs that are starting finish before agents pause (MAP-REMINDERS-AGENT).
+      await reminders.close();
       await inbox.close(); await agents?.pause(); await assignments.pause(); await triage.pause(); await todoSweeper.pause(); await recaps.pause(); await names?.pause(); await checkouts.pause(); await resources.pause();
       await summaries?.close();
       await titles?.close();
@@ -669,7 +676,6 @@ export async function startWorkspaceService(directory: string, registry?: Resour
       await updates.close();
       await plots.close();
       await projectSummaries.close();
-      await reminders.close();
       await resources.close();
       await plugins.close();
       await findings?.close();
