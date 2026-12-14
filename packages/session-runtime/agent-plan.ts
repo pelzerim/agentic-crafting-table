@@ -23,7 +23,7 @@ export interface HostedLaunch { prompt: string; data: Record<string, import('../
   /** What the agent does and for what, as its Remote Control session is named on a first launch instead of the item title. */
   remoteControlName?: string }
 /** `effort`, `agent` and `remoteControlName`: the CLI takes `--effort`, `--agent` and `--remote-control [name]`; unknown is treated as no. */
-export interface AgentCapability { executable: string; version: string; remoteControl?: boolean; autoMode?: boolean; structuredOutput?: boolean; effort?: boolean; agent?: boolean; remoteControlName?: boolean }
+export interface AgentCapability { executable: string; version: string; remoteControl?: boolean; autoMode?: boolean; structuredOutput?: boolean; effort?: boolean; agent?: boolean; remoteControlName?: boolean; opencodeMini?: boolean }
 export interface AgentPreparation {
   request: import('../core/resource-creation.ts').ResourceCreate;
   state: import('../core/control.ts').WorkspaceState;

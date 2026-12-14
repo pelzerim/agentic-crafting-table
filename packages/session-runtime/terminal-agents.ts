@@ -36,6 +36,7 @@ interface LaunchParts {
   resumed: boolean;
   model: string;
   thinking: AppSettings['agentThinking'];
+  opencodeMini?: boolean;
   mcp: { command: string; args: string[]; env: Record<string, string> };
 }
 interface TerminalAgentSpec {
@@ -63,13 +64,17 @@ export const terminalAgentSpecs: Readonly<Record<TerminalAgentId, TerminalAgentS
   // OPENCODE_CONFIG is merged over the user's own configuration (global and project files stay in effect).
   opencode: {
     name: 'OpenCode', executable: 'opencode', folders: [join(homedir(), '.opencode/bin')], requiredFlags: ['--model', '--prompt'], ownSessionId: false, tableTools: true, firstPrompt: true,
-    args: parts => [...model(parts), ...(parts.prompt ? ['--prompt', parts.prompt] : [])],
+    // V2's private server inherits OPENCODE_CONFIG from this launch.
+    args: parts => [...(parts.opencodeMini ? ['mini', '--standalone'] : []), ...model(parts), ...(parts.prompt ? ['--prompt', parts.prompt] : [])],
     bindings: parts => ({ OPENCODE_CONFIG: join(parts.launchDirectory, 'opencode.json') }),
-    files: parts => ({
-      'guide.md': parts.guide,
-      'opencode.json': JSON.stringify({ $schema: 'https://opencode.ai/config.json', instructions: [join(parts.launchDirectory, 'guide.md')],
-        mcp: { crafting_table: { type: 'local', command: [parts.mcp.command, ...parts.mcp.args], environment: parts.mcp.env, enabled: true } } }, null, 2),
-    }),
+    files: parts => {
+      const crafting_table = { type: 'local', command: [parts.mcp.command, ...parts.mcp.args], environment: parts.mcp.env };
+      return {
+        'guide.md': parts.guide,
+        'opencode.json': JSON.stringify({ $schema: 'https://opencode.ai/config.json', instructions: [join(parts.launchDirectory, 'guide.md')],
+          mcp: parts.opencodeMini ? { servers: { crafting_table } } : { crafting_table: { ...crafting_table, enabled: true } } }, null, 2),
+      };
+    },
   },
   // Pi has no MCP client of its own; extensions may add one, so the table does not assume it.
   pi: {
@@ -102,10 +107,18 @@ export function probeTerminalAgent(id: TerminalAgentId): Promise<AgentCapability
       const executable = findExecutable(spec.executable, env.PATH, [...spec.folders, join(homedir(), '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin']);
       if (!executable) throw new Error(`${spec.name} CLI is not installed. Install and sign in to ${spec.name}, then retry.`);
       const exec = promisify(execFile);
-      const [version, help] = await Promise.all([exec(executable, ['--version'], { timeout: 10_000, env }), spec.requiredFlags.length ? exec(executable, ['--help'], { timeout: 10_000, env }) : undefined]);
-      const output = (help?.stdout ?? '') + (help?.stderr ?? '');
-      if (spec.requiredFlags.some(flag => !output.includes(flag))) throw new Error(`This ${spec.name} version lacks flags the table needs (${spec.requiredFlags.join(', ')}). Update ${spec.name} and retry.`);
-      return { executable: realpathSync(executable), version: (version.stdout || version.stderr).trim().split('\n')[0].slice(0, 100) };
+      const run = (args: string[]) => exec(executable, args, { timeout: 10_000, env });
+      const [version, help] = await Promise.all([run(['--version']), spec.requiredFlags.length ? run(['--help']) : undefined]);
+      let output = (help?.stdout ?? '') + (help?.stderr ?? '');
+      const opencodeMini = id === 'opencode' && /^\s+mini[ \t]+\S/m.test(output) && spec.requiredFlags.some(flag => !output.includes(flag));
+      const requiredFlags = opencodeMini ? [...spec.requiredFlags, '--standalone'] : spec.requiredFlags;
+      if (opencodeMini) {
+        const mini = await run(['mini', '--help']);
+        output = mini.stdout + mini.stderr;
+      }
+      const missingFlags = requiredFlags.filter(flag => !output.includes(flag));
+      if (missingFlags.length) throw new Error(`This ${spec.name} version lacks flags the table needs (${missingFlags.join(', ')}). Update ${spec.name} and retry.`);
+      return { executable: realpathSync(executable), version: (version.stdout || version.stderr).trim().split('\n')[0].slice(0, 100), ...(opencodeMini ? { opencodeMini } : {}) };
     })().catch(error => { capabilities.delete(id); throw error; });
     capabilities.set(id, capability);
   }
@@ -137,7 +150,7 @@ export function prepareTerminalAgent(id: TerminalAgentId, input: AgentPreparatio
     : { projectSummary: 'A floating agent on your table.', toolContext: buildAgentToolContext(binding), systemPrompt: buildAgentToolContext(binding).prompt, initialPrompt: fields.task ? `Workspace context\nA floating agent with no project.\n\nYour task\n${fields.task}` : '' };
   const prompt = input.skill?.prompt ?? (resumed ? opening : context.initialPrompt || undefined);
   const launchDirectory = join(input.directory, 'agent-launches', request.requestId), runtimeDirectory = dirname(runtime.entrypoint);
-  const parts: LaunchParts = { launchDirectory, guide: context.systemPrompt, prompt: input.blank ? undefined : prompt, nativeSessionId, resumed: Boolean(resumed), model: fields.model, thinking,
+  const parts: LaunchParts = { launchDirectory, guide: context.systemPrompt, prompt: input.blank ? undefined : prompt, nativeSessionId, resumed: Boolean(resumed), model: fields.model, thinking, opencodeMini: capability.opencodeMini,
     mcp: { command: runtime.executable, args: [join(runtimeDirectory, 'mcp-bridge.cjs')], env: {
       ...(runtime.electronRuntime ? { ELECTRON_RUN_AS_NODE: '1' } : {}), ACT_DATA_DIR: input.directory, ACT_NODE_ID: nodeId, ACT_WORKSPACE_ID: workspaceId, ...(projectId ? { ACT_PROJECT_ID: projectId } : {}) } } };
   const data = { ...(resumed?.data ?? {}), sessionId: request.requestId, ...(nativeSessionId ? { nativeSessionId } : {}), provider: id, workspaceId, cwd, model: fields.model,

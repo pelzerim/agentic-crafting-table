@@ -12,6 +12,9 @@ their pull request and author.
 
 ### Fixes
 - **A large board no longer freezes when an item is merged or converted**: rechecking every connection after a provider item resolved to one already on the board, or after a link became a typed item, compared each connection with every other. On a board of about 2,000 items and 2,400 connections that held the workspace service for 30 to 40 seconds at a time, so the map stuttered and calls ended in “timed out; reconcile before retrying”. The check now reads the board once (about 20 ms on that board). (#58, @shiini2)
+## Unreleased
+
+- Start OpenCode 2 sessions through its interactive `mini` command, with the selected model, opening prompt and table tools.
 
 ## 0.31.0 — 2026-12-08
 
