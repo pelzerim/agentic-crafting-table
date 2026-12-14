@@ -234,8 +234,9 @@ export const settingsSchema = z.object({
   recentColors: z.array(z.string().regex(HEX_COLOR_PATTERN)).max(64)
     .transform(colors => [...new Set(colors.map(color => color.toLowerCase()))].slice(0, RECENT_COLORS_MAX)).default([]),
   advent: adventSettingsSchema,
-  /** A daily look at the app's and installed packs' release tags (UPDATE-01). Nothing is downloaded or installed by it. */
-  updates: z.object({ check: z.boolean().default(true) }).default({ check: true }),
+  /** A daily look at the app's and installed packs' release tags (UPDATE-01). Nothing is downloaded or installed by it.
+   * backupDirectory: where Update and restart saves its backup first; empty is the folder beside the app data. */
+  updates: z.object({ check: z.boolean().default(true), backupDirectory: z.string().max(4096).default('') }).default({ check: true, backupDirectory: '' }),
 });
 export const settingsWriteSchema = z.object({ expectedRevision: z.number().int().nonnegative(), value: settingsSchema });
 export type AppSettings = z.infer<typeof settingsSchema>;

@@ -38,3 +38,12 @@ test('a saved default that later disappears does not block saving other settings
   await rm(folder, { recursive: true });
   assert.equal(save(store, { keepAwake: true }).value.keepAwake, true);
 }));
+
+test('UPDATE-01: the update backup folder is empty by default, must be a full path, need not exist yet and can be cleared', () => fixture(async (directory, store) => {
+  assert.deepEqual(store.readSettings().value.updates, { check: true, backupDirectory: '' });
+  const updates = (backupDirectory: string) => ({ updates: { check: true, backupDirectory } });
+  assert.throws(() => save(store, updates('relative/backups')), /full path/);
+  const folder = join(directory, 'backups-not-made-yet');
+  assert.equal(save(store, updates(folder)).value.updates.backupDirectory, folder);
+  assert.equal(save(store, updates('')).value.updates.backupDirectory, '');
+}));

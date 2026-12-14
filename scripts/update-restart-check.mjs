@@ -21,3 +21,17 @@ export function afterUpdate({ tag, installed, tagsAtHead }) {
   if (want && have && atLeast(have, want)) return 'installed';
   return want && tagsAtHead.some(name => { const at = parse(name); return at && atLeast(at, want); }) ? 'rebuild' : 'failed';
 }
+
+/** Folders `scripts/update-restart.mjs` saves a backup into before updating: named by UTC time, so they sort oldest first. */
+const BACKUP_PREFIX = 'before-update-', backupName = /^before-update-\d{8}-\d{6}$/;
+export function backupFolderName(now) {
+  return `${BACKUP_PREFIX}${now.toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-')}`;
+}
+/** The backups taken before an update that fall outside the newest `keep`; folders the updater did not name are never listed. */
+export function backupsToRemove(names, keep) {
+  return names.filter(name => backupName.test(name)).sort().reverse().slice(keep).reverse();
+}
+/** A backup refused only because the quitting app's services or sessions have not finished stopping, so it is worth retrying. */
+export function backupStillStopping(message) {
+  return /stop its services before creating a backup|recorded session process is still alive/.test(message);
+}

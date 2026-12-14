@@ -15,6 +15,9 @@ their pull request and author.
 ## Unreleased
 
 - Start OpenCode 2 sessions through its interactive `mini` command, with the selected model, opening prompt and table tools.
+## Unreleased
+
+- **Backup before an update**: Update and restart in Settings → General → About now saves and verifies a backup of the table and its session recordings before it updates, and keeps the newest three. **Backup folder before an update** under it shows where they go (beside the app data folder by default) and lets you choose another folder. If the backup fails, nothing is updated and About says why. (#54, @pmallol)
 
 ## 0.31.0 — 2026-12-08
 
