@@ -3,6 +3,15 @@
 Releases are Git tags (`vX.Y.Z`); `npm run update` moves a checkout to the newest one. Entries contributed by others name
 their pull request and author.
 
+## Unreleased
+
+### Updates
+- **Backup before an update**: Update and restart in Settings → General → About now saves and verifies a backup of the table and its session recordings before it updates, and keeps the newest three. **Backup folder before an update** under it shows where they go (beside the app data folder by default) and lets you choose another folder. If the backup fails, nothing is updated and About says why. (#54, @pmallol)
+- **Opening the app during an update no longer breaks the update**: the app says it is updating and closes again, and opens by itself when the update is done. A failed second attempt now says why. (#56, @timohuovinen)
+
+### Agents
+- **OpenCode 2**: sessions start through its interactive `mini` command, with the selected model, opening prompt and table tools. (#57, @timohuovinen)
+
 ## 0.32.0 — 2026-12-10
 
 ### Rollouts
@@ -12,16 +21,6 @@ their pull request and author.
 
 ### Fixes
 - **A large board no longer freezes when an item is merged or converted**: rechecking every connection after a provider item resolved to one already on the board, or after a link became a typed item, compared each connection with every other. On a board of about 2,000 items and 2,400 connections that held the workspace service for 30 to 40 seconds at a time, so the map stuttered and calls ended in “timed out; reconcile before retrying”. The check now reads the board once (about 20 ms on that board). (#58, @shiini2)
-## Unreleased
-
-- Start OpenCode 2 sessions through its interactive `mini` command, with the selected model, opening prompt and table tools.
-## Unreleased
-
-- **Backup before an update**: Update and restart in Settings → General → About now saves and verifies a backup of the table and its session recordings before it updates, and keeps the newest three. **Backup folder before an update** under it shows where they go (beside the app data folder by default) and lets you choose another folder. If the backup fails, nothing is updated and About says why. (#54, @pmallol)
-## Unreleased
-
-- **Opening the app during an update no longer breaks the update**: the app says it is updating and closes again, and opens by itself when the update is done. A failed second attempt now says why. (#56, @timohuovinen)
-
 ## 0.31.0 — 2026-12-08
 
 ### Needs me
