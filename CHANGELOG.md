@@ -18,6 +18,9 @@ their pull request and author.
 ## Unreleased
 
 - **Backup before an update**: Update and restart in Settings → General → About now saves and verifies a backup of the table and its session recordings before it updates, and keeps the newest three. **Backup folder before an update** under it shows where they go (beside the app data folder by default) and lets you choose another folder. If the backup fails, nothing is updated and About says why. (#54, @pmallol)
+## Unreleased
+
+- **Opening the app during an update no longer breaks the update**: the app says it is updating and closes again, and opens by itself when the update is done. A failed second attempt now says why. (#56, @timohuovinen)
 
 ## 0.31.0 — 2026-12-08
 
