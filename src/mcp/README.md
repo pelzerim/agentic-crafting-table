@@ -86,7 +86,11 @@ stopped/replaced process is rejected. The desktop Session menu uses this same ac
 - `project.create`: id, title, short summary and optional position.
 - `item.create`: plugin resource and optional projectId/position. This registers an
   existing resource; it does not start a process.
-- `item.add`: pluginId, resourceId, title, data and optional projectId/connectionId/position;
+- `item.add`: pluginId, resourceId, data and optional title/projectId/connectionId/position;
+  `data` holds the type's fields, or `{ url }` for a type created from a URL (`creation.mode: "url"`),
+  which reads it as `workspace_plugins` does for its candidates. A title left out comes from that
+  URL, from fields that lead to one, or from a note's text; any other type needs one. Data that does not fit is refused with the
+  type, each missing, unknown or wrong field and the expected shape;
   uses the plugin's declarative creation contract and current schema version.
   Plugins with provider identity reuse an existing matching resource within the
   same connection, creating a map alias. Read its returned resourceId; do not

@@ -185,6 +185,7 @@
   --act-session-lost-edge: #6f7785;
   --act-error: #f0b8a1;
   --act-error-bg: #402225;
+  --act-error-line: #8f5a55;
   --act-bad: #ff9d98;
   --act-danger-fill: #a64d41;
   --act-danger-ink: #fff3ee;
@@ -640,6 +641,7 @@
   --act-session-lost-edge: #a4abb8;
   --act-error: #9e3720;
   --act-error-bg: #f9e2dc;
+  --act-error-line: #cf9189;
   --act-bad: #bd332c;
   --act-danger-fill: #b44a3d;
   --act-danger-ink: #fff3ee;

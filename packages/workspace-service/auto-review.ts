@@ -28,7 +28,7 @@ export interface AutoReviewOptions {
   storage: PluginStorage; store: Pick<SqliteStore, 'readSettings' | 'getJob'>; control: WorkspaceControl;
   /** Whether a workflow review item shows a report the workflow posted on its own. */
   adoptedReport?: (resourceId: string) => boolean;
-  resources: { cached(nodeId: string): Promise<{ detail?: unknown } | null> };
+  resources: { lastProviderRead(nodeId: string): Promise<{ detail?: unknown } | null> };
   reviews?: { start(prNodeId: string, provider: ReviewAgentId, input: JsonObject): unknown };
   changed: () => Promise<void>; allowed?: () => boolean;
 }
@@ -77,7 +77,7 @@ export class AutoReviews {
     const known = new Set(state.resources.map(resource => resource.id)), settled = new Set(record.settled.filter(id => known.has(id)));
     for (const node of pulls) {
       if (this.closed || settled.has(node.resourceId!) || addedByBoxOnly(state, node.resourceId!)) continue;
-      const pull = ((await this.options.resources.cached(node.id).catch(() => null))?.detail as { pull?: { state?: unknown; merged?: unknown } } | undefined)?.pull;
+      const pull = ((await this.options.resources.lastProviderRead(node.id).catch(() => null))?.detail as { pull?: { state?: unknown; merged?: unknown } } | undefined)?.pull;
       if (!pull) continue;
       settled.add(node.resourceId!); this.save({ on: true, settled: [...settled] });
       if (pull.merged === true || pull.state !== 'open' || !this.options.reviews) continue;

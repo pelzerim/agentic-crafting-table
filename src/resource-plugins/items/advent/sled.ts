@@ -32,12 +32,15 @@ export type Direction = 'up' | 'down' | 'left' | 'right';
  * moving there parks the sled. */
 export const OFF_MAP_FOCUS = 'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"], [role="menu"], [role="listbox"], .terminal-host';
 export const DRIVE_KEYS: Readonly<Record<string, Direction>> = { ArrowUp: 'up', KeyW: 'up', ArrowLeft: 'left', KeyA: 'left', ArrowDown: 'down', KeyS: 'down', ArrowRight: 'right', KeyD: 'right' };
-/** What a key does while the sled is driven: steer, park on Escape, or nothing, so it reaches the app. Nothing with a
- * modifier held or while focus is off the map (`offMap`). */
-export function sledKey(event: { key: string; code: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean }, offMap: boolean): Direction | 'park' | undefined {
+/** The keys the sled takes while driven without acting on them, so they do not zoom the map: Q and E wherever they sit. */
+export const WITHHELD_KEYS: ReadonlySet<string> = new Set(['KeyQ', 'KeyE']);
+/** What a key does while the sled is driven: steer, park on Escape, withhold it from the map, or nothing, so it reaches
+ * the app. Nothing with a modifier held or while focus is off the map (`offMap`). */
+export function sledKey(event: { key: string; code: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean }, offMap: boolean): Direction | 'park' | 'withhold' | undefined {
   if (offMap) return undefined;
   if (event.key === 'Escape') return 'park';
-  return event.metaKey || event.ctrlKey || event.altKey ? undefined : DRIVE_KEYS[event.code];
+  if (event.metaKey || event.ctrlKey || event.altKey) return undefined;
+  return WITHHELD_KEYS.has(event.code) ? 'withhold' : DRIVE_KEYS[event.code];
 }
 /** A driving sled: its centre in map pixels, the way it faces, and how far it ran since its last runner dots. */
 export type DrivingSled = { x: number; y: number; facing: Facing; moved: number };

@@ -19,6 +19,7 @@ import { rolloutDiscoveryKey } from '../provider-runtime/github-status.ts';
 import type { RolloutObservation } from '../provider-runtime/github-rollout.ts';
 import { NEW_VALIDATION_AGENT, VALIDATION_AGENT } from '../../src/resource-plugins/items/github-rollout/validation.ts';
 import type { ValidationAgentProvider } from '../../src/resource-plugins/items/github-rollout/validation-agent.ts';
+import { attentionItems } from '../../src/graph/attention.ts';
 import { ARCHIVED_VALIDATION_AGENT_KEPT_MS, HIDDEN_AGENT_IDLE_MS, NO_REPORT_AFTER_MS, NO_REPORT_DEADLINE_MS } from './rollout-validation.ts';
 
 const NOT_INSTALLED = 'Claude Code is not installed. Install and sign in to the Claude CLI, then retry.';
@@ -42,7 +43,7 @@ async function fixture(options: { starter?: boolean; floating?: boolean; speed?:
     run: { id: 101, name: 'App / Deploy', display_title: 'Ship', run_number: 28, run_attempt: 1, workflow_id: 9, head_branch: 'main', head_sha: 'a'.repeat(40), status: 'in_progress', conclusion: null, updated_at: '2026-10-07T13:00:00Z', repository: { full_name: 'acme/app' } },
     jobs: [{ id: 201, run_id: 101, name: 'deploy / env-a', status: 'in_progress', conclusion: null, started_at: '2026-10-07T13:00:00Z', completed_at: null }] };
   const resources = { async context() { return { resourceId: 'rollout-r', title: 'App / Deploy', sourceUrl: observation.url, content: 'App / Deploy\nOngoing · 0/1 jobs finished' }; },
-    async cached() { return { detail: observation }; }, async refreshPresentation() {} } as unknown as ResourceCoordinator;
+    async lastProviderRead() { return { detail: observation }; }, async refreshPresentation() {} } as unknown as ResourceCoordinator;
   const launches: { request: ResourceCreate; hosted: HostedLaunch }[] = [];
   const starter = { unready: undefined as string | undefined, failure: undefined as Error | undefined, probes: 0, probed: [] as (string | undefined)[],
     async ready(provider?: string) { this.probes++; this.probed.push(provider); if (this.unready) throw new Error(this.unready); },
@@ -692,6 +693,82 @@ test('VALIDATION-AGENT: one click and Auto validate ask the rollout\'s hidden va
     assert.equal(auto.launches.length, 2, 'Auto validate starts a Codex agent instead of asking the hidden Claude one');
     assert.equal(auto.launches[1].request.data.provider, 'codex'); assert.equal(auto.inputs.length, 0);
   } finally { auto.close(); }
+});
+
+test('VALIDATION-AGENT: while the chosen provider cannot start, Auto validate asks the rollout\'s own idle hidden validation agent on any provider before a connected one', async () => {
+  const f = await fixture({ provider: 'claude' });
+  try {
+    await connectAgent(f, 'author');
+    await f.apply([{ type: 'link.save', link: { id: 'rollout-author', sourceId: 'rollout', targetId: 'author', kind: 'context', label: '' } }]);
+    await f.validations.reconcile();
+    const [view] = await f.listed();
+    await f.run({ operation: 'report', agentNodeId: view.agentNodeId, validationId: 'V1', sequence: 1, ...FINAL });
+    await f.apply([{ type: 'node.update', id: view.agentNodeId, activity: 'idle' }]);
+    f.useProvider('codex'); f.starter.unready = 'Codex CLI is not installed. Install and sign in to Codex, then retry.';
+    f.observation.run = { ...f.observation.run!, run_attempt: 2 }; f.observation.jobs = f.observation.jobs.map(job => ({ ...job, id: job.id + 100 }));
+    await f.validations.reconcile();
+    assert.equal(f.launches.length, 1, 'no Codex agent starts');
+    assert.deepEqual((await f.listed()).map(entry => [entry.label, entry.agentNodeId === view.agentNodeId, entry.automatic]), [['V1', true, true], ['V2', true, true]]);
+    assert.deepEqual([...new Set(f.inputs.map(input => (input as { sessionId: string }).sessionId))], [f.launches[0].request.requestId], 'the connected agent is not asked');
+    assert.match(String((f.inputs[0] as { data: string }).data), /You lead this validation/);
+  } finally { f.close(); }
+  const plain = await fixture({ provider: 'codex' });
+  try {
+    await connectAgent(plain, 'author');
+    plain.starter.unready = 'Codex CLI is not installed. Install and sign in to Codex, then retry.';
+    await plain.validations.reconcile();
+    assert.equal(plain.launches.length, 0);
+    assert.deepEqual((await plain.listed()).map(entry => [entry.label, entry.agentNodeId]), [['V1', 'author']], 'without a hidden validation agent a connected one is asked as before');
+  } finally { plain.close(); }
+});
+
+test('VALIDATION-AGENT: a hidden validation agent of either provider waiting for input raises Needs me on its rollout until it goes on; one at its idle prompt or on the map does not', async () => {
+  for (const provider of ['claude', 'codex'] as const) {
+    const f = await fixture({ provider });
+    try {
+      const { agentNodeId } = await f.start() as any, sessionId = f.launches[0].request.requestId;
+      const asking = async () => attentionItems((await f.control.read()).nodes).filter(item => item.reasons.includes('input')).map(item => [item.node.id, item.notes]);
+      await f.validations.reconcile();
+      assert.deepEqual(await asking(), [], provider);
+      await f.apply([{ type: 'node.update', id: agentNodeId, activity: 'working', attention: 'input', attentionNote: 'Agent needs permission' }]);
+      await f.validations.reconcile();
+      assert.deepEqual(await asking(), [['rollout', ['Validation agent waiting for your input']]], provider);
+      await f.apply([{ type: 'node.update', id: agentNodeId, activity: 'working', attention: 'none' }]);
+      await f.validations.reconcile();
+      assert.deepEqual(await asking(), [], `${provider}: withdrawn once the agent goes on`);
+      const firstCycle = (await f.node('rollout')).attentionVersion ?? 0;
+      await f.apply([{ type: 'node.update', id: agentNodeId, activity: 'working', attention: 'input', attentionNote: 'Agent asked a question' }]);
+      await f.validations.reconcile();
+      assert.deepEqual(await asking(), [['rollout', ['Validation agent waiting for your input']]], `${provider}: a second wait asks again`);
+      assert.ok(((await f.node('rollout')).attentionVersion ?? 0) > firstCycle, `${provider}: as a new cycle`);
+      await f.apply([{ type: 'node.update', id: agentNodeId, activity: 'working', attention: 'none' }]);
+      await f.validations.reconcile();
+      await f.apply([{ type: 'node.update', id: agentNodeId, activity: 'idle', attention: 'input', attentionNote: 'Agent waiting' }]);
+      f.store.observeAgent(sessionId, f.now(), 'Notification:idle_prompt');
+      await f.validations.reconcile();
+      assert.deepEqual(await asking(), [], `${provider}: an agent at its idle prompt waits for nothing`);
+      f.store.observeAgent(sessionId, f.now() + 1, 'PermissionRequest');
+      await f.apply([{ type: 'node.update', id: agentNodeId, activity: 'working', attention: 'input', attentionNote: 'Agent needs permission' }]);
+      await f.validations.reconcile();
+      assert.deepEqual(await asking(), [['rollout', ['Validation agent waiting for your input']]], provider);
+      await f.run({ operation: 'show', validationId: 'V1' }); await f.validations.reconcile();
+      assert.deepEqual(await asking(), [[agentNodeId, ['Agent needs permission']]], `${provider}: an agent on the map asks on its own card`);
+      await f.run({ operation: 'hide', validationId: 'V1' }); await f.validations.reconcile();
+      assert.deepEqual(await asking(), [['rollout', ['Validation agent waiting for your input']]], `${provider}: hidden again while it still waits, the rollout asks again`);
+    } finally { f.close(); }
+  }
+});
+
+test('VALIDATION-AGENT: a hidden Claude validation agent at its idle prompt raises nothing on its rollout after another hook is recorded', async () => {
+  const f = await fixture({ provider: 'claude' });
+  try {
+    const { agentNodeId } = await f.start() as any, sessionId = f.launches[0].request.requestId;
+    await f.apply([{ type: 'node.update', id: agentNodeId, activity: 'idle', attention: 'input', attentionNote: 'Agent waiting' }]);
+    f.store.observeAgent(sessionId, f.now(), 'Notification:idle_prompt');
+    f.store.observeAgent(sessionId, f.now() + 1, 'SessionEnd');
+    await f.validations.reconcile();
+    assert.deepEqual(attentionItems((await f.control.read()).nodes).filter(item => item.reasons.includes('input')), []);
+  } finally { f.close(); }
 });
 
 test('VALIDATION-AGENT: an agent already on the map is asked on its own provider whatever the setting', async () => {

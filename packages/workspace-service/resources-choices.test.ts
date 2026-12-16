@@ -4,96 +4,110 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startWorkspaceService } from './server.ts';
-import { githubFixture, pullFixture } from '../../tests/fixtures/github.ts';
+import { enableShowShip, githubFixture, pullFixture } from '../../tests/fixtures/github.ts';
 
-type Choices = { prompt: string; context: Record<string, string>; options: { id: string; label: string }[]; cachedAt?: number };
+type Choices = { prompt: string; current: string; context: Record<string, string>; options: { id: string; label: string }[] };
 
 async function start(prefix: string, providers = githubFixture()) {
   const directory = await mkdtemp(join(tmpdir(), prefix)), service = await startWorkspaceService(directory, undefined, undefined, providers);
+  enableShowShip(service.store);
   const apply = async (commands: unknown[]) => service.control.dispatch({ commandId: crypto.randomUUID(), expectedRevision: (await service.control.read()).revision, actor: { kind: 'user', id: 'test' }, commands: commands as never });
   await apply([{ type: 'item.add', id: 'pr', resourceId: 'pr-resource', pluginId: 'github.pull-request', title: 'PR', position: { x: 0, y: 0 }, data: { owner: 'fixture', repo: 'billing', number: 42 } }]);
-  await service.resources.poll();
   const choices = (actionId: string, input: Record<string, boolean> = {}) => service.resources.execute('pr', actionId, input, AbortSignal.timeout(10_000)) as Promise<Choices>;
   return { providers, service, apply, choices, close: async () => { await service.close(); await rm(directory, { recursive: true, force: true }); } };
 }
 const methods = (choices: Choices) => choices.options.map(option => option.id);
 
-test('a cached ask answers from the last read without asking GitHub, and a refresh replaces it', async () => {
-  const { providers, choices, close } = await start('craft-choices-cache-');
+test('with a saved read, every menu of a pull request opens without asking GitHub', async () => {
+  const { providers, service, choices, close } = await start('craft-choices-saved-');
   try {
-    const first = await choices('pr.merge.options', { cached: true });
-    assert.equal(first.cachedAt, undefined);
-    assert.deepEqual(methods(first), ['SQUASH', 'MERGE', 'REBASE']);
-    providers.mergeSettings = { ...providers.mergeSettings, squash: false };
-    const requests = providers.requests, cached = await choices('pr.merge.options', { cached: true });
+    await service.resources.poll();
+    const requests = providers.requests;
+    const merge = await choices('pr.merge.options', { cached: true }), state = await choices('pr.state.options', { cached: true }), tag = await choices('pr.showShip.options', { cached: true });
     assert.equal(providers.requests, requests);
-    assert.equal(typeof cached.cachedAt, 'number');
-    assert.deepEqual(methods(cached), ['SQUASH', 'MERGE', 'REBASE']);
-    const live = await choices('pr.merge.options', { refresh: true });
+    assert.deepEqual(methods(merge), ['SQUASH', 'MERGE', 'REBASE']);
+    assert.deepEqual(merge.context, { sourceResourceId: 'pr-resource', pullRequestId: 'PR_kwDOfixture42', expectedHeadOid: 'a'.repeat(40) });
+    assert.deepEqual(methods(state), ['draft', 'close']);
+    assert.deepEqual(state.context, { sourceResourceId: 'pr-resource', pullRequestId: 'PR_kwDOfixture42', expectedState: 'open' });
+    assert.deepEqual(methods(tag), ['show', 'ship']);
+    assert.equal(tag.context.expectedTitle, pullFixture.title);
+  } finally { await close(); }
+});
+
+test('picking a saved choice makes the write the first request', async () => {
+  for (const [actionId, apply, value, written] of [['pr.merge.options', 'pr.merge', 'SQUASH', 'merges'], ['pr.state.options', 'pr.state', 'draft', 'drafts'], ['pr.showShip.options', 'pr.showShip', 'ship', 'titles']] as const) {
+    const { providers, service, choices, close } = await start('craft-choices-first-');
+    try {
+      await service.resources.poll();
+      const requests = providers.requests, menu = await choices(actionId, { cached: true });
+      let before = -1; providers.holdWrites(async () => { before = providers.requests; });
+      await service.resources.execute('pr', apply, { ...menu.context, value, requestId: crypto.randomUUID() }, AbortSignal.timeout(10_000));
+      await service.resources.writing();
+      assert.equal(before, requests, actionId);
+      assert.equal(providers[written].length, 1, actionId);
+    } finally { await close(); }
+  }
+});
+
+test('a closed pull request reopens from its saved read', async () => {
+  const providers = githubFixture();
+  providers.pull = { ...providers.pull, state: 'closed' };
+  const { service, choices, close } = await start('craft-choices-closed-', providers);
+  try {
+    await service.resources.poll();
+    const requests = providers.requests, state = await choices('pr.state.options', { cached: true });
+    assert.equal(providers.requests, requests);
+    assert.deepEqual(methods(state), ['reopen']);
+    assert.equal(state.context.pullRequestId, 'PR_kwDOfixture42');
+  } finally { await close(); }
+});
+
+test('an item never read asks GitHub once, and an ask without the flag always reads', async () => {
+  const { providers, choices, close } = await start('craft-choices-unread-');
+  try {
+    const requests = providers.requests, first = await choices('pr.merge.options', { cached: true });
     assert.ok(providers.requests > requests);
-    assert.equal(live.cachedAt, undefined);
-    assert.deepEqual(methods(live), ['MERGE', 'REBASE']);
-    assert.deepEqual(methods(await choices('pr.merge.options', { cached: true })), ['MERGE', 'REBASE']);
-    const plain = await choices('pr.merge.options');
-    assert.equal(plain.cachedAt, undefined);
+    assert.deepEqual(methods(first), ['SQUASH', 'MERGE', 'REBASE']);
+    const again = providers.requests;
+    await choices('pr.merge.options');
+    assert.ok(providers.requests > again);
   } finally { await close(); }
 });
 
-test('a write on the pull request forgets every cached menu, even when GitHub declines it', async () => {
-  const { providers, service, choices, close } = await start('craft-choices-forget-');
-  try {
-    const stale = await choices('pr.merge.options', { cached: true });
-    await choices('pr.state.options', { cached: true });
-    providers.mergeSettings = { ...providers.mergeSettings, squash: false };
-    assert.equal(typeof (await choices('pr.merge.options', { cached: true })).cachedAt, 'number');
-    await service.resources.execute('pr', 'pr.merge', { ...stale.context, value: 'SQUASH', requestId: crypto.randomUUID() }, AbortSignal.timeout(10_000)).catch(() => {});
-    await service.resources.writing();
-    assert.deepEqual(providers.merges.map(merge => merge.method), ['SQUASH']);
-    assert.equal(providers.pull.merged, false);
-    for (const actionId of ['pr.merge.options', 'pr.state.options']) {
-      const requests = providers.requests, next = await choices(actionId, { cached: true });
-      assert.equal(next.cachedAt, undefined, actionId);
-      assert.ok(providers.requests > requests, actionId);
-    }
-    assert.deepEqual(methods(await choices('pr.merge.options', { cached: true })), ['MERGE', 'REBASE']);
-  } finally { await close(); }
-});
-
-test('a cached merge menu still names the blockers added since it was read', async () => {
+test('a saved merge menu names the blockers added since the read', async () => {
   const blocker = { ...structuredClone(pullFixture), id: 64, number: 64, title: 'Thumbnail refresh loop' };
-  const { providers, apply, choices, close } = await start('craft-choices-blockers-', githubFixture([blocker]));
+  const { providers, service, apply, choices, close } = await start('craft-choices-blockers-', githubFixture([blocker]));
   try {
-    await choices('pr.merge.options', { cached: true });
+    await service.resources.poll();
     await apply([
       { type: 'item.add', id: 'blocker', resourceId: 'blocker-resource', pluginId: 'github.pull-request', title: 'Thumbnail refresh loop', position: { x: 400, y: 0 }, data: { owner: 'fixture', repo: 'billing', number: 64 } },
       { type: 'link.save', link: { id: 'blocks', sourceId: 'blocker', targetId: 'pr', kind: 'blocks', label: '' } },
     ]);
-    const requests = providers.requests, cached = await choices('pr.merge.options', { cached: true });
+    const requests = providers.requests, saved = await choices('pr.merge.options', { cached: true });
     assert.equal(providers.requests, requests);
-    assert.equal(typeof cached.cachedAt, 'number');
-    assert.match(cached.prompt, /^Blocked by #64 Thumbnail refresh loop/);
-    assert.equal(cached.options[0].label, 'Squash and merge anyway');
-    assert.equal(cached.context.overrideBlockers, 'blocker');
+    assert.match(saved.prompt, /^Blocked by #64 Thumbnail refresh loop/);
+    assert.equal(saved.options[0].label, 'Squash and merge anyway');
+    assert.equal(saved.context.overrideBlockers, 'blocker');
   } finally { await close(); }
 });
 
-test('only actions that declare cacheChoices are answered from the cache', async () => {
-  const { providers, choices, close } = await start('craft-choices-undeclared-');
+test('a merged pull request is refused from its saved read', async () => {
+  const providers = githubFixture();
+  providers.pull = { ...providers.pull, state: 'closed', merged: true };
+  const { service, choices, close } = await start('craft-choices-merged-', providers);
   try {
-    await choices('pr.mergeReadiness', { cached: true });
-    const requests = providers.requests, again = await choices('pr.mergeReadiness', { cached: true });
-    assert.ok(providers.requests > requests);
-    assert.equal(again.cachedAt, undefined);
+    await service.resources.poll();
+    const requests = providers.requests;
+    await assert.rejects(choices('pr.merge.options', { cached: true }), /already merged/);
+    assert.equal(providers.requests, requests);
   } finally { await close(); }
 });
 
-test('a label change on GitHub is not an item change: the menu it opened still answers from its saved copy', async () => {
-  const { providers, service, choices, close } = await start('craft-choices-labels-');
+test('a background poll of an open pull request makes as many requests as before', async () => {
+  const { providers, service, close } = await start('craft-choices-poll-');
   try {
-    await choices('pr.merge.options', { cached: true });
-    providers.pull = { ...providers.pull, labels: [{ name: 'backend', color: 'D73A4A' }] as never[] };
+    const requests = providers.requests;
     await service.resources.read('pr', true);
-    assert.deepEqual((await service.control.read()).resources[0].data.labels, [{ name: 'backend', color: 'd73a4a' }]);
-    assert.equal(typeof (await choices('pr.merge.options', { cached: true })).cachedAt, 'number');
+    assert.equal(providers.requests - requests, 5);
   } finally { await close(); }
 });

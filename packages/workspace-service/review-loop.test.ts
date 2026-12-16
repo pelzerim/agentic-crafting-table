@@ -40,7 +40,7 @@ async function fixture(options: { directory?: string; agent?: 'idle' | 'working'
   }
   let now = T0;
   const github = { head: 'a'.repeat(40), state: 'open', merged: false, heads: 0 };
-  const resources = { async cached(nodeId: string) { return nodeId === 'pr' ? { detail: { pull: { state: github.state, merged: github.merged, head: { ref: 'feature/cart', sha: github.head }, base: { ref: 'main' } } } } : null; } };
+  const resources = { async lastProviderRead(nodeId: string) { return nodeId === 'pr' ? { detail: { pull: { state: github.state, merged: github.merged, head: { ref: 'feature/cart', sha: github.head }, base: { ref: 'main' } } } } : null; } };
   const results = new Map<string, ReviewResult>(), jobs = new Map<string, { state: string; nodeId?: string; sessionId?: string; error?: string }>();
   const starts: { requestId: string; input: JsonObject }[] = [];
   const reviews = {

@@ -22,8 +22,8 @@ export function rolloutFixture() {
   let gates: RolloutGate[] = [], code = 200, headers: Record<string, string> = {}, noRuns = false;
   const queue: QueueFixture = { runs: [], successes: [], pulls: {}, merged: {}, jobs: {}, gates: {} };
   const approvals: { path: string; environmentIds: number[] }[] = [], cancels: string[] = [];
-  let cancelReply: (() => { status: number; body: unknown; headers?: Record<string, string> }) | undefined;
-  let approvalReply: (() => { status: number; body: unknown; headers?: Record<string, string> }) | undefined;
+  let cancelReply: (() => { status: number; body: unknown; headers?: Record<string, string> } | undefined) | undefined;
+  let approvalReply: (() => { status: number; body: unknown; headers?: Record<string, string> } | undefined) | undefined;
   const paths: string[] = [], accounts = [{ id: 'github-fixture', providerId: 'github', account: 'fixture-user', enabled: true, isDefault: true }];
   const connections = new ProviderConnections(() => accounts, [{ id: 'github', name: 'GitHub', setupHint: 'Fixture account', accounts: async () => [{ id: 'fixture-user', label: 'fixture-user', active: true, available: true, credentialSource: 'fixture' }] }]);
   let held: Promise<void> | undefined;
@@ -45,6 +45,8 @@ export function rolloutFixture() {
     signal.throwIfAborted(); approvals.push({ path: `/repos/${target.owner}/${target.repo}/actions/runs/${target.runId}/pending_deployments`, environmentIds });
     const custom = approvalReply?.();
     if (custom) return { status: custom.status, body: custom.body, headers: new Headers(custom.headers) };
+    // GitHub refuses an approval for another run, or for a gate that no longer waits for this account.
+    if (target.runId !== run.id || run.status === 'completed' || !environmentIds.every(id => gates.some(gate => gate.environment.id === id && gate.current_user_can_approve))) return { status: 422, body: { message: 'No pending deployment requests to approve or reject' }, headers: new Headers() };
     const approved = gates.filter(gate => environmentIds.includes(gate.environment.id));
     gates = gates.filter(gate => !environmentIds.includes(gate.environment.id));
     if (!gates.length) { run.status = 'in_progress'; jobs = jobs.map(job => job.status === 'waiting' ? { ...job, status: 'in_progress' } : job); }
@@ -54,6 +56,8 @@ export function rolloutFixture() {
     signal.throwIfAborted(); cancels.push(`/repos/${target.owner}/${target.repo}/actions/runs/${target.runId}/cancel`);
     const custom = cancelReply?.();
     if (custom) return { status: custom.status, body: custom.body, headers: new Headers(custom.headers) };
+    if (target.runId !== run.id) return { status: 404, body: { message: 'Not Found' }, headers: new Headers() };
+    if (run.status === 'completed') return { status: 409, body: { message: 'Cannot cancel a workflow run that is completed.' }, headers: new Headers() };
     run = { ...run, status: 'completed', conclusion: 'cancelled' }; gates = [];
     jobs = jobs.map(job => job.status === 'completed' ? job : { ...job, status: 'completed', conclusion: 'cancelled' });
     return { status: 202, body: {}, headers: new Headers() };

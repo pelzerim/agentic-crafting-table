@@ -89,6 +89,19 @@ test('Day 16 starts, pauses and skips the stretches', async () => {
   });
 });
 
+test('Day 16 counts a stretch down once Start is pressed, and Pause holds it', async () => {
+  await launch('2026-12-16', async page => {
+    const gift = await startToday(page, 16), filled = gift.locator('.advent-stretch-bar i[data-on]');
+    await gift.getByRole('button', { name: 'Start' }).click();
+    await expect(filled).toHaveCount(2, { timeout: 8000 });
+    await gift.getByRole('button', { name: 'Pause' }).click();
+    const held = await filled.count();
+    await page.waitForTimeout(2500);
+    await expect(filled).toHaveCount(held);
+    await expect(gift.getByRole('button', { name: 'Resume' })).toBeVisible();
+  });
+});
+
 test('Day 18 picks a mitten and counts to the result', async () => {
   await launch('2026-12-18', async page => {
     const gift = await startToday(page, 18);

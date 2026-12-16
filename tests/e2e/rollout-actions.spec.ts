@@ -81,7 +81,7 @@ test('the rollout view has one Actions menu: Approve and validate, Approve, Vali
     const approval = page.getByRole('menu', { name: 'Approve deployment', exact: true });
     const approveAndValidate = async () => {
       await actions.pick('Approve and validate');
-      await expect(approval.getByRole('menuitem', { name: 'Cancel', exact: true })).toBeFocused();
+      await expect(approval.getByRole('menuitem', { name: 'Don’t approve', exact: true })).toBeFocused();
       await expect(approval.locator('.resource-choice-prompt')).toHaveText('Approve production for run #28?');
       await approval.getByRole('menuitem', { name: 'Confirm', exact: true }).click();
       await expect(approval.getByRole('menuitem', { name: 'Back', exact: true })).toBeFocused();

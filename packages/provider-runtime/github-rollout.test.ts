@@ -106,17 +106,12 @@ test('rollout transport is GET-only, pins the API host and rejects writes/traver
 });
 
 const production = (id = 1, name = 'production', canApprove = true) => ({ environment: { id, name }, wait_timer: 0, current_user_can_approve: canApprove, reviewers: [{ type: 'Team' }] });
-test('approval re-reads the rollout and approves only the confirmed run, attempt and gates', async () => {
+test('approval sends the confirmed run and gates without reading the rollout first, and GitHub refuses a gate that no longer waits', async () => {
   const f = rolloutFixture();
   f.run.status = 'waiting'; f.gates = [production(1), production(2, 'production-b'), production(3, 'restricted', false)];
   const confirmed = { runId: 101, attempt: 1, environmentIds: [2, 1] };
-  await assert.rejects(f.client.approve(key, { ...confirmed, attempt: 2 }, signal()), /another run or attempt/);
-  await assert.rejects(f.client.approve(key, { ...confirmed, runId: 102 }, signal()), /another run or attempt/);
-  await assert.rejects(f.client.approve(key, { ...confirmed, environmentIds: [1] }, signal()), /environments waiting for approval changed/);
-  await assert.rejects(f.client.approve(key, { ...confirmed, environmentIds: [1, 2, 3] }, signal()), /environments waiting for approval changed/);
-  assert.equal(f.approvals.length, 0);
   f.replyToApproval(() => ({ status: 422, body: { message: 'Sensitive provider text' } }));
-  await assert.rejects(f.client.approve(key, confirmed, signal()), (error: any) => error.code === 'GITHUB_REJECTED' && !error.message.includes('Sensitive') && !error.outcomeUnknown);
+  await assert.rejects(f.client.approve(workflow, confirmed, signal()), (error: any) => error.code === 'GITHUB_REJECTED' && !error.message.includes('Sensitive') && !error.outcomeUnknown);
   f.replyToApproval(() => ({ status: 403, body: {}, headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '1' } }));
   await assert.rejects(f.client.approve(key, confirmed, signal()), (error: any) => error.code === 'GITHUB_RATE_LIMIT');
   f.replyToApproval(() => ({ status: 200, body: { unexpected: true } }));
@@ -124,14 +119,13 @@ test('approval re-reads the rollout and approves only the confirmed run, attempt
   f.replyToApproval(() => ({ status: 502, body: null }));
   await assert.rejects(f.client.approve(key, confirmed, signal()), (error: any) => error.outcomeUnknown === true);
   f.replyToApproval(undefined); f.approvals.length = 0;
-  await f.client.approve(key, confirmed, signal());
-  assert.deepEqual(f.approvals, [{ path: '/repos/fixture/web/actions/runs/101/pending_deployments', environmentIds: [1, 2] }]);
-  f.gates = []; f.run.status = 'in_progress';
-  await assert.rejects(f.client.approve(key, confirmed, signal()), /Nothing in this rollout is waiting/);
-  f.run.status = 'completed'; f.gates = [production(1)];
-  await assert.rejects(f.client.approve(key, confirmed, signal()), /Nothing in this rollout is waiting/);
+  await f.client.approve(workflow, confirmed, signal());
+  assert.deepEqual(f.approvals, [{ path: '/repos/fixture/web/actions/runs/101/pending_deployments', environmentIds: [2, 1] }]);
+  assert.deepEqual(f.paths, [], 'nothing is read before the write');
+  await assert.rejects(f.client.approve(workflow, confirmed, signal()), /GitHub declined the approval/);
+  await assert.rejects(f.client.approve(workflow, { ...confirmed, runId: 102 }, signal()), /GitHub declined the approval/);
   await assert.rejects(new GitHubRolloutClient({ get: f.transport.get }).approve(key, confirmed, signal()), /unavailable for this connection/);
-  assert.equal(f.approvals.length, 1);
+  assert.equal(f.approvals.length, 3); assert.deepEqual(f.paths, []);
 });
 
 test('approval transport posts one fixed approval body and nothing else', async () => {
@@ -170,11 +164,8 @@ test('connector offers a bound confirmation and returns the continued rollout af
   assert.equal(f.approvals.length, 1); assert.equal(result.snapshot.detail.state, 'ongoing'); assert.equal(result.snapshot.attentionReason, null);
 });
 
-test('cancelling re-reads the rollout and cancels only the confirmed run and attempt while it is still active', async () => {
+test('cancelling sends the confirmed run without reading the rollout first, and GitHub refuses a run that already finished', async () => {
   const f = rolloutFixture(), confirmed = { runId: 101, attempt: 1 };
-  await assert.rejects(f.client.cancel(key, { ...confirmed, attempt: 2 }, signal()), /another run or attempt/);
-  await assert.rejects(f.client.cancel(key, { ...confirmed, runId: 102 }, signal()), /another run or attempt/);
-  assert.equal(f.cancels.length, 0);
   f.replyToCancel(() => ({ status: 409, body: { message: 'Sensitive provider text' } }));
   await assert.rejects(f.client.cancel(key, confirmed, signal()), (error: any) => error.code === 'GITHUB_REJECTED' && /already finished/.test(error.message) && !error.message.includes('Sensitive') && !error.outcomeUnknown);
   f.replyToCancel(() => ({ status: 403, body: { message: 'Sensitive provider text' } }));
@@ -184,11 +175,12 @@ test('cancelling re-reads the rollout and cancels only the confirmed run and att
   f.replyToCancel(() => ({ status: 502, body: null }));
   await assert.rejects(f.client.cancel(key, confirmed, signal()), (error: any) => error.outcomeUnknown === true && /may have cancelled/.test(error.message));
   f.replyToCancel(undefined); f.cancels.length = 0;
-  await f.client.cancel(key, confirmed, signal());
+  await f.client.cancel(workflow, confirmed, signal());
   assert.deepEqual(f.cancels, ['/repos/fixture/web/actions/runs/101/cancel']);
-  await assert.rejects(f.client.cancel(key, confirmed, signal()), /already finished/);
+  assert.deepEqual(f.paths, [], 'nothing is read before the write');
+  await assert.rejects(f.client.cancel(workflow, confirmed, signal()), /already finished/);
   await assert.rejects(new GitHubRolloutClient({ get: f.transport.get }).cancel(key, confirmed, signal()), /unavailable for this connection/);
-  assert.equal(f.cancels.length, 1);
+  assert.equal(f.cancels.length, 2); assert.deepEqual(f.paths, []);
 });
 
 test('the rollout write transport cancels one run with an empty body and offers no rerun or other write', async () => {
@@ -225,6 +217,53 @@ test('connector asks once which run to cancel, bound to the item, and returns th
   await assert.rejects(connector.execute!(resource, 'rollout.cancel.options', signal()), /already finished/);
   const followed = rolloutFixture(); followed.noRuns = true;
   await assert.rejects(githubRolloutConnector(() => followed.client).execute!({ ...resource, data: { owner: 'fixture', repo: 'web', workflow: 'deploy.yml' } }, 'rollout.cancel.options', signal()), /no run to cancel/);
+});
+
+/** A client whose run reads, once `flipping` is on, see the run's status alternate between `a` and `b` on every read. */
+function flippingClient(f: ReturnType<typeof rolloutFixture>, a: string, b: string) {
+  const state = { flipping: false };
+  const client = new GitHubRolloutClient({ ...f.transport, async get(path: string, signal: AbortSignal) {
+    if (state.flipping && path.endsWith('/runs/101')) f.run.status = f.run.status === a ? b : a;
+    return f.transport.get(path, signal);
+  } });
+  return { client, state };
+}
+
+test('a confirmed approval or cancellation whose read after it fails succeeds with the read’s error code; an aborted read stays unknown', async () => {
+  const resource = { id: 'rollout', pluginId: githubRollout.id, schemaVersion: 1, title: 'Rollout', data: key } as any;
+  const approving = rolloutFixture(), approver = flippingClient(approving, 'in_progress', 'waiting');
+  approving.run.status = 'waiting'; approving.gates = [production(1)]; approving.jobs[1].status = 'waiting';
+  approving.replyToApproval(() => { approver.state.flipping = true; return undefined; });
+  const approved = await githubRolloutConnector(() => approver.client).execute!(resource, 'rollout.approve', signal(), { runId: '101', attempt: '1', environmentIds: '1', sourceResourceId: 'rollout', value: 'approve', requestId: 'x' });
+  assert.deepEqual(approved, { done: true, note: 'Done on GitHub. Reading the item after it failed; it reads again on its next poll. Do not send this again.', refreshFailed: 'GITHUB_CHANGED' });
+  assert.equal(approving.approvals.length, 1);
+
+  const cancelling = rolloutFixture(), canceller = flippingClient(cancelling, 'completed', 'in_progress');
+  cancelling.replyToCancel(() => { canceller.state.flipping = true; return undefined; });
+  const cancelled = await githubRolloutConnector(() => canceller.client).execute!(resource, 'rollout.cancel', signal(), { runId: '101', attempt: '1', sourceResourceId: 'rollout', value: 'cancel', requestId: 'x' });
+  assert.deepEqual(cancelled, { done: true, note: 'Done on GitHub. Reading the item after it failed; it reads again on its next poll. Do not send this again.', refreshFailed: 'GITHUB_CHANGED' });
+  assert.equal(cancelling.cancels.length, 1);
+
+  const closing = rolloutFixture(), abort = new AbortController();
+  closing.run.status = 'waiting'; closing.gates = [production(1)];
+  closing.replyToApproval(() => { abort.abort(); return undefined; });
+  await assert.rejects(githubRolloutConnector(() => closing.client).execute!(resource, 'rollout.approve', abort.signal, { runId: '101', attempt: '1', environmentIds: '1', sourceResourceId: 'rollout', value: 'approve', requestId: 'x' }),
+    (error: any) => error.outcomeUnknown === true && /Approved, but refresh failed/.test(error.message));
+  assert.equal(closing.approvals.length, 1);
+});
+
+test('a run whose status changes between the two run reads twice running, or whose job count moves while paging, is not observed', async () => {
+  const flipped = rolloutFixture(), { client, state } = flippingClient(flipped, 'in_progress', 'waiting');
+  state.flipping = true;
+  await assert.rejects(client.observe(key, signal()), (error: any) => error.code === 'GITHUB_CHANGED' && /changed during refresh/.test(error.message));
+  const paging = rolloutFixture();
+  paging.jobs = Array.from({ length: 150 }, (_, i) => ({ id: i + 1, run_id: 101, name: `apply / region-${i}`, status: 'queued', conclusion: null }));
+  const growing = new GitHubRolloutClient({ async get(path, signal) {
+    const result = await paging.transport.get(path, signal);
+    if (path.includes('/jobs?') && path.endsWith('page=2')) (result.body as any).total_count += 30;
+    return result;
+  } });
+  await assert.rejects(growing.observe(key, signal()), (error: any) => error.code === 'GITHUB_INVALID_RESPONSE' && /incomplete rollout job list/.test(error.message));
 });
 
 const minute = (value: number) => new Date(Date.UTC(2026, 8, 30, 10, value)).toISOString();

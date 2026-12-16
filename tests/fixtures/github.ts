@@ -51,19 +51,22 @@ export function githubFixture(additionalPulls: typeof pullFixture[] = []) {
   const nodeId = () => `PR_kwDOfixture${pull.number}`;
   /** What the fixed GraphQL merge-commit read returns; REST omits `merge_commit_sha` from API version 2026-03-10. */
   let mergeCommit: string | null = null, mergeCommitReads = 0;
+  /** The repository and pull request facts of GitHub's merge-options read; the merge-queue read carries the same. */
+  const mergeRepository = () => ({ mergeCommitAllowed: mergeSettings.merge, squashMergeAllowed: mergeSettings.squash, rebaseMergeAllowed: mergeSettings.rebase, viewerDefaultMergeMethod: mergeSettings.defaultMethod, autoMergeAllowed: mergeSettings.autoMergeAllowed ?? false,
+      pullRequest: { id: nodeId(), number: pull.number, title: pull.title, state: pull.merged ? 'MERGED' : pull.state === 'closed' ? 'CLOSED' : 'OPEN', isDraft: pull.draft, merged: pull.merged, headRefOid: pull.head.sha, baseRefName: pull.base.ref, baseRefOid: pull.base.sha,
+        mergeStateStatus: pull.draft ? 'DRAFT' : mergeSettings.status, isMergeQueueEnabled: mergeSettings.queueEnabled, isInMergeQueue: queue.queued, reviewDecision: mergeSettings.review ?? null, autoMergeRequest: autoMergeRequest(),
+        commits: { nodes: [{ commit: { oid: pull.head.sha, statusCheckRollup: mergeSettings.rollup ? { state: mergeSettings.rollup } : null } }] } } });
   const client = new GitHubClient({ async mergeCommit(_identity, signal) {
     requests++; mergeCommitReads++; await before?.(signal); signal.throwIfAborted();
     return { status, headers: new Headers(headers), body: { data: { repository: { pullRequest: { mergeCommit: mergeCommit ? { oid: mergeCommit } : null } } } } };
   }, async mergeQueue(_identity, signal) {
     requests++; await before?.(signal); signal.throwIfAborted();
     const rollup = checks && { headRefOid: pull.head.sha, commits: { nodes: [{ commit: { oid: pull.head.sha, statusCheckRollup: { contexts: { nodes: checks.map(check => ({ __typename: 'CheckRun', name: check.name, status: 'COMPLETED', conclusion: check.conclusion, isRequired: check.required === true })) } } } }] } };
-    return { status, headers: new Headers(headers), body: { data: { repository: { pullRequest: { isMergeQueueEnabled: mergeSettings.queueEnabled, isInMergeQueue: queue.queued, mergeQueueEntry: queue.queued ? { position: queue.position ?? 0 } : null, autoMergeRequest: autoMergeRequest(), ...rollup } } } } };
+    const { pullRequest, ...repository } = mergeRepository();
+    return { status, headers: new Headers(headers), body: { data: { repository: { ...repository, pullRequest: { ...pullRequest, commits: undefined, mergeQueueEntry: queue.queued ? { position: queue.position ?? 0 } : null, ...rollup } } } } };
   }, async mergeOptions(_identity, signal) {
     requests++; await before?.(signal); signal.throwIfAborted();
-    return { status, headers: new Headers(headers), body: { data: { repository: { mergeCommitAllowed: mergeSettings.merge, squashMergeAllowed: mergeSettings.squash, rebaseMergeAllowed: mergeSettings.rebase, viewerDefaultMergeMethod: mergeSettings.defaultMethod, autoMergeAllowed: mergeSettings.autoMergeAllowed ?? false,
-      pullRequest: { id: nodeId(), number: pull.number, title: pull.title, state: pull.merged ? 'MERGED' : pull.state === 'closed' ? 'CLOSED' : 'OPEN', isDraft: pull.draft, merged: pull.merged, headRefOid: pull.head.sha, baseRefName: pull.base.ref, baseRefOid: pull.base.sha,
-        mergeStateStatus: pull.draft ? 'DRAFT' : mergeSettings.status, isMergeQueueEnabled: mergeSettings.queueEnabled, isInMergeQueue: queue.queued, reviewDecision: mergeSettings.review ?? null, autoMergeRequest: autoMergeRequest(),
-        commits: { nodes: [{ commit: { oid: pull.head.sha, statusCheckRollup: mergeSettings.rollup ? { state: mergeSettings.rollup } : null } }] } } } } } };
+    return { status, headers: new Headers(headers), body: { data: { repository: mergeRepository() } } };
   }, async merge(request, signal) {
     signal.throwIfAborted(); await beforeWrite?.(); signal.throwIfAborted(); merges.push(request);
     if (mergeReply) return mergeReply(request);
@@ -134,7 +137,7 @@ export function githubFixture(additionalPulls: typeof pullFixture[] = []) {
     requests++; await before?.(signal); signal.throwIfAborted();
     const body = path.includes('/actions/runs?head_sha=') ? { workflow_runs: structuredClone(runs) } : path.includes('/files?') ? [{ filename: 'src/billing/plans.ts', status: 'modified', additions: 24, deletions: 6, changes: 30, patch: '@@ -12,1 +12,1 @@\n-applyNow(plan)\n+scheduleNextCycle(plan)' }]
       : /\/pulls\/\d+\/comments\?/.test(path) ? structuredClone(inline) : path.includes('/comments?') ? structuredClone(comments)
-        : path.includes('/reviews?') ? structuredClone(reviews) : structuredClone(additionalPulls.find(candidate => path.endsWith(`/pulls/${candidate.number}`)) ?? pull);
+        : path.includes('/reviews?') ? structuredClone(reviews) : (found => ({ node_id: `PR_kwDOfixture${found.number}`, ...structuredClone(found) }))(additionalPulls.find(candidate => path.endsWith(`/pulls/${candidate.number}`)) ?? pull);
     return { status, body, headers: new Headers(headers) };
   } });
   return { connections, accounts, client, posts, htmlReads, imageReads, merges, mergeCancels, get autoMerge() { return autoMerge; }, set autoMerge(value) { autoMerge = value; }, get mergeCommit() { return mergeCommit; }, set mergeCommit(value) { mergeCommit = value; }, get mergeCommitReads() { return mergeCommitReads; }, get mergeSettings() { return mergeSettings; }, set mergeSettings(value) { mergeSettings = value; }, replyToMerge(reply: typeof mergeReply) { mergeReply = reply; }, branchUpdates, replyToBranchUpdate(reply: typeof branchUpdateReply) { branchUpdateReply = reply; }, titles, replyToTitle(reply: typeof titleReply) { titleReply = reply; }, writes, states, drafts, replyToState(reply: typeof stateReply) { stateReply = reply; }, replyToDraft(reply: typeof draftReply) { draftReply = reply; }, get comments() { return comments; }, set comments(value) { comments = value; }, get inline() { return inline; }, set inline(value) { inline = value; }, get reviewEntries() { return reviews; }, set reviewEntries(value) { reviews = value; }, get requests() { return requests; }, get pull() { return pull; }, set pull(value) { pull = value; }, get runs() { return runs; }, set runs(value) { runs = value; }, get queue() { return queue; }, set queue(value) { queue = value; }, get checks() { return checks; }, set checks(value) { checks = value; },

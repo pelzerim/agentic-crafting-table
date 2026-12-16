@@ -11,6 +11,7 @@ import { SETUP_AGENT_VARIABLES } from '../remote-boxes/setup-agent-environment.t
 import { CLAUDE_ORIENTATION_PROMPT } from '../../src/agents/claude-orientation.ts';
 import { WorkspaceControl, MemoryStore } from '../core/control.ts';
 import type { ResourceCreate } from '../core/resource-creation.ts';
+import { readAgentPlan } from './agent-plan.ts';
 
 test('Claude plans keep native arguments, trusted guide and project brief separate and preserve resume identity', async () => {
   const directory = await mkdtemp(join(tmpdir(), "craft-claude-'-$-"));
@@ -171,6 +172,26 @@ test('a host-prepared launch replaces the opening prompt and keeps its provenanc
     assert.deepEqual(prepareClaude({ request, state: await control.read(), directory, runtime, capability, hosted }), plan);
     const state = await control.read();
     assert.throws(() => prepareClaude({ request, state, directory, runtime, capability, hosted: { ...hosted, prompt: 'Something else' } }), /reused/);
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test('a Claude opening prompt is held to what the platform it starts on takes, a box counting as Linux, and refused before any plan', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'craft-claude-platform-'));
+  try {
+    const control = new WorkspaceControl(new MemoryStore());
+    const runtime = { directory: join(directory, 'runtime'), executable: '/Example App/Electron', entrypoint: '/Example App/dist/session-supervisor.cjs', electronRuntime: true };
+    const capability = { executable: '/Users/example/.local/bin/claude', version: '2.1.281 (test capability)' };
+    const request = (data: Record<string, string> = {}): ResourceCreate => ({ requestId: randomUUID(), nodeId: randomUUID(), resourceId: randomUUID(), pluginId: 'agent.session', title: 'Validate · App / Deploy', position: { x: 0, y: 0 }, data: { provider: 'claude', cwd: directory, ...data } });
+    const state = await control.read();
+    const prepare = (target: ResourceCreate, prompt: string, platform: NodeJS.Platform) => prepareClaude({ request: target, state, directory, runtime, capability, hosted: { prompt, data: {} }, platform });
+    const accented = 'é'.repeat(70_000);
+    assert.equal(prepare(request(), accented, 'darwin').launch.args.at(-1), accented);
+    const windows = request();
+    assert.throws(() => prepare(windows, 'x'.repeat(34_000), 'win32'), (error: Error) => /^The opening prompt makes the command line [\d,]+ characters long; on Windows an agent launch takes at most 32,767\.$/.test(error.message));
+    assert.equal(readAgentPlan(directory, windows.requestId), undefined);
+    const box = request({ runsOn: '5d0c6f1e-8a2b-4c3d-9e4f-a1b2c3d4e5f6', cwd: '/home/ubuntu' });
+    assert.throws(() => prepare(box, accented, 'darwin'), (error: Error) => error.message === 'The opening prompt has 140,000 bytes; on Linux an agent launch takes at most 131,071 bytes.');
+    assert.equal(readAgentPlan(directory, box.requestId), undefined);
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 

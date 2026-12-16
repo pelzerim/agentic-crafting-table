@@ -24,7 +24,7 @@ export function layerNodes<N extends GraphNode>(nodes: readonly N[], layer: MapL
 /** How many items lie below and which projects the Undermap draws. */
 export function belowSummary(nodes: readonly (GraphNode & { activity?: string })[]): LayerSummary['below'] {
   const below = belowTest(nodes);
-  const items = nodes.filter(node => node.resourceId && below(node));
+  const items = nodes.filter(node => node.resourceId && !node.hiddenAt && below(node));
   return { items: items.length, working: items.filter(node => node.activity === 'working').length, projects: layerNodes(nodes, 'below').filter(node => !node.resourceId).map(node => node.id).sort() };
 }
 

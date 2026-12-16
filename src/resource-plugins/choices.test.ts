@@ -33,46 +33,35 @@ function asked(...answers: unknown[]) {
   const inputs: unknown[] = [];
   return { inputs, runAction: async (_operation: string, input: unknown) => { inputs.push((input as { input: unknown }).input); const answer = answers.shift(); if (answer instanceof Error) throw answer; return answer as JsonValue; } };
 }
-const settled = () => new Promise(resolve => setTimeout(resolve, 0));
 
-test('a cached answer resolves at once and a differing live answer replaces it', async () => {
-  const live = { ...choices, options: [choices.options[0]] }, service = asked({ ...choices, cachedAt: 1 }, live), refreshed: ResourceChoices[] = [];
-  const shown = await loadResourceChoices(service, 'pr.state.options', undefined, value => refreshed.push(value));
-  assert.equal(shown.cachedAt, 1);
-  assert.deepEqual(shown.options, choices.options);
-  await settled();
-  assert.deepEqual(service.inputs, [{ cached: true }, { refresh: true }]);
-  assert.deepEqual(refreshed, [live]);
-});
-
-test('a live answer equal to the cached one, or a failed refresh, leaves the cached menu alone', async () => {
-  for (const second of [{ ...choices }, new Error('GitHub is down'), { ...choices, options: [] }]) {
-    const service = asked({ ...choices, cachedAt: 1 }, second), refreshed: ResourceChoices[] = [];
-    await loadResourceChoices(service, 'pr.state.options', undefined, value => refreshed.push(value));
-    await settled(); await settled();
-    assert.equal(service.inputs.length, 2);
-    assert.deepEqual(refreshed, [], JSON.stringify(second));
-  }
-});
-
-test('an answer without cachedAt is the live one and is not asked again', async () => {
-  const service = asked(choices), refreshed: ResourceChoices[] = [];
-  assert.deepEqual(await loadResourceChoices(service, 'pr.state.options', undefined, value => refreshed.push(value)), choices);
-  await settled();
+test('a person\'s ask is one request, flagged so the item answers from its saved read', async () => {
+  const service = asked(choices);
+  assert.deepEqual(await loadResourceChoices(service, 'pr.state.options'), choices);
   assert.deepEqual(service.inputs, [{ cached: true }]);
-  assert.deepEqual(refreshed, []);
 });
 
 test('choices with a malformed confirmation are refused before anything is shown', async () => {
   assert.deepEqual(await loadResourceChoices(services(choices), 'pr.state.options'), choices);
   const bad = (confirm: unknown) => loadResourceChoices(services({ ...choices, options: [{ id: 'close', label: 'Close', confirm }] }), 'pr.state.options');
   for (const confirm of [{ action: 'Close' }, { prompt: 'Close?' }, { ...closing, text: { ...closing.text, field: 'value' } }, { ...closing, text: { ...closing.text, field: 'sourceResourceId' } },
-    { ...closing, text: { ...closing.text, field: 'requestId' } }, { ...closing, text: { ...closing.text, maxLength: 0 } }, { ...closing, text: { ...closing.text, label: '' } }, { ...closing, prompt: 'x'.repeat(501) }])
+    { ...closing, text: { ...closing.text, field: 'requestId' } }, { ...closing, text: { ...closing.text, maxLength: 0 } }, { ...closing, text: { ...closing.text, label: '' } }, { ...closing, prompt: 'x'.repeat(501) }, { ...closing, back: '' }, { ...closing, back: 'x'.repeat(41) }])
     await assert.rejects(bad(confirm), /unavailable|inconsistent/, JSON.stringify(confirm));
+  assert.equal((await bad({ ...closing, back: 'Keep open' })).options[0].confirm?.back, 'Keep open', 'the way back names what stays');
 });
 
 test('an option may open a view of the item instead of applying, named by a short request', async () => {
   const opening: ResourceChoices = { current: '', context: { sourceResourceId: 'pr' }, options: [{ id: 'arm', label: 'Start auto deploy', view: 'auto-deploy-settings' }] };
   assert.equal((await loadResourceChoices(services(opening), 'options', 'github.rollout.autoDeploy')).options[0].view, 'auto-deploy-settings');
   for (const view of ['', 'x'.repeat(81), 7]) await assert.rejects(loadResourceChoices(services({ ...opening, options: [{ id: 'arm', label: 'Start auto deploy', view }] }), 'options', 'github.rollout.autoDeploy'), /inconsistent/, String(view));
+});
+
+test('a required text field refuses a blank answer before anything is sent', async () => {
+  const naming = { prompt: 'Declare a major incident?', action: 'Declare incident', text: { field: 'name', label: 'Name', maxLength: 255, required: true } };
+  const declaring: ResourceChoices = { current: '', context: { sourceResourceId: 'shift' }, options: [{ id: 'MAJOR', label: 'Major', confirm: naming }] };
+  for (const text of ['', '  \n']) assert.throws(() => choiceInput(declaring, 'MAJOR', text), /Name is required/);
+  const built = choiceInput(declaring, 'MAJOR');
+  assert.deepEqual(built, { sourceResourceId: 'shift', value: 'MAJOR', requestId: built.requestId }, 'a menu built before the name is typed still has its mutation');
+  assert.equal(choiceInput(declaring, 'MAJOR', 'Checkout down').name, 'Checkout down');
+  assert.equal((await loadResourceChoices(services(declaring), 'declare')).options[0].confirm?.text?.required, true);
+  await assert.rejects(loadResourceChoices(services({ ...declaring, options: [{ id: 'MAJOR', label: 'Major', confirm: { ...naming, text: { ...naming.text, required: 'yes' } } }] }), 'declare'), /inconsistent/);
 });

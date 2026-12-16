@@ -3,7 +3,7 @@ import * as z from 'zod/v4';
 /** Provider-neutral saved cues. The renderer supplies every icon and color. */
 export const indicatorsSchema = z.array(z.object({
   id: z.string().min(1).max(80), label: z.string().min(1).max(120),
-  icon: z.enum(['check', 'message-square', 'git-pull-request', 'git-merge', 'x', 'clock', 'alert-triangle', 'auto']),
+  icon: z.enum(['check', 'message-square', 'git-pull-request', 'git-merge', 'x', 'clock', 'alert-triangle', 'auto', 'search']),
   tone: z.enum(['neutral', 'green', 'blue', 'amber', 'violet', 'red']),
   showLabel: z.boolean().optional(),
   /** Provider-neutral progress for far-zoom summaries: ready to ship, failing, or finished. */
@@ -18,6 +18,9 @@ export const cardPipsSchema = z.object({
   label: z.string().min(1).max(120).optional(),
 });
 export type CardPips = z.infer<typeof cardPipsSchema>;
+/** A status tint for a card's face, named by the status token pair it uses. */
+export const cardFillSchema = z.enum(['info', 'error']);
+export type CardFill = z.infer<typeof cardFillSchema>;
 
 /** The one cue for comments waiting for the person, so every type shows them alike: the message
  * glyph in blue with the count leading its label (a narrow card keeps icon and number). `word`

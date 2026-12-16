@@ -45,15 +45,17 @@ test('Linear workflow writes sync every alias, preserve local tasks/layout and r
   const ticket = randomUUID(), resourceId = randomUUID();
   const directory = await mkdtemp(join(tmpdir(), 'craft-linear-status-')), providers = linearProviders();
   let service = await startWorkspaceService(directory, undefined, undefined, providers), client = await connectWorkspace(directory);
-  const run = <T>(actionId: string, input = {}) => client.call<T>('runtime.run', { nodeId: ticket, action: 'resource.action', arguments: { actionId, input } });
+  const run = <T>(actionId: string, input = {}) => client.call<T>('runtime.run', { nodeId: ticket, action: 'resource.action', arguments: { actionId, input }, caller: 'window' });
   try {
     await client.call('item.create', { requestId: randomUUID(), nodeId: ticket, resourceId, title: 'Ticket', pluginId: 'linear.ticket', expectedRevision: 0, position: { x: 200, y: 300 }, data: { url: 'https://linear.app/fixture/issue/BIL-128/plans' } });
     const original = await service.control.read();
     await service.control.dispatch({ commandId: randomUUID(), expectedRevision: original.revision, actor: { kind: 'user', id: 'test' }, commands: [{ type: 'node.todo', id: ticket, enabled: true }, { type: 'item.create', id: 'alias', position: { x: 600, y: 300 }, resource: { ...original.resources[0], id: 'alias-resource' } }] });
     const choices = await run<ResourceChoices>('linear.status.options'); assert.equal(providers.writes.length, 0);
-    const input = { ...choices.context, value: providers.states[3].id, requestId: randomUUID() };
+    const input = { ...choices.context, value: providers.states[3].id, requestId: randomUUID(), answerAtOnce: true };
     await assert.rejects(run('linear.status.set', { ...input, sourceResourceId: 'other' }), /another item/);
-    const first = await run('linear.status.set', input);
+    const first = await run<{ pending: string }>('linear.status.set', input);
+    assert.equal(first.pending, 'Done · confirming');
+    await service.resources.writing();
     assert.equal(providers.writes.length, 1);
     const state = await service.control.read(), node = state.nodes[0];
     assert.equal(state.nodes.find(node => node.id === 'alias')?.indicators?.[0].label, 'Done');
@@ -63,7 +65,7 @@ test('Linear workflow writes sync every alias, preserve local tasks/layout and r
     assert.equal(read.label, 'Done'); assert.deepEqual(read.detail?.state, providers.data.issue.state);
     await assert.rejects(client.call('runtime.run', { nodeId: ticket, action: 'resource.content', arguments: { actionId: 'linear.status.set', input } }), /Only read-only/);
     client.close(); await service.close(); service = await startWorkspaceService(directory, undefined, undefined, providers); client = await connectWorkspace(directory);
-    assert.deepEqual(await run('linear.status.set', input), first); assert.equal(providers.writes.length, 1);
+    assert.equal((await run<{ snapshot: ResourceSnapshot }>('linear.status.set', input)).snapshot.label, 'Done'); assert.equal(providers.writes.length, 1);
     const fresh = await run<ResourceChoices>('linear.status.options');
     const current = await service.control.read(); await service.control.dispatch({ commandId: randomUUID(), expectedRevision: current.revision, actor: { kind: 'user', id: 'test' }, commands: [{ type: 'node.archive', id: ticket }] });
     await assert.rejects(run('linear.status.set', { ...fresh.context, value: providers.states[0].id, requestId: randomUUID() }), /Restore/);
@@ -77,12 +79,14 @@ test('uncertain Linear updates are never replayed and refresh reconciles the act
   let service = await startWorkspaceService(directory, undefined, undefined, providers), client = await connectWorkspace(directory);
   try {
     await client.call('item.create', { requestId: randomUUID(), nodeId: ticket, resourceId, title: 'Ticket', pluginId: 'linear.ticket', expectedRevision: 0, position: { x: 200, y: 300 }, data: { url: 'https://linear.app/fixture/issue/BIL-128/plans' } });
-    const request = (actionId: string, input = {}) => ({ nodeId: ticket, action: 'resource.action', arguments: { actionId, input } });
+    const request = (actionId: string, input = {}) => ({ nodeId: ticket, action: 'resource.action', arguments: { actionId, input }, caller: 'window' as const });
     const choices = await client.call<ResourceChoices>('runtime.run', request('linear.status.options'));
-    const input = { ...choices.context, value: providers.states[2].id, requestId: randomUUID() };
+    const input = { ...choices.context, value: providers.states[2].id, requestId: randomUUID(), answerAtOnce: true };
     const update = providers.transport.updateState!;
     providers.transport.updateState = async (...args) => { await update(...args); throw Object.assign(new Error('Confirmation lost. Refresh before retrying.'), { outcomeUnknown: true }); };
-    await assert.rejects(client.call('runtime.run', request('linear.status.set', input)), /Confirmation lost/);
+    assert.equal((await client.call<{ pending: string }>('runtime.run', request('linear.status.set', input))).pending, 'In Review · confirming');
+    await service.resources.writing();
+    assert.equal(service.store.listJobs().find(job => job.requestKey === input.requestId)?.state, 'outcome-unknown');
     assert.equal((await service.control.read()).nodes[0].indicators?.[0].label, 'In Progress');
     client.close(); await service.close(); service = await startWorkspaceService(directory, undefined, undefined, providers); client = await connectWorkspace(directory);
     await assert.rejects(client.call('runtime.run', request('linear.status.set', input)), /previous update could not be confirmed/);
@@ -106,7 +110,7 @@ test('Linear polling updates unopened aliases and serializes older reads with du
     await resources.poll();
     assert.equal((await control.read()).resources.length, 1);
     const choices = await resources.execute('ticket', 'linear.status.options', {}, signal) as unknown as ResourceChoices;
-    const input = { ...choices.context, value: providers.states[3].id, requestId: randomUUID() };
+    const input = { ...choices.context, value: providers.states[3].id, requestId: randomUUID(), answerAtOnce: true };
     const originalRead = providers.transport.read;
     let release!: () => void, started!: () => void;
     const pending = new Promise<void>(resolve => { release = resolve; }), ready = new Promise<void>(resolve => { started = resolve; });
@@ -120,7 +124,9 @@ test('Linear polling updates unopened aliases and serializes older reads with du
     const update = resources.execute('ticket', 'linear.status.set', input, signal), duplicate = resources.execute('ticket', 'linear.status.set', input, signal);
     const laterRead = resources.read('alias');
     release(); const [, result, repeated, refreshed] = await Promise.all([polling, update, duplicate, laterRead]);
-    assert.deepEqual(result, repeated); assert.equal(refreshed.label, 'Done'); assert.equal(providers.writes.length, 1);
+    await resources.writing();
+    for (const answer of [result, repeated] as unknown as { snapshot: ResourceSnapshot }[]) assert.equal(answer.snapshot.label, 'Done');
+    assert.equal(refreshed.label, 'Done'); assert.equal(providers.writes.length, 1);
     for (const node of (await control.read()).nodes) assert.equal(node.indicators?.[0].label, 'Done');
     providers.data.issue.state = { ...providers.states[2] }; now += 61_000; await resources.poll();
     for (const node of (await control.read()).nodes) assert.equal(node.indicators?.[0].label, 'In Review');

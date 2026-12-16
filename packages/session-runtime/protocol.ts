@@ -11,6 +11,29 @@ const LAUNCH_FILE_PATH = /^\.?[A-Za-z0-9_][A-Za-z0-9._-]{0,63}(\/\.?[A-Za-z0-9_]
 export const FOLDER_SESSION_ID = /^[A-Za-z0-9-]{1,200}$/;
 /** Answered by `hello`; a client refuses a supervisor that speaks another one. */
 export const SUPERVISOR_PROTOCOL = 1;
+/** The longest opening prompt a native launch carries; it goes to the CLI as one argument, as every argument does. */
+export const MAXIMUM_OPENING_PROMPT = 200_000;
+/** Linux takes one argument of at most 128 KiB, counted in bytes with its ending NUL (MAX_ARG_STRLEN). */
+export const LINUX_ARGUMENT_BYTES = 131_072;
+/** Windows takes a whole command line of at most 32,767 UTF-16 code units (CreateProcess). */
+export const WINDOWS_COMMAND_LINE = 32_767;
+const count = (value: number) => value.toLocaleString('en-US');
+/** The most an argument adds to a Windows command line as node-pty quotes it: quotes around it, a space before it, and a
+ * backslash before each quote and each backslash. */
+const windowsArgumentLength = (argument: string) => argument.length + 3 + (argument.match(/["\\]/g)?.length ?? 0);
+/** Why an opening prompt cannot reach the CLI as the last argument after `executable` and `args` on `platform`, in words that
+ * name the limit; undefined when it can. `reserved` counts arguments added when the process starts. */
+export function openingPromptRefusal(prompt: string, executable: string, args: readonly string[], platform: NodeJS.Platform, reserved = 0): string | undefined {
+  if (platform === 'linux') {
+    const bytes = Buffer.byteLength(prompt);
+    return bytes >= LINUX_ARGUMENT_BYTES ? `The opening prompt has ${count(bytes)} bytes; on Linux an agent launch takes at most ${count(LINUX_ARGUMENT_BYTES - 1)} bytes.` : undefined;
+  }
+  if (platform === 'win32') {
+    const length = [executable, ...args, prompt].reduce((sum, argument) => sum + windowsArgumentLength(argument), reserved);
+    return length > WINDOWS_COMMAND_LINE ? `The opening prompt makes the command line ${count(length)} characters long; on Windows an agent launch takes at most ${count(WINDOWS_COMMAND_LINE)}.` : undefined;
+  }
+  return prompt.length > MAXIMUM_OPENING_PROMPT ? `The opening prompt has ${count(prompt.length)} characters; an agent launch takes at most ${count(MAXIMUM_OPENING_PROMPT)}.` : undefined;
+}
 export const launchSchema = z.object({
   sessionId: id, requestId: id, nodeId: id, workspaceId: id,
   predecessorId: id.optional(),
@@ -21,7 +44,7 @@ export const launchSchema = z.object({
   stopOnArchive: z.boolean().optional(),
   native: z.object({ provider: z.literal('codex'), nativeSessionId: z.string().uuid().optional(), model: z.string().max(100).optional(),
     instructions: z.string().max(32_000), context: z.string().max(32_000), config: z.record(z.string(), z.json()),
-    initialPrompt: z.string().max(32_000).optional(),
+    initialPrompt: z.string().max(MAXIMUM_OPENING_PROMPT).optional(),
     /** The conversation already holds this guide; another copy would stay in its history for good. */
     contextDelivered: z.boolean().optional(),
     serverArguments: z.array(z.string().max(200_000)).max(100).default([]),

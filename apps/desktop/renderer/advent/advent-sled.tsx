@@ -85,7 +85,7 @@ export function SledLayer() {
       const action = sledKey(event, offMap(event.target));
       if (!action) return;
       event.preventDefault(); event.stopPropagation();
-      if (action === 'park') parkRef.current(); else held.current.add(action);
+      if (action === 'park') parkRef.current(); else if (action !== 'withhold') held.current.add(action);
     };
     const up = (event: KeyboardEvent) => { const direction = DRIVE_KEYS[event.code]; if (direction) held.current.delete(direction); };
     const press = (event: PointerEvent) => { if (!(event.target instanceof Element && event.target.closest('.advent-sled-bar'))) parkRef.current(); };

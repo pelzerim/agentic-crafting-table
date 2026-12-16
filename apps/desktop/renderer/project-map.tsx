@@ -68,6 +68,7 @@ import { clampItemViewPosition, clampItemViewSize, expandedItemBounds, filledIte
 import type { ItemViewProfile, ItemViewSizes } from '../../../packages/core/item-views.ts';
 import { splitViewBounds } from './item-view-bounds.ts';
 import { MapWheelGestures, zoomAroundPointer } from './map-wheel.ts';
+import { heldKeysViewport, useMapHeldKeys } from './map-held-keys.ts';
 import type { ItemViewBounds, ViewPlace, ViewSize } from './item-view-bounds.ts';
 import { useMapObstacles } from './use-map-obstacles.ts';
 import { BiomeGround, NeighborhoodField } from './neighborhood-field.tsx';
@@ -401,6 +402,8 @@ function CardFace({ data }: { data: CardData }) {
   const ticket = !expanded && !cueIcons && !data.editableTitle && data.paper === undefined ? cardReference(item.title, item.indicators?.length ? data.reference : undefined) : undefined;
   // A card that needs me says why in words on its second line, with how long as text; small cards and icons keep the shape alone.
   const reason = need && !compact && !expanded ? <span className="card-reason" data-tier={need.tier} data-outcome={need.outcomes[0]}>{need.details[0]}{age && <span className="card-age"> · {age}</span>}</span> : undefined;
+  /** The reason heads the summary only where the cue row does not carry it. */
+  const summaryReason = item.indicators?.length ? undefined : reason;
   // The tier shape in the corner slot; its name says the tier and the reason, so neither rests on colour or shape alone.
   const mark = need && !expanded && <span className="attention-indicator" data-tier={need.tier} role="img" aria-label={attentionLabel(need.tier, need.detail)} title={attentionLabel(need.tier, need.detail)} style={{ width: data.attentionSize, height: data.attentionSize }}><TierMark tier={need.tier} outcome={need.outcome} /></span>;
   // A card with two or more summary lines quotes its agent's recap, or the line it ended the turn on, in place of the summary.
@@ -434,6 +437,7 @@ function CardFace({ data }: { data: CardData }) {
     role={data.viewSurface ? "region" : undefined} aria-label={paper ? `${data.typeName}: ${item.title}` : `${item.title}${quiet ? `, ${quiet.toLowerCase()}` : ''}${data.badges?.length ? `, badges ${data.badges.map(entry => entry.text).join(', ')}` : ''}`} title={marked && markTitle !== 'Working' ? markTitle : quiet} data-paper={paper ? data.paper : undefined} data-paper-tone={paperColor?.dark ? 'dark' : undefined} data-writer={paper && data.paperWriter ? 'agent' : undefined} data-item-id={data.viewSurface ? undefined : item.id} data-expanded-item-id={data.viewSurface ? item.id : undefined} data-view-open={data.viewOpen || undefined} data-world-x={item.position.x} data-world-y={item.position.y}
     data-tight-title={data.height < 60 || undefined} data-preview="false" data-resizing={data.resizing} data-dragging={data.dragging} data-completed={Boolean(item.completedAt)} data-map-size={data.mapSize?.size} data-blocked={data.blocked ? true : undefined} data-link-end={data.linkEnd || undefined} data-selected={data.selected || undefined} data-tier={need && !expanded ? need.tier : undefined} data-outcome={need && !expanded ? need.outcome : undefined} data-session-lost={sessionLost(item) || undefined} data-cracks={cracks || undefined} data-takeover={need && compact && !expanded && data.takeover || undefined}
     data-dimmed={data.far && !expanded && !attention && (Boolean(item.completedAt) || cue?.stage === 'done') || undefined}
+    data-fill={item.cardFill && !item.completedAt && !expanded && !paper ? item.cardFill : undefined} data-band={item.cardFill && !item.completedAt && expanded ? item.cardFill : undefined}
     onMouseDown={event => { if (event.button === 1 && (!data.viewSurface || data.needsMe)) event.preventDefault(); }}
     onAuxClick={event => {
       if (event.button !== 1) return;
@@ -487,7 +491,7 @@ function CardFace({ data }: { data: CardData }) {
     </div>
     {expanded && <FrameGarland />}
     {!compact && !expanded && data.pips && data.mapSize && data.mapSize.summaryLines > 0 && <div className="card-pips" aria-hidden={data.pipsLabel ? undefined : true} aria-label={data.pipsLabel} role={data.pipsLabel ? "img" : undefined}>{data.pips.map((pip, index) => <i key={index} data-tone={pip.tone} data-style={pip.style} />)}{data.pipsLabel && <span className="card-pips-count">{data.pipsLabel}</span>}</div>}
-    {!compact && !expanded && !item.indicators?.length && (!data.mapSize || data.mapSize.summaryLines > 0) && (running || line || reason) && <p className={`card-summary${data.pips ? ' pip-summary' : ''}`} data-said={!data.status && said ? true : undefined} style={data.mapSize ? { WebkitLineClamp: data.mapSize.summaryLines } : undefined}>{reason}{reason && line && <span className="card-reason-gap"> · </span>}{!reason && running && <span className="working-label">Working{line && ' · '}</span>}{line}</p>}
+    {!compact && !expanded && (!item.indicators?.length || data.mapSize?.summaryWithCues && line) && (!data.mapSize || data.mapSize.summaryLines > 0) && (running || line || reason) && <p className={`card-summary${data.pips ? ' pip-summary' : ''}`} data-said={!data.status && said ? true : undefined} style={data.mapSize ? { WebkitLineClamp: data.mapSize.summaryLines } : undefined}>{summaryReason}{summaryReason && line && <span className="card-reason-gap"> · </span>}{!summaryReason && running && <span className="working-label">Working{line && ' · '}</span>}{item.cardFill && !item.completedAt ? <StateLine line={line} /> : line}</p>}
     {!compact && !expanded && data.mapSize?.fieldLines && data.mapFields ? <p className="map-size-fields" style={{ WebkitLineClamp: data.mapSize.fieldLines }}>{data.mapFields}</p> : null}
     {!compact && !expanded && data.mapSize?.nodeView && renderNode ? <div className="card-node-view">{renderNode(item)}</div> : null}
     {data.visited && <div className="card-detail nodrag nopan nowheel" hidden={!expanded}>{renderDetail?.(item, expanded) ?? <p>{item.summary || 'Project context and connected work.'}</p>}</div>}</>}
@@ -521,6 +525,12 @@ function CompletionToggle({ done, toggle, children }: { done: boolean; toggle():
     }}>{children}</button>;
 }
 applyCueFitsWith(flushSync);
+/** The line under the title of a tinted card: its state, the words before the first " · ", stands out. */
+function StateLine({ line }: { line?: string }) {
+  const end = line?.indexOf(' · ') ?? -1;
+  return end > 0 ? <><b className="card-state">{line!.slice(0, end)}</b>{line!.slice(end)}</> : <>{line}</>;
+}
+
 /** In priority order, cues keep their full labels while the row holds them; the rest show a count, leading whole words or the
  * glyph alone, measured in the row (CARD-CUES). While the card needs me the row leads with the `reason` in words; the cues follow
  * in whatever form still fits. */
@@ -731,6 +741,18 @@ function MapCanvas(props: ProjectMapProps) {
     flow.addEventListener('wheel', wheel, { capture: true, passive: false });
     return () => flow.removeEventListener('wheel', wheel, { capture: true });
   }, [wheelPans, getViewport, setViewport]);
+  // Held map keys save the view once, when they end, not on every frame; they save the view they set, not one an opening item moves to.
+  const heldKeysView = useRef<Viewport>(undefined);
+  useMapHeldKeys(!focus && wheelPans, by => {
+    const next = heldKeysViewport(getViewport(), by, { x: size.width / 2, y: size.height / 2 }, ZOOM_LEVELS);
+    if (!next) return;
+    heldKeysView.current = next; void setViewport(next);
+  }, () => {
+    const view = heldKeysView.current;
+    if (!view) return;
+    props.onViewport?.(view); setSettledView(count => count + 1);
+    setTimeout(() => { if (heldKeysView.current === view) heldKeysView.current = undefined; });
+  });
   const [ownOverview, setOwnOverview] = useState(false);
   // The project column is not shown below (MAP-22), so there is nothing to unfold there.
   const cornerShown = props.mapCorner === 'atlas' || props.layer !== 'below';
@@ -1614,7 +1636,7 @@ function MapCanvas(props: ProjectMapProps) {
       lastZoom.current = view.zoom;
       setHoveredEdge(undefined);
     },
-    onMoveEnd: (event: unknown, view: Viewport) => { if (!focus || event) props.onViewport?.(view); setSettledView(count => count + 1); },
+    onMoveEnd: (event: unknown, view: Viewport) => { if (heldKeysView.current) return; if (!focus || event) props.onViewport?.(view); setSettledView(count => count + 1); },
     onNodeMouseEnter: (_event: React.MouseEvent, node: CardNode) => { if (!focus && !zoomPreview.current) setHovered(node.id); },
     onNodeMouseLeave: () => { if (!zoomPreview.current) setHovered(undefined); if (pointerFocus.current) setKeyboardFocused(undefined); },
     onEdgeMouseEnter: (_event: React.MouseEvent, edge: { id: string }) => { if (!focus) setHoveredEdge(edge.id); },

@@ -30,7 +30,8 @@ export function linearFixture() {
       }
       const ticket = operation === 'issue' ? assigned.find(issue => issue.id === variables.id || issue.identifier === variables.id) : undefined;
       if (ticket) return structuredClone({ ...data, issue: { ...ticket, previousIdentifiers: [], description: `Description of ${ticket.identifier}.`, archivedAt: null, team: { id: ticket.team.id } } });
-      return structuredClone(operation === 'workflow' ? { ...data, team: { id: data.issue.team.id, states: { nodes: states, pageInfo: { hasNextPage: false } } } } : data);
+      const team = { id: data.issue.team.id, states: { nodes: states, pageInfo: { hasNextPage: false } } };
+      return structuredClone(operation === 'workflow' ? { ...data, team } : operation === 'issue' ? { ...data, issue: { ...data.issue, team } } : data);
     },
     async updateState(id, stateId, signal) {
       signal.throwIfAborted(); writes.push({ id, stateId });

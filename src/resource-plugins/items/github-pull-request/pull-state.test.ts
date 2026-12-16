@@ -20,7 +20,7 @@ test('open PRs offer Convert to draft and Close…, drafts Mark ready and Close�
   const open = pullStateChoices(pull()) as Exclude<ReturnType<typeof pullStateChoices>, { refusal: string }>;
   assert.equal(open.prompt, `Change #42 “${title}” on GitHub?`);
   assert.deepEqual(open.options.map(option => option.label), ['Convert to draft', 'Close pull request…']);
-  assert.deepEqual(open.options[1].confirm, { prompt: `Close #42 “${title}”?`, note: 'You can reopen it later.', action: 'Close pull request',
+  assert.deepEqual(open.options[1].confirm, { prompt: `Close #42 “${title}”?`, note: 'You can reopen it later.', action: 'Close pull request', back: 'Keep open',
     text: { field: 'comment', label: 'Comment (optional)', placeholder: 'Posted on the pull request before it closes', maxLength: 60_000 } });
   assert.equal(open.options[0].confirm, undefined, 'converting to a draft is reversible and applies at once');
   assert.deepEqual((pullStateChoices(pull({ isDraft: true })) as typeof open).options.map(option => option.label), ['Mark ready for review', 'Close pull request…']);
@@ -63,7 +63,7 @@ test('connector toggles draft and ready and posts nothing for an empty comment',
   assert.deepEqual(f.drafts.map(entry => entry.pullRequestId), ['PR_kwDOfixture42', 'PR_kwDOfixture42']);
 });
 
-test('connector refuses another item, incomplete input and merged PRs, sends a stale change and lets GitHub decide; a refresh failure is outcome-unknown', async () => {
+test('connector refuses another item, incomplete input and merged PRs, sends a stale change and lets GitHub decide; a failed read after a confirmed change returns its error code', async () => {
   const f = githubFixture(), connector = githubPullRequestConnector(() => f.client);
   const choices = await connector.execute!(resource, 'pr.state.options', signal()) as any;
   await assert.rejects(connector.execute!(resource, 'pr.state', signal(), { ...choices.context, value: 'close', sourceResourceId: 'other', requestId: 'x' }), /another item/);
@@ -78,6 +78,6 @@ test('connector refuses another item, incomplete input and merged PRs, sends a s
   const r = githubFixture(), refreshing = githubPullRequestConnector(() => r.client);
   const context = (await refreshing.execute!(resource, 'pr.state.options', signal()) as any).context;
   r.delay(async () => { if (r.writes.length) throw new Error('offline'); });
-  await assert.rejects(refreshing.execute!(resource, 'pr.state', signal(), { ...context, value: 'close', requestId: 'x' }), (error: any) => error.outcomeUnknown === true && /Closed, but refresh failed/.test(error.message));
+  assert.deepEqual(await refreshing.execute!(resource, 'pr.state', signal(), { ...context, value: 'close', requestId: 'x' }), { done: true, note: 'Done on GitHub. Reading the item after it failed; it reads again on its next poll. Do not send this again.', refreshFailed: 'Error' });
   assert.deepEqual(r.writes, ['state:closed']);
 });

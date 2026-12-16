@@ -75,7 +75,7 @@ test('every builtin preserves its native default footprint and restricted types 
     const profile = mapSizeProfile(plugin), preset = profile.sizes[profile.defaultSize]!;
     const tier = plugin.appearance?.size ?? 'small';
     assert.equal(preset.width, plugin.appearance?.width ?? ({ icon: 48, tiny: 144, small: 150, medium: 200, large: 240 }[tier]), plugin.id);
-    const own: Record<string, number> = { 'linear.ticket': 64, 'github.issue': 64, 'workspace.note': 88, 'advent.christmas-tree': 116, 'advent.sled': 24, 'advent.snowman': 98 };
+    const own: Record<string, number> = { 'linear.ticket': 64, 'github.issue': 64, 'workspace.note': 88, 'advent.christmas-tree': 116, 'advent.sled': 24, 'advent.snowman': 98, 'checkly-oncall.shift': 96, 'checkly-oncall.alert': 96, 'checkly-oncall.incident': 96 };
     assert.equal(preset.height, own[plugin.id] ?? { icon: 48, tiny: 32, small: 48, medium: 84, large: 112 }[tier], plugin.id);
   }
   const control = new WorkspaceControl();

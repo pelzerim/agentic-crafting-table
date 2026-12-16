@@ -48,4 +48,12 @@ test('pr.updateBranch is a human-only write bound to this pull request that retu
   assert.deepEqual(f.branchUpdates, [request]);
   const readiness = await connector.execute!(resource, 'pr.mergeReadiness', signal()) as any;
   assert.equal(readiness.baseHead, f.pull.base.sha, 'readiness names the base head an update is sent once for');
+  const r = githubFixture(), refreshing = githubPullRequestConnector(() => r.client);
+  r.delay(async () => { if (r.branchUpdates.length) throw new Error('offline'); });
+  assert.deepEqual(await refreshing.execute!(resource, 'pr.updateBranch', signal(), { ...request, sourceResourceId: 'pr', requestId: 'x' }), { done: true, note: 'Done on GitHub. Reading the item after it failed; it reads again on its next poll. Do not send this again.', refreshFailed: 'Error' });
+  assert.equal(r.branchUpdates.length, 1);
+  const closing = githubFixture(), abort = new AbortController();
+  closing.delay(async () => { if (closing.branchUpdates.length) abort.abort(); });
+  await assert.rejects(githubPullRequestConnector(() => closing.client).execute!(resource, 'pr.updateBranch', abort.signal, { ...request, sourceResourceId: 'pr', requestId: 'x' }),
+    (error: any) => error.outcomeUnknown === true && /Branch updated, but refresh failed/.test(error.message));
 });

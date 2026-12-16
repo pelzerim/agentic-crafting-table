@@ -47,7 +47,7 @@ test('Rollout imports a job URL, syncs map approval/failure/completion, renders 
     const waitingJob = page.locator('.rv-job[data-state="waiting"]');
     await expect(waitingJob.getByRole('button', { name: 'Approve…', exact: true })).toBeVisible();
     await waitingJob.getByRole('button', { name: 'Approve…', exact: true }).click();
-    await expect(page.getByRole('menu', { name: 'Approve deployment', exact: true }).getByRole('menuitem', { name: 'Cancel', exact: true })).toBeFocused();
+    await expect(page.getByRole('menu', { name: 'Approve deployment', exact: true }).getByRole('menuitem', { name: 'Don’t approve', exact: true })).toBeFocused();
     await page.keyboard.press('Escape');
     const eventTime = page.locator('.rv-event > .rv-time').first();
     expect(await eventTime.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
@@ -68,7 +68,7 @@ test('Rollout imports a job URL, syncs map approval/failure/completion, renders 
     // Approving asks twice with the safe choice focused, then continues the rollout.
     await approve.click();
     await expect(approval.locator('.resource-choice-prompt')).toHaveText('Approve production for run #28?');
-    await expect(approval.getByRole('menuitem', { name: 'Cancel', exact: true })).toBeFocused();
+    await expect(approval.getByRole('menuitem', { name: 'Don’t approve', exact: true })).toBeFocused();
     await page.keyboard.press('Enter');
     await expect(approval).toHaveCount(0); expect(providers.approvals).toHaveLength(0);
     await approve.click();
@@ -150,7 +150,7 @@ test('right-click Approve > Confirm approves the confirmed gates without opening
     await page.getByRole('menuitem', { name: 'Approve…', exact: true }).hover();
     const submenu = page.getByRole('menu', { name: 'Approve…', exact: true });
     await expect(submenu.getByRole('menuitem', { name: 'Approve production for run #28?', exact: true })).toBeDisabled();
-    await expect(submenu.getByRole('menuitem').first()).toHaveText('Cancel');
+    await expect(submenu.getByRole('menuitem').first()).toHaveText('Don’t approve');
     await submenu.getByRole('menuitem', { name: 'Confirm', exact: true }).click();
     const confirm = submenu.getByRole('group', { name: 'Confirm', exact: true });
     await expect(confirm).toContainText('Approve production for run #28? This can’t be undone from here.');

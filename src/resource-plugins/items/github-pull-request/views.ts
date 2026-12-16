@@ -57,7 +57,7 @@ export const githubPullRequestViews: ResourcePluginViews = {
     merge.onclick = () => {
       if (!active || disposed || merge.disabled) return;
       if (merge.getAttribute('aria-expanded') === 'true') { closeMerge?.(); return; }
-      closeMerge = openResourceChoices(merge, services, { load: 'pr.merge.options', apply: 'pr.merge', irreversible: true, pickConfirms: true }, () => active && !disposed ? load(true) : Promise.resolve(),
+      closeMerge = openResourceChoices(merge, services, { load: 'pr.merge.options', apply: 'pr.merge', irreversible: true, pickConfirms: true, dismissLabel: 'Don’t merge' }, () => active && !disposed ? load(true) : Promise.resolve(),
         report, { menu: 'Merge pull request', loading: 'Merging…', pending: 'Merging on GitHub…', reportLoad: true, first: true });
     };
     const showShip = element('button', 'Show/Ship', 'pr-show-ship'); showShip.type = 'button'; showShip.setAttribute('aria-label', 'Show/Ship'); showShip.disabled = true; showShip.setAttribute('aria-haspopup', 'menu'); showShip.setAttribute('aria-expanded', 'false');

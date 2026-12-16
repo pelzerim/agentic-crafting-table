@@ -25,14 +25,14 @@ test('right-click Merge on a blocked pull request turns on merge when ready, the
     const openMerge = async () => { await card.click({ button: 'right' }); await page.getByRole('menuitem', { name: 'Merge…', exact: true }).hover(); };
     await expect(state).toHaveAttribute('aria-label', 'Open');
     await openMerge();
-    await expect(submenu.getByRole('menuitem')).toHaveText(['Cancel', 'Merge #42 “Make billing plan changes predictable” into main at aaaaaaa when ready? Required reviews or checks are not satisfied.',
+    await expect(submenu.getByRole('menuitem')).toHaveText(['Don’t merge', 'Merge #42 “Make billing plan changes predictable” into main at aaaaaaa when ready? Required reviews or checks are not satisfied.',
       'Squash and merge when ready', 'Create a merge commit when ready', 'Rebase and merge when ready']);
     await submenu.getByRole('menuitem', { name: 'Squash and merge when ready', exact: true }).click();
     await expect(state).toHaveAttribute('aria-label', 'Merge when ready (squash)', { timeout: 20_000 });
     expect(providers.merges).toEqual([{ pullRequestId: 'PR_kwDOfixture42', expectedHeadOid: head, method: 'SQUASH', whenReady: true }]);
 
     await openMerge();
-    await expect(submenu.getByRole('menuitem')).toHaveText(['Cancel', 'Merge when ready is on: GitHub will squash and merge #42 “Make billing plan changes predictable” into main once it can. Required reviews or checks are not satisfied.',
+    await expect(submenu.getByRole('menuitem')).toHaveText(['Don’t merge', 'Merge when ready is on: GitHub will squash and merge #42 “Make billing plan changes predictable” into main once it can. Required reviews or checks are not satisfied.',
       'Cancel merge when ready'], { timeout: 20_000 });
     await submenu.getByRole('menuitem', { name: 'Cancel merge when ready', exact: true }).click();
     await expect(state).toHaveAttribute('aria-label', 'Open', { timeout: 20_000 });
@@ -58,7 +58,7 @@ test('a merge when ready GitHub refuses because the pull request became mergeabl
     await expect(page.locator('.pr-detail > .pr-error')).toHaveText('Merge when ready for #42 didn’t go through: GitHub declined merge when ready because the pull request can be merged now. Open Merge again to merge it.', { timeout: 20_000 });
     await page.keyboard.press('Escape');
     await openMerge();
-    await expect(submenu.getByRole('menuitem')).toHaveText(['Cancel', /^Merge #42 .* at aaaaaaa\?$/, 'Squash and merge', 'Create a merge commit', 'Rebase and merge'], { timeout: 20_000 });
+    await expect(submenu.getByRole('menuitem')).toHaveText(['Don’t merge', /^Merge #42 .* at aaaaaaa\?$/, 'Squash and merge', 'Create a merge commit', 'Rebase and merge'], { timeout: 20_000 });
   } finally { await close(); }
 });
 

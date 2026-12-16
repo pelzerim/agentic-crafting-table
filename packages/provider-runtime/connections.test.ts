@@ -8,7 +8,7 @@ test('account types come from their packages and keep the established Settings o
   const connections = nativeProviderConnections(() => []);
   assert.deepEqual(connections.describe().map(provider => provider.id), ['github'], 'the host provides only the shared GitHub account');
   createServicePlugins(createResourcePluginRegistry(), { connections, accountTypes: connections });
-  assert.deepEqual(connections.describe().map(provider => provider.id), ['github', 'notion', 'linear', 'slack']);
+  assert.deepEqual(connections.describe().map(provider => provider.id), ['github', 'notion', 'linear', 'slack', 'checkly-oncall']);
   assert.equal('order' in connections.describe()[0], false, 'ordering is not part of the provider description');
 });
 

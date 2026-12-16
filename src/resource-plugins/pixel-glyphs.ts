@@ -146,6 +146,8 @@ export const PIXEL_GLYPHS = {
     bell: ['.....XX.....', '....XXXX....', '...X....X...', '..X......X..', '..X......X..', '..X......X..', '..X......X..', '.X........X.', '.X........X.', 'XXXXXXXXXXXX', '.....XX.....', '............'],
     bang: ['............', '....XXXX....', '....XXXX....', '....XXXX....', '....XXXX....', '.....XX.....', '.....XX.....', '.....XX.....', '............', '.....XX.....', '.....XX.....', '............'],
     alert: ['............', '.....XX.....', '.....XX.....', '....X..X....', '....X..X....', '...X.XX.X...', '...X.XX.X...', '..X..XX..X..', '..X......X..', '.X...XX...X.', '.XXXXXXXXXX.', '............'],
+    /** The on call item: a raccoon's masked face, drawn in filled areas because the mask does not read in one-pixel strokes. */
+    'raccoon-mask': ['............', 'XXX......XXX', 'X.XXXXXXXX.X', 'XX........XX', 'X..........X', 'X.XXX..XXX.X', 'XXX.X..X.XXX', 'XXXX....XXXX', 'X....XX....X', '.X........X.', '..XXXXXXXX..', '............'],
     /** Messages queued for an agent: one message in front of another. */
     'subagent-out': ['............', '.........X..', '........X.X.', 'XXXXXX...X..', 'X......XXXXX', 'X........X..', 'X........X..', 'X.......X.X.', 'X......X...X', 'X....X......', 'XXXXXX......', '............'],
     queue: ['............', '...XXXXXXXX.', '...X......X.', 'XXXXXXXX..X.', 'X......X..X.', 'X.XXXX.X..X.', 'X......XXXX.', 'X.XXX..X....', 'XXXXXXXX....', '.XX.........', '.X..........', '............'],

@@ -1,7 +1,7 @@
 import { openProjectPicker } from './project-picker.ts';
 import { expect } from '@playwright/test';
 import { test, capture, resize } from './visual-fixture.ts';
-import { itemChoices } from '../../packages/core/item-picker.ts';
+import { itemChoiceLayers, itemChoices, MAX_QUICK_ITEMS } from '../../packages/core/item-picker.ts';
 import type { Page } from '@playwright/test';
 
 /** Every bundled non-URL type is a default shortcut; moving Note out gives All a layer to show. */
@@ -109,18 +109,23 @@ test('the picker shields map items and links through gaps and dismissal does not
 });
 
 test('All disappears when only Project or nothing remains outside the quick ring', async ({ visual: { page } }) => {
-  const choices = itemChoices((await page.evaluate(() => window.craftingTable.workspacePlugins())).filter(plugin => !plugin.advent));
+  const plugins = (await page.evaluate(() => window.craftingTable.workspacePlugins())).filter(plugin => !plugin.advent), choices = itemChoices(plugins);
   const allItems = choices.filter(choice => choice.id !== 'project').map(choice => choice.id);
+  expect(allItems.length, 'every type fits into the quick ring on open ground').toBeLessThanOrEqual(MAX_QUICK_ITEMS);
   await page.evaluate(async quickItemTypes => { const saved = await window.craftingTable.settingsRead(); await window.craftingTable.settingsWrite({ expectedRevision: saved.revision, value: { ...saved.value, quickItemTypes } }); }, allItems);
   const form = page.getByRole('form', { name: 'New item' });
-  for (const point of [{ x: 450, y: 190 }, { x: 24, y: 550 }]) {
-    await page.mouse.dblclick(point.x, point.y);
-    await expect(form.locator('.picker-choice')).toHaveCount(allItems.length + (await form.getAttribute('data-project-id') ? 1 : 0));
-    await expect(form.getByRole('button', { name: 'All', exact: true })).toHaveCount(0);
-    await expect(form.locator('.picker-center')).toHaveCSS('background-color', 'rgb(68, 53, 38)');
-    await page.keyboard.press('End'); await expect(form.locator('.picker-choice').last()).toBeFocused();
-    await page.keyboard.press('Escape');
-  }
+  await page.mouse.dblclick(24, 550);
+  await expect(form).toHaveAttribute('data-project-id', '');
+  await expect(form.locator('.picker-choice')).toHaveCount(allItems.length);
+  await expect(form.getByRole('button', { name: 'All', exact: true })).toHaveCount(0);
+  await expect(form.locator('.picker-center')).toHaveCSS('background-color', 'rgb(68, 53, 38)');
+  await page.keyboard.press('End'); await expect(form.locator('.picker-choice').last()).toBeFocused();
+  await page.keyboard.press('Escape');
+  await page.mouse.dblclick(450, 190);
+  await expect(form).toHaveAttribute('data-project-id', /.+/);
+  const inProject = itemChoiceLayers(itemChoices(plugins, 'project', true), allItems);
+  await expect(form.getByRole('button', { name: 'All', exact: true }), 'in a project Run skill takes a place, so what no longer fits stays in All').toHaveCount(inProject.remaining.length ? 1 : 0);
+  await page.keyboard.press('Escape');
   await page.evaluate(async quickItemTypes => { const saved = await window.craftingTable.settingsRead(); await window.craftingTable.settingsWrite({ expectedRevision: saved.revision, value: { ...saved.value, quickItemTypes } }); }, allItems.filter(id => id !== 'workspace.note'));
   await page.mouse.dblclick(450, 190); await form.getByRole('button', { name: 'All', exact: true }).click();
   await expect(form.getByRole('button', { name: 'Note', exact: true })).toBeVisible();

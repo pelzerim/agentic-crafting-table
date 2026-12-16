@@ -95,3 +95,31 @@ test('repainting more than one command batch of card pips updates every card', a
     assert.deepEqual((await control.read()).nodes.filter(node => !node.pips).map(node => node.id), []);
   } finally { await resources.close(); store.close(); rmSync(directory, { recursive: true, force: true }); }
 });
+
+test('an approval GitHub confirmed whose read after it fails is done: the job keeps the read’s error code, the card waits for the next poll, which reads the rollout again', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'craft-rollout-approve-')), store = new SqliteStore(join(directory, 'workspace.sqlite')), control = new WorkspaceControl(store), providers = rolloutFixture();
+  let now = Date.now();
+  const resources = new ResourceCoordinator(store, control, providers.host(control.registry), providers.connections, async () => {}, () => now);
+  const labels = async () => (await control.read()).nodes[0].indicators?.map(cue => cue.label);
+  try {
+    await control.dispatch({ commandId: randomUUID(), expectedRevision: 0, actor: { kind: 'user', id: 'fixture' }, commands: [{ type: 'item.add', id: 'rollout', resourceId: 'resource', pluginId: 'github.rollout', title: 'Release', data: { owner: 'fixture', repo: 'web', runId: 101 }, position: { x: 0, y: 0 } }] });
+    providers.gates = [{ environment: { id: 1, name: 'production' }, wait_timer: 0, current_user_can_approve: true, reviewers: [{ type: 'User' }] }];
+    providers.run = { ...providers.run, status: 'waiting' };
+    providers.jobs = providers.jobs.map(job => job.name.startsWith('deploy-production') ? { ...job, status: 'waiting' } : job);
+    await resources.read('rollout', true);
+    assert.equal((await labels())?.[0], 'Waiting approval');
+    providers.replyToApproval(() => { providers.fail(502); return undefined; });
+    const requestId = randomUUID();
+    const shown = await resources.execute('rollout', 'rollout.approve', { value: 'approve', runId: '101', attempt: '1', environmentIds: '1', sourceResourceId: 'resource', requestId, answerAtOnce: true }, AbortSignal.timeout(10_000));
+    assert.equal((shown as { pending?: unknown }).pending, 'Approved · confirming');
+    await resources.writing();
+    const job = store.listJobs().find(entry => entry.requestKey === requestId)!;
+    assert.equal(job.state, 'succeeded'); assert.equal(typeof (job.result as { refreshFailed?: unknown }).refreshFailed, 'string');
+    assert.equal(providers.approvals.length, 1);
+    const kept = await labels();
+    assert.equal(kept?.[0], 'Waiting approval'); assert.ok(!kept?.includes('Updates paused'), 'the card keeps its last read, without Updates paused');
+    providers.fail(200); now += 15_000; await resources.poll();
+    assert.equal((await labels())?.[0], 'Ongoing');
+    assert.equal(providers.approvals.length, 1);
+  } finally { await resources.close(); store.close(); rmSync(directory, { recursive: true, force: true }); }
+});

@@ -18,7 +18,7 @@ function fixture() {
   const checked = new Map<string, number>(); let on = true, now = Date.parse('2026-09-25T12:00:00Z'), notified = 0;
   const apply = async (...commands: WorkspaceCommand[]) => { await control.dispatch({ commandId: crypto.randomUUID(), expectedRevision: (await control.read()).revision, actor: { kind: 'user', id: 'test' }, commands }); };
   const create = () => new WorkflowReportAdoption({ storage: store.pluginStorage('github.review-run'), control, enabled: () => on, now: () => now, changed: async () => { notified++; },
-    resources: { async cached(nodeId) { reads.push(nodeId); const detail = pulls.get(nodeId); return detail ? { detail } : null; }, checkedAt: resourceId => checked.get(resourceId) },
+    resources: { async lastProviderRead(nodeId) { reads.push(nodeId); const detail = pulls.get(nodeId); return detail ? { detail } : null; }, checkedAt: resourceId => checked.get(resourceId) },
     reviews: {
       async reports(_nodeId, comments) { return reportedWorkflowRuns('acme/app', comments, reportMarker(DEFAULT_WORKFLOW_REVIEW_CONTRACT)); },
       async adopt(nodeId, report, signal) {

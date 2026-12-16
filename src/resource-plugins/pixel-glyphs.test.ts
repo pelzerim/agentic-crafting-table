@@ -176,3 +176,13 @@ test('AGENT-HANDOFF-01: the subagents control is a 12×12 glyph of its own, a fi
   const { readFileSync } = await import('node:fs');
   assert.match(readFileSync(new URL('../../apps/desktop/renderer/icons.tsx', import.meta.url), 'utf8'), /'subagent-out': 'subagent-out'/, 'icons.tsx maps the control name to the glyph');
 });
+
+test('the on call item is a 12×12 raccoon of its own: filled mask areas, symmetric, inside rows 1 to 10', () => {
+  const glyph: readonly string[] = (PIXEL_GLYPHS[12] as Record<string, readonly string[]>)['raccoon-mask'];
+  assert.ok(glyph, 'PIXEL_GLYPHS[12][raccoon-mask] exists');
+  assert.equal(glyph.length, 12);
+  assert.ok(glyph.every(row => row.length === 12 && /^[.X]+$/.test(row)));
+  assert.deepEqual(mirror(glyph), glyph);
+  assert.equal(glyph[0], '............'); assert.equal(glyph[11], '............');
+  for (const [name, rows] of Object.entries(PIXEL_GLYPHS[12])) if (name !== 'raccoon-mask') assert.notDeepEqual(rows, glyph, `raccoon-mask differs from ${name}`);
+});

@@ -44,6 +44,8 @@ export interface AgentPreparation {
   hosted?: HostedLaunch;
   /** What the service keeps of a moved subagent's conversation (AGENT-HANDOFF-01), applied to any item that starts or resumes it. */
   moved?: MovedMarks;
+  /** The platform of this computer, which bounds the opening prompt passed to the CLI; this process's own unless named. */
+  platform?: NodeJS.Platform;
 }
 
 /** A moved subagent's conversation as the service keeps it: where it came from, the type and the mode it started on. */

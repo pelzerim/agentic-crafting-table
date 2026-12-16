@@ -17,5 +17,6 @@
   "github-issue",
   "video",
   "remote-box",
-  "advent"
+  "advent",
+  "checkly-oncall"
 ]

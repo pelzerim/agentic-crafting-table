@@ -197,8 +197,8 @@ export class Plots {
     const boxes: PlotBox[] = [], badges = mapBadges(state.nodes, state.resources, state.links).attached;
     for (const node of state.nodes) {
       const project = node.projectId ? byId.get(node.projectId) : undefined;
-      // A note shown as a badge sits on its items, not on the ground.
-      if (!node.resourceId || badges.has(node.id) || !project || project.resourceId || node.archivedAt || node.belowAt || project.archivedAt || project.belowAt) continue;
+      // A note shown as a badge sits on its items, not on the ground; an item the host keeps hidden is not on the map.
+      if (!node.resourceId || node.hiddenAt || badges.has(node.id) || !project || project.resourceId || node.archivedAt || node.belowAt || project.archivedAt || project.belowAt) continue;
       const box = itemFootprint(node, state.resources, this.control.registry, settings.value.itemMapSizes);
       boxes.push({ ...box, projectId: project.id });
     }

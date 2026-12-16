@@ -4,8 +4,9 @@ import type { RailSlot } from './rail-slots.ts';
 
 export type ShortcutGroup = 'Hotbar' | 'Map' | 'Views' | 'App' | 'Sheets';
 /** `primary` is ⌘ on macOS and Ctrl elsewhere; `hidden` keeps a second gesture off the controls card; `pointer` marks a
- * pointer gesture the controls card lists, which no key press matches. */
-interface ShortcutBinding { id: string; label: string; key: string; group: ShortcutGroup; pointer?: boolean; aliases?: readonly string[]; display?: string; ctrl?: boolean; meta?: boolean; alt?: boolean; shift?: boolean; primary?: boolean; hidden?: boolean; platform?: 'mac' | 'other' }
+ * pointer gesture the controls card lists, which no key press matches; `code` marks a key that acts while held, matched by
+ * its place on the keyboard (`KeyboardEvent.code`) by its own handler, never as a press. */
+interface ShortcutBinding { id: string; label: string; key: string; group: ShortcutGroup; pointer?: boolean; code?: string; aliases?: readonly string[]; display?: string; ctrl?: boolean; meta?: boolean; alt?: boolean; shift?: boolean; primary?: boolean; hidden?: boolean; platform?: 'mac' | 'other' }
 export const isMac = () => typeof navigator !== 'undefined' && /Mac/.test(navigator.platform);
 /** Add future workspace actions here, then supply their handler at the owning view.
  * The controls card, rail tooltips and menus read their key labels from this list.
@@ -27,6 +28,12 @@ export const WORKSPACE_SHORTCUTS = [
   { id: 'map.zoomIn', label: 'Zoom in', key: '+', aliases: ['='], group: 'Map' },
   { id: 'map.zoomOut', label: 'Zoom out', key: '-', group: 'Map' },
   { id: 'map.zoomReset', label: 'Zoom to 100%', key: '0', group: 'Map' },
+  { id: 'map.panUp', label: 'Move the map', key: 'w', code: 'KeyW', display: 'W A S D', group: 'Map' },
+  { id: 'map.panLeft', label: 'Move the map left', key: 'a', code: 'KeyA', hidden: true, group: 'Map' },
+  { id: 'map.panDown', label: 'Move the map down', key: 's', code: 'KeyS', hidden: true, group: 'Map' },
+  { id: 'map.panRight', label: 'Move the map right', key: 'd', code: 'KeyD', hidden: true, group: 'Map' },
+  { id: 'map.zoomInHeld', label: 'Zoom the map', key: 'q', code: 'KeyQ', display: 'Q E', group: 'Map' },
+  { id: 'map.zoomOutHeld', label: 'Zoom the map out', key: 'e', code: 'KeyE', hidden: true, group: 'Map' },
   { id: 'map.coffee', label: 'Give a working agent a coffee', key: 'click', display: 'Ctrl+Alt+click', ctrl: true, alt: true, pointer: true, group: 'Map' },
   { id: 'rollout.jobsRail', label: 'Fold the rollout jobs rail', key: '[', group: 'Views' },
   { id: 'view.closeSeen', label: 'Close and mark seen', key: 'e', meta: true, display: '⌘E', group: 'Views' },
@@ -47,7 +54,7 @@ const shiftCounts = (key: string) => letter(key) || key === 'Escape';
 export function matchWorkspaceShortcut(event: KeyGesture, mac = isMac()): ShortcutId | undefined {
   if (event.defaultPrevented || event.repeat || event.isComposing) return;
   const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
-  return WORKSPACE_SHORTCUTS.find((binding: ShortcutBinding) => !binding.pointer && (binding.key === key || binding.aliases?.includes(key))
+  return WORKSPACE_SHORTCUTS.find((binding: ShortcutBinding) => !binding.pointer && !binding.code && (binding.key === key || binding.aliases?.includes(key))
     && (!binding.platform || (binding.platform === 'mac') === mac)
     && Boolean(binding.ctrl || (binding.primary && !mac)) === event.ctrlKey && Boolean(binding.meta || (binding.primary && mac)) === event.metaKey
     && Boolean(binding.alt) === event.altKey && (!shiftCounts(binding.key) || Boolean(binding.shift) === event.shiftKey))?.id;
@@ -74,6 +81,9 @@ export const OPEN_ALONGSIDE = '.attention-list,.rail-panel-sheet,.controls-card'
 /** Menus, editors, modal dialogs, drags and link previews keep the keyboard. */
 export const shortcutsPaused = () => Boolean(document.querySelector(`.inline-editor:not(${OPEN_ALONGSIDE}),.canvas-menu,.session-manager,[role="dialog"]:not(${OPEN_ALONGSIDE}),[data-dragging="true"],[data-map-dragging="true"],.connection-preview`));
 
+/** Text fields, terminals and regions marked `data-shortcuts="off"` keep their keys. */
+export const targetKeepsKeys = (target: EventTarget | null) => target instanceof Element && Boolean(target.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="textbox"],.terminal-surface,.xterm,[data-shortcuts="off"]'));
+
 /** These are app-view shortcuts, never native/global keys. Inputs and modal/drag
  * scopes retain their keys; handlers can additionally return false to decline. */
 type ShortcutHandlers = Partial<Record<ShortcutId, () => void | boolean>>;
@@ -92,8 +102,7 @@ export function useWorkspaceShortcuts(handlers: ShortcutHandlers) {
     const keydown = (event: KeyboardEvent) => {
       const id = matchWorkspaceShortcut(event), handler = id && latest.current[id];
       if (!handler) return;
-      const target = event.target instanceof Element ? event.target : null;
-      if (target?.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="textbox"],.terminal-surface,.xterm,[data-shortcuts="off"]')) return;
+      if (targetKeepsKeys(event.target)) return;
       if (shortcutsPaused()) return;
       if (handler() === false) return;
       event.preventDefault(); event.stopPropagation();

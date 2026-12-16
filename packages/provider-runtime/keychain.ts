@@ -1,6 +1,8 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-export type KeychainProvider = 'linear' | 'slack';
+import { ONCALL_PROVIDER_NAME } from './checkly-oncall-name.ts';
+export type KeychainProvider = 'linear' | 'slack' | 'checkly-oncall';
+const PROVIDER_NAMES: Record<KeychainProvider, string> = { linear: 'Linear', slack: 'Slack', 'checkly-oncall': ONCALL_PROVIDER_NAME };
 export type KeychainReader = (args: string[], signal: AbortSignal) => Promise<string>;
 import { powerShell } from '../platform/shell.ts';
 /** The OS credential store: macOS Keychain, on Linux the Secret Service keyring through libsecret's `secret-tool`, or Windows Credential Manager. */
@@ -62,13 +64,13 @@ const nativeRead = (store: CredentialStore): KeychainReader => async (args, sign
 /** Read a user-provisioned credential store item. No secret arguments, persistence,
  * credential prompts in the renderer, or fallback to another account. */
 export function providerCredential(provider: KeychainProvider, read?: KeychainReader, store = credentialStore()) {
-  if (!['linear', 'slack'].includes(provider)) throw new Error('Unsupported credential provider.');
+  if (!Object.hasOwn(PROVIDER_NAMES, provider)) throw new Error('Unsupported credential provider.');
   const reader = read ?? nativeRead(store);
   return async (signal: AbortSignal) => {
     signal.throwIfAborted();
     try {
       const token = (await reader(store.readArguments(credentialService(provider)), signal)).trim(); signal.throwIfAborted();
       if (!/^[A-Za-z0-9._~-]{10,4096}$/.test(token)) throw new Error(); return token;
-    } catch { signal.throwIfAborted(); throw new Error(`${provider === 'linear' ? 'Linear' : 'Slack'} credentials are unavailable in ${store.name}. Complete the documented connection setup, then retry.`); }
+    } catch { signal.throwIfAborted(); throw new Error(`${PROVIDER_NAMES[provider]} credentials are unavailable in ${store.name}. Complete the documented connection setup, then retry.`); }
   };
 }

@@ -25,7 +25,7 @@ async function fixture(run: (input: { store: SqliteStore; control: WorkspaceCont
   try { await run(input); } finally { await coordinator.close(); store.close(); rmSync(directory, { recursive: true, force: true }); }
 }
 const gate = () => { let open!: () => void; const opened = new Promise<void>(resolve => { open = resolve; }); return { opened, open }; };
-const merge = (value = 'SQUASH') => ({ value, pullRequestId: 'PR_kwDOfixture42', expectedHeadOid: 'a'.repeat(40), sourceResourceId: 'pr-resource', requestId: randomUUID() });
+const merge = (value = 'SQUASH') => ({ value, pullRequestId: 'PR_kwDOfixture42', expectedHeadOid: 'a'.repeat(40), sourceResourceId: 'pr-resource', requestId: randomUUID(), answerAtOnce: true });
 const node = (state: WorkspaceState) => state.nodes.find(candidate => candidate.id === 'pr')!;
 const shown = async (coordinator: ResourceCoordinator, control: WorkspaceControl) => node(coordinator.overlay(await control.read()));
 const cue = (indicators: { id: string; label: string }[] | undefined, id = 'review-state') => indicators?.find(indicator => indicator.id === id)?.label;
@@ -55,6 +55,21 @@ test('a merge shows Merged everywhere at once, keeps it through background polls
   const read = await coordinator.read('pr');
   assert.equal(read.pending, undefined); assert.equal(read.reverted, undefined);
   assert.equal(node(await control.read()).attentionSources?.[SOURCE] ?? null, null);
+}));
+
+test('a merge GitHub confirmed whose read after it fails keeps Confirming until the next poll tick reads it', () => fixture(async ({ store, control, providers, coordinator, advance }) => {
+  providers.delay(async () => { if (providers.merges.length) throw new Error('offline'); });
+  const input = merge();
+  await coordinator.execute('pr', 'pr.merge', input, signal()); await coordinator.writing();
+  assert.equal(providers.merges.length, 1);
+  const job = store.listJobs().find(entry => entry.requestKey === input.requestId)!;
+  assert.deepEqual([job.state, job.result], ['succeeded', { done: true, note: 'Done on GitHub. Reading the item after it failed; it reads again on its next poll. Do not send this again.', refreshFailed: 'Error' }]);
+  const waiting = await shown(coordinator, control);
+  assert.equal(cue(waiting.indicators, 'pending'), 'Confirming'); assert.equal(node(await control.read()).attentionSources?.[SOURCE] ?? null, null);
+  providers.delay(undefined); advance(15_000); await coordinator.poll();
+  const settled = await shown(coordinator, control);
+  assert.equal(settled.summary, 'Merged · 1 comment'); assert.equal(cue(settled.indicators, 'pending'), undefined);
+  assert.equal(providers.merges.length, 1);
 }));
 
 test('a merge GitHub declines goes back to the read state and tells the person why', () => fixture(async ({ control, providers, coordinator }) => {
@@ -105,7 +120,7 @@ test('a second change waits for the first to settle instead of racing it', () =>
   enableShowShip(store);
   const held = gate(); providers.holdWrites(() => held.opened);
   await coordinator.execute('pr', 'pr.merge', merge(), signal());
-  await assert.rejects(coordinator.execute('pr', 'pr.showShip', { value: 'ship', expectedTitle: pullFixture.title, sourceResourceId: 'pr-resource', requestId: randomUUID() }, signal()), /still being confirmed/);
+  await assert.rejects(coordinator.execute('pr', 'pr.showShip', { value: 'ship', expectedTitle: pullFixture.title, sourceResourceId: 'pr-resource', requestId: randomUUID(), answerAtOnce: true }, signal()), /still being confirmed/);
   held.open(); await coordinator.writing();
   assert.deepEqual(providers.titles, []);
 }));
@@ -113,7 +128,7 @@ test('a second change waits for the first to settle instead of racing it', () =>
 test('Show/Ship and close show their result at once and revert when GitHub refuses', () => fixture(async ({ control, providers, coordinator, store }) => {
   enableShowShip(store);
   const held = gate(); providers.holdWrites(() => held.opened);
-  await coordinator.execute('pr', 'pr.showShip', { value: 'ship', expectedTitle: pullFixture.title, sourceResourceId: 'pr-resource', requestId: randomUUID() }, signal());
+  await coordinator.execute('pr', 'pr.showShip', { value: 'ship', expectedTitle: pullFixture.title, sourceResourceId: 'pr-resource', requestId: randomUUID(), answerAtOnce: true }, signal());
   assert.equal((await shown(coordinator, control)).title, `[ship] ${pullFixture.title}`);
   assert.equal((await coordinator.read('pr')).pending, 'Tagged [ship] · confirming');
   held.open(); await coordinator.writing();
@@ -122,7 +137,7 @@ test('Show/Ship and close show their result at once and revert when GitHub refus
 
   const again = gate(); providers.holdWrites(() => again.opened);
   providers.replyToState(() => ({ status: 422, headers: new Headers(), body: { message: 'Validation Failed' } }));
-  await coordinator.execute('pr', 'pr.state', { value: 'close', pullRequestId: 'PR_kwDOfixture42', expectedState: 'open', sourceResourceId: 'pr-resource', requestId: randomUUID() }, signal());
+  await coordinator.execute('pr', 'pr.state', { value: 'close', pullRequestId: 'PR_kwDOfixture42', expectedState: 'open', sourceResourceId: 'pr-resource', requestId: randomUUID(), answerAtOnce: true }, signal());
   assert.equal(cue((await shown(coordinator, control)).indicators), 'Closed');
   again.open(); await coordinator.writing();
   assert.equal(cue((await shown(coordinator, control)).indicators), 'Open');

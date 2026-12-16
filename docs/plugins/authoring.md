@@ -268,7 +268,7 @@ Snapshot fields:
 | `activity` | `working` draws the working rim; `complete` slows polling. |
 | `attentionReason`, `attentionNote` | Needs me (step 16). `undefined` leaves it unchanged; `null` clears it. |
 | `attentionEventId` | Set only when each new event should alert again (a new failed run). |
-| `indicators` | Up to four small cues: `icon` from `check`, `message-square`, `git-pull-request`, `git-merge`, `x`, `clock`, `alert-triangle`; `tone` from `neutral`, `green`, `blue`, `amber`, `violet`, `red`. |
+| `indicators` | Up to four small cues: `icon` from `check`, `message-square`, `git-pull-request`, `git-merge`, `x`, `clock`, `alert-triangle`, `search`; `tone` from `neutral`, `green`, `blue`, `amber`, `violet`, `red`. |
 | `pollWithinMs` | "Look again within this long" while something is about to change. |
 | `done` | The provider considers the item finished; mirrors onto Mark done. |
 

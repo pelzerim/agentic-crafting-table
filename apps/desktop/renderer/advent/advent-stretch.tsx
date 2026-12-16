@@ -15,7 +15,7 @@ function MorningStretch() {
   useEffect(() => {
     if (!state.running) return;
     let last = performance.now();
-    const timer = setInterval(() => { const now = performance.now(); setState(old => tickStretch(old, (now - last) / 1000)); last = now; }, TICK_MS);
+    const timer = setInterval(() => { const now = performance.now(), seconds = (now - last) / 1000; last = now; setState(old => tickStretch(old, seconds)); }, TICK_MS);
     return () => clearInterval(timer);
   }, [state.running]);
   const fresh = !state.running && state.step === 0 && state.elapsed === 0, segments = stretchSegments(state);

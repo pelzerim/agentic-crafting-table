@@ -18,7 +18,8 @@ import { isOffMap } from '../../src/graph/archive.ts';
 import { clip } from '../../src/pull-requests/review-findings.ts';
 import { titleTag } from '../../src/resource-plugins/items/github-pull-request/show-ship.ts';
 import type { JsonObject, JsonValue } from '../../src/resource-plugins/types.ts';
-import { armRecord, AUTO_DEPLOY_SETTINGS_VIEW, autoDeployEvents, CATCH_UP_LABEL, CATCH_UP_LABELS, decide, declined, FIX_ATTEMPTS, observe, PHASE_LABEL, REBASE_ATTEMPTS, phaseTrack, recordKey, rolloutDone, seedCatchUp, settle, statusLine, takeoverRefusal, trackNext } from '../../src/resource-plugins/items/github-rollout/auto-deploy.ts';
+import { armRecord, AUTO_DEPLOY_SETTINGS_VIEW, autoDeployEvents, CATCH_UP_LABEL, CATCH_UP_LABELS, decide, declined, FAILED_JOB, FIX_ATTEMPTS, observe, PHASE_LABEL, REBASE_ATTEMPTS, phaseTrack, recordKey, rolloutDone, seedCatchUp, sent, settle, statusLine, takeoverRefusal, trackNext } from '../../src/resource-plugins/items/github-rollout/auto-deploy.ts';
+import { approvalAttempt, approvalOutcome } from '../../src/resource-plugins/items/github-rollout/presentation.ts';
 import type { AutoDeployDecision, AutoDeployFacts, AutoDeployRecord, AutoDeploySettings, CatchUp, FindingSendFacts, LinkedReviewFacts, PullFacts, RolloutFacts } from '../../src/resource-plugins/items/github-rollout/auto-deploy.ts';
 import { speedChoices, speedOf, storedSpeed, thoroughest } from '../../src/resource-plugins/items/github-rollout/validation-speed.ts';
 import type { ValidationSpeed } from '../../src/resource-plugins/items/github-rollout/validation-speed.ts';
@@ -101,7 +102,7 @@ interface Validations { run(nodeId: string, input: JsonObject): Promise<unknown>
 /** The review findings operation (`review.findings`) on a review item. */
 interface Findings { run(nodeId: string, input: JsonObject): Promise<unknown> }
 interface ListedFindings { state: 'running' | 'complete' | 'failed'; reviewSessionId: string; format?: 'findings' | 'text'; review?: ReviewFindings; statuses: Record<string, FindingStatus>; ignored: string[] }
-type Resources = Pick<ResourceCoordinator, 'cached' | 'execute' | 'writing' | 'refreshPresentation'>;
+type Resources = Pick<ResourceCoordinator, 'lastProviderRead' | 'execute' | 'read' | 'writing' | 'refreshPresentation'>;
 type Node = WorkspaceState['nodes'][number];
 export interface AutoDeployOptions {
   storage: PluginStorage; store: Pick<SqliteStore, 'listJobs' | 'readSettings' | 'agentObservation' | 'agentBackground' | 'reviewSend' | 'rolloutValidations'>; control: WorkspaceControl; resources: Resources; validations: Validations;
@@ -252,7 +253,7 @@ export class AutoDeploys {
     const runs = new Map<string, { label: string; resourceId?: string }>();
     const run = async (nodeId: string) => {
       if (!runs.has(nodeId)) {
-        const node = findById(state.nodes, nodeId), observation = (await this.options.resources.cached(nodeId).catch(() => null))?.detail as { run?: { run_number?: unknown } } | undefined;
+        const node = findById(state.nodes, nodeId), observation = (await this.options.resources.lastProviderRead(nodeId).catch(() => null))?.detail as { run?: { run_number?: unknown } } | undefined;
         const number = Number(observation?.run?.run_number);
         runs.set(nodeId, { label: Number.isSafeInteger(number) && number > 0 ? `On run #${number}` : `On ${node?.title ?? 'the rollout'}`, ...(node?.resourceId ? { resourceId: node.resourceId } : {}) });
       }
@@ -339,7 +340,7 @@ export class AutoDeploys {
   private async choices(state: WorkspaceState, node: Node, resource: WorkspaceState['resources'][number], record: AutoDeployRecord | undefined): Promise<ResourceChoices> {
     const context = { sourceResourceId: resource.id };
     if (record?.state === 'armed') return { current: '', prompt: statusLine(record), context, options: [STOP, SETTINGS] };
-    const pull = ((await this.options.resources.cached(node.id).catch(() => null))?.detail as { pull?: { merged?: boolean; draft?: boolean; state?: string; base?: { ref?: string } } } | undefined)?.pull;
+    const pull = ((await this.options.resources.lastProviderRead(node.id).catch(() => null))?.detail as { pull?: { merged?: boolean; draft?: boolean; state?: string; base?: { ref?: string } } } | undefined)?.pull;
     const base = pull?.base?.ref ?? 'its base branch', number = Number(resource.data.number), prompt = record ? statusLine(record) : `Deploy #${number} automatically?`;
     if (pull?.merged) {
       const running = await this.runningRollouts(state, resource.id);
@@ -423,7 +424,7 @@ export class AutoDeploys {
       if (!node) { await this.finish(record, { kind: 'halt', code: 'closed', reason: record.pullResourceId ? 'The pull request is no longer on the map.' : 'The rollout is no longer on the map.' }); return; }
       const resolved = this.resolveWrites(record);
       if (resolved.decision) { await this.finish(resolved.record, resolved.decision); return; }
-      record = resolved.record;
+      record = await this.rereadApprovals(resolved.record);
       record = await this.requestMissing(state, record);
       if (record.state !== 'armed') return;
       const facts = await this.facts(state, node, record);
@@ -454,6 +455,29 @@ export class AutoDeploys {
     return refusal ? { record: next, decision: refusal } : { record: next };
   }
 
+  /** Approvals left `sending` whose outcome is unknown: one fresh read of each one's rollout decides it before a halt. The gates
+   * it approved no longer waiting on that run attempt, while the run goes on (it did not end without success and none of its jobs
+   * failed, was cancelled or rejected), count it as sent. A gate still waiting, a gate gone because the run ended or a job failed,
+   * another run or attempt, or a read that fails leaves it `sending`, which halts. Nothing is sent again either way. */
+  private async rereadApprovals(record: AutoDeployRecord): Promise<AutoDeployRecord> {
+    const unsure = record.writes.filter(write => write.kind === 'approve' && write.state === 'sending');
+    if (!unsure.length) return record;
+    const jobs = new Map(this.options.store.listJobs().map(job => [job.requestKey, job])), taken = new Set<string>();
+    for (const write of unsure) {
+      const job = jobs.get(write.requestId), request = job?.input.arguments as { input?: JsonObject } | undefined;
+      const tried = job?.state === 'outcome-unknown' && request?.input ? approvalAttempt(request.input) : undefined;
+      if (!job || !tried) continue;
+      const read = await this.options.resources.read(job.input.nodeId, true, AbortSignal.timeout(120_000)).catch(() => undefined);
+      const seen = read?.detail as unknown as Pick<RolloutObservation, 'run' | 'jobs'> | undefined;
+      const ended = seen?.run?.status === 'completed' && seen.run.conclusion !== 'success' || seen?.jobs?.some(entry => entry.status === 'completed' && FAILED_JOB.has(entry.conclusion ?? ''));
+      if (approvalOutcome(tried, read) === 'approved' && !ended) taken.add(write.key);
+    }
+    if (!taken.size) return record;
+    const next = { ...record, writes: record.writes.map(write => taken.has(write.key) ? { ...write, state: 'sent' as const } : write) };
+    this.save(next);
+    return next;
+  }
+
   /** A validation recorded but not confirmed (the pass stopped in between) is asked for again with the same journaled request. */
   private async requestMissing(state: WorkspaceState, record: AutoDeployRecord) {
     for (const check of record.checks.filter(entry => !entry.validationId && !entry.accepted)) {
@@ -477,7 +501,7 @@ export class AutoDeploys {
     if (record.mergedAt === undefined) {
       const readiness = await this.readiness(node, record).catch(() => undefined);
       if (readiness) {
-        const detail = (await this.options.resources.cached(node.id).catch(() => null))?.detail as { failingChecks?: unknown } | undefined;
+        const detail = (await this.options.resources.lastProviderRead(node.id).catch(() => null))?.detail as { failingChecks?: unknown } | undefined;
         const failing = Array.isArray(detail?.failingChecks) ? detail.failingChecks.filter((name): name is string => typeof name === 'string').slice(0, 20) : [];
         facts.pull = { ...readiness, tag: titleTag(readiness.title).tag, failing } satisfies PullFacts;
         Object.assign(facts, await this.reviewFacts(state, node, record));
@@ -517,7 +541,7 @@ export class AutoDeploys {
     return value;
   }
   private async rolloutFacts(node: Node): Promise<RolloutFacts> {
-    const snapshot = await this.options.resources.cached(node.id).catch(() => null), observation = snapshot?.detail as unknown as RolloutObservation | undefined;
+    const snapshot = await this.options.resources.lastProviderRead(node.id).catch(() => null), observation = snapshot?.detail as unknown as RolloutObservation | undefined;
     if (!observation || !('jobs' in observation) || !observation.run) return rolloutFactsOf(node, undefined, undefined);
     const listed = await this.options.validations.run(node.id, { operation: 'list' }).catch(() => undefined) as { validations?: ListedValidation[]; events?: ListedEvent[] } | undefined;
     return rolloutFactsOf(node, observation, listed, stageRule(observation, this.options.stageRules?.() ?? []));
@@ -560,7 +584,9 @@ export class AutoDeploys {
       const forgotten = { ...latest, writes: latest.writes.filter(write => write.key !== key) };
       await this.finish(forgotten, declined(kind, job?.error ?? errorText(failure))); return false;
     }
-    await this.finish(latest, decide(latest, { now: this.now(), tagging: false, rollouts: [] })); return false;
+    const reread = await this.rereadApprovals(latest);
+    if (sent(reread, key)) return reread.state === 'armed';
+    await this.finish(reread, decide(reread, { now: this.now(), tagging: false, rollouts: [] })); return false;
   }
 
   /** Asks for the validation of one phase from the rollout's own validation agent: its idle hidden agent again, else one started
@@ -669,7 +695,7 @@ export class AutoDeploys {
     return [...record.rebases ?? [], ...record.findingSends ?? [], ...record.fixes].filter(entry => entry.agentNodeId).sort((a, b) => a.at - b.at).at(-1)?.agentNodeId;
   }
   private async branch(node: Node) {
-    const detail = (await this.options.resources.cached(node.id).catch(() => null))?.detail as { pull?: { head?: { ref?: unknown } } } | undefined;
+    const detail = (await this.options.resources.lastProviderRead(node.id).catch(() => null))?.detail as { pull?: { head?: { ref?: unknown } } } | undefined;
     return typeof detail?.pull?.head?.ref === 'string' ? detail.pull.head.ref : undefined;
   }
 

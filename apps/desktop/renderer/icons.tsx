@@ -14,7 +14,7 @@ const UI_GLYPHS: Record<string, GlyphName<12>> = {
   bell: 'bell', x: 'close', 'alert-triangle': 'alert', bang: 'bang', queue: 'queue', gift: 'gift', tree: 'tree', snowman: 'snowman', poem: 'poem', cup: 'cup', 'tic-tac-toe': 'tic-tac-toe',
   mitten: 'mitten', 'fortune-cookie': 'fortune-cookie', 'memory-cards': 'memory-cards', star: 'star', bauble: 'bauble', snowflake: 'snowflake',
   candle: 'candle', sled: 'sled',
-  'cup-steam': 'cup-steam', raccoon: 'raccoon',
+  'cup-steam': 'cup-steam', raccoon: 'raccoon', 'raccoon-mask': 'raccoon-mask',
   'coffee-steaming': 'coffee-steaming', 'coffee-tipped': 'coffee-tipped', 'coffee-empty': 'coffee-empty',
   'subagent-out': 'subagent-out',
 };
@@ -23,7 +23,7 @@ const UI_GLYPHS: Record<string, GlyphName<12>> = {
 const STATUS_GLYPHS: Record<string, GlyphName> = {
   check: 'check', seen: 'check', x: 'close', clock: 'clock', 'alert-triangle': 'alert', 'git-merge': 'git-merge',
   'git-pull-request': 'git-pull-request', 'message-square': 'message', working: 'working', plus: 'plus', minus: 'minus',
-  review: 'search', unlink: 'unlink', archive: 'archive', 'chevron-left': 'chevron-left', 'tier-board': 'tier-board',
+  review: 'search', search: 'search', unlink: 'unlink', archive: 'archive', 'chevron-left': 'chevron-left', 'tier-board': 'tier-board',
   'tier-icon': 'tier-icon', 'tier-card': 'tier-card', open: 'open', external: 'external', remote: 'remote', 'on-box': 'on-box', 'box-cloud': 'box-cloud',
   undermap: 'undermap', refresh: 'refresh', inbox: 'inbox', lock: 'lock', queue: 'queue-mark', 'send-next': 'send-next', gift: 'gift-small', snowflake: 'snowflake-small', auto: 'auto',
 };

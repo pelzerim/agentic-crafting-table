@@ -36,14 +36,17 @@ test('a read shows the title, the state as a green Open cue and the description 
   assert.match(context.content, /GitHub issue fixture\/web#7 · Not planned/); assert.equal(context.sourceUrl, 'https://github.com/fixture/web/issues/7');
 });
 
-test('Change state offers open, completed and not planned with the current one marked, and refuses a stale choice', async () => {
+test('Change state offers open, completed and not planned with the current one marked, and sends a choice without reading the issue first', async () => {
   const fixture = githubIssueFixture();
   assert.deepEqual(await run(fixture, 'issue.state.options'), { current: 'open', context: { expectedState: 'open', sourceResourceId: 'issue-r' },
     options: [{ id: 'open', label: 'Open' }, { id: 'completed', label: 'Close as completed' }, { id: 'not_planned', label: 'Close as not planned' }] });
   const result = await run(fixture, 'issue.state.set', { value: 'not_planned', expectedState: 'open' }) as unknown as { snapshot: ResourceSnapshot };
   assert.deepEqual(fixture.writes, ['closed:not_planned']); assert.equal(result.snapshot.label, 'Not planned');
-  await assert.rejects(run(fixture, 'issue.state.set', { value: 'open', expectedState: 'open' }), /changed on GitHub/);
+  await run(fixture, 'issue.state.set', { value: 'open', expectedState: 'open' });
+  assert.deepEqual(fixture.writes, ['closed:not_planned'], 'the state the person saw is not sent again');
+  fixture.reads.length = 0;
   await run(fixture, 'issue.state.set', { value: 'open', expectedState: 'not_planned' });
+  assert.equal(fixture.reads.indexOf('/repos/fixture/web/issues/7'), 0); assert.deepEqual(fixture.writes.at(-1), 'open:reopened');
   assert.deepEqual(fixture.writes, ['closed:not_planned', 'open:reopened']);
   await assert.rejects(run(fixture, 'issue.state.set', { value: 'duplicate', expectedState: 'open' }), /Choose open/);
   await assert.rejects(run(fixture, 'issue.state.set', { value: 'completed', expectedState: 'open', sourceResourceId: 'other' }), /another item/);
@@ -58,6 +61,14 @@ test('Mark done closes the issue as completed and Reopen reopens it; an issue al
   assert.deepEqual(fixture.writes, ['closed:completed', 'open:reopened']);
   fixture.stateReply = () => ({ status: 200, headers: new Headers(), body: { ...fixture.issue } });
   await assert.rejects(run(fixture, 'issue.state.complete', { done: 'true' }), (error: Error & { outcomeUnknown?: boolean }) => error.outcomeUnknown === true);
+});
+
+test('a state change GitHub confirmed whose read after it fails succeeds with the read’s error code', async () => {
+  const fixture = githubIssueFixture();
+  fixture.stateReply = change => { fixture.status = 502; return { status: 200, headers: new Headers(), body: { ...fixture.issue, ...change, closed_at: '2026-10-03T09:00:00Z', comments: fixture.comments.length } }; };
+  const result = await run(fixture, 'issue.state.complete', { done: 'true' }) as { refreshFailed?: string };
+  assert.equal(typeof result.refreshFailed, 'string'); assert.deepEqual(Object.keys(result), ['done', 'note', 'refreshFailed']);
+  assert.deepEqual(fixture.writes, ['closed:completed']);
 });
 
 test('linked pull requests are read from GitHub when asked for', async () => {

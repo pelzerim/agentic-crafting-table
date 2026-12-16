@@ -40,7 +40,9 @@ const architecture = !resumed && args.includes('--') && args.at(-1).startsWith('
 const validation = !resumed && args.includes('--') && args.at(-1).startsWith('Check whether this rollout works as intended') ? args.at(-1).match(/workspace_report_validation \(rolloutNodeId "([^"]+)", validationId "(V\d+)"\)/) : null;
 // A subagent moved to the map: the host-built prompt carries its task and transcript path instead of the project brief.
 const handoff = !resumed && args.includes('--') && args.at(-1).startsWith('This session continues work that began as a subagent');
-const scripted = skill || architecture || Boolean(validation) || handoff;
+// An alert investigation the checkly-oncall package started: it reports its findings once.
+const investigation = !resumed && args.includes('--') && /^Investigate (one Checkly On-call alert|\d+ Checkly On-call alerts that fired together)/.test(args.at(-1)) ? args.at(-1).match(/workspace_report_investigation \(alertNodeId "([^"]+)"\)/) : null;
+const scripted = skill || architecture || Boolean(validation) || handoff || Boolean(investigation);
 if (!resumed && !idle && !scripted) { assert.ok(args.at(-1).includes('BILLING_BRIEF')); assert.ok(args.at(-1).includes('REGISTER_FIXTURE_PR')); }
 const historyPath = join(process.cwd(), 'fixture-conversation.json');
 // One folder can hold several conversations once a session opens another beside it.
@@ -76,7 +78,7 @@ async function acknowledgeContext(offered) {
   // must be reread, not acknowledged blindly or treated as a process failure.
   for (let attempt = 0; attempt < 8; attempt++) {
     const current = offered ?? await call('workspace_run', { action: 'agent.context', nodeId });
-    assert.ok(current.projectSummary.includes('BILLING_BRIEF'));
+    if (!investigation) assert.ok(current.projectSummary.includes('BILLING_BRIEF'));
     try {
       await call('workspace_run', { action: 'agent.context.ack', nodeId, arguments: { deliveryId: current.deliveryId } });
       return current;
@@ -118,6 +120,23 @@ const report = (body) => call('workspace_report_validation', { rolloutNodeId: va
 if (validation) {
   console.log(`VALIDATION_REQUEST:${args.at(-1)}`);
   await report({ sequence: 1, phase: 'progress', summary: 'Planning the checks', checks: [{ id: 'C1', title: 'Rollout landed', status: 'pending' }] });
+}
+if (investigation) {
+  const prompt = args.at(-1), data = JSON.parse(prompt.split(/\n----- alert data Z[0-9a-f]{24} -----\n/)[1].split(/\n----- end of alert data Z[0-9a-f]{24} -----/)[0]);
+  // The first investigation in a folder finds the cause; the one after it calls the alert flaky.
+  const runs = join(process.cwd(), 'fixture-investigations.json'), earlier = await readFile(runs, 'utf8').then(Number, () => 0);
+  await writeFile(runs, String(earlier + 1));
+  const flaky = earlier % 2 === 1, drafts = prompt.includes('You may open one draft pull request'), together = /^Investigate \d+ Checkly On-call alerts/.test(prompt);
+  // Several alerts: it reports once the test writes fixture-report-together, and leaves the two last listed unexplained.
+  if (together) while (!(await readFile(join(process.cwd(), 'fixture-report-together'), 'utf8').then(() => true, () => false))) await new Promise(resolve => setTimeout(resolve, 200));
+  await call('workspace_report_investigation', { alertNodeId: investigation[1], verdict: flaky ? 'flaky' : 'cause-found', confidence: flaky ? 'medium' : 'high',
+    summary: flaky ? 'Single slow probes from one location; the queue drains within minutes each time.' : 'The payment gateway answered slowly after the 11:40 deploy of acme/shop; the fix restores the gateway timeout.',
+    evidence: flaky ? [{ source: 'history', text: `${data.history?.inWords ?? 'No history'}; each firing resolved by itself.` }] : [{ source: 'deploys', text: 'acme/shop v812 went out at 11:40, two minutes before the first firing.' }, { source: 'logs', text: 'Gateway timeouts rose from 0 to 4 % right after the deploy.' }],
+    fix: flaky || !drafts ? { none: flaky ? 'Nothing to fix in code; the hold time is too short for single probes.' : 'Pull requests are off; I would restore the 2 s gateway timeout.' } : { kind: 'code', pullRequestUrl: 'https://github.com/acme/shop/pull/812' },
+    settings: flaky ? [{ name: 'Hold time', now: '0 s', proposed: '120 s', why: 'Single slow probes fire it and resolve by themselves.' }] : [],
+    ...(flaky ? {} : { settingsNote: 'Threshold, hold time and priority fit: each firing in 30 days was a real slowdown.' }), skills: ['alert-investigation'],
+    ...(together ? { notExplained: data.alerts.slice(-2).map(alert => alert.number) } : {}) });
+  console.log('INVESTIGATION_REPORTED');
 }
 if (skill) console.log('SKILL_PROMPT:' + args.at(-1));
 if (handoff) console.log('HANDOFF_PROMPT');

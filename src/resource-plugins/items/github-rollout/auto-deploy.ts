@@ -199,7 +199,8 @@ const UNCONFIRMED: Record<AutoDeployWrite['kind'], string> = {
   tag: 'The [ship] tag could not be confirmed.', update: 'The branch update could not be confirmed.', rebase: 'The rebase request to the agent could not be confirmed.',
   findings: 'The findings sent to the fixer could not be confirmed.', merge: 'The merge could not be confirmed.', approve: 'The approval could not be confirmed.', fix: 'The fix request to the agent could not be confirmed.',
 };
-const FAILED_JOB = new Set(['failure', 'timed_out', 'startup_failure', 'cancelled']);
+/** Conclusions of a job that failed, was cancelled or whose gate was rejected. */
+export const FAILED_JOB = new Set(['failure', 'timed_out', 'startup_failure', 'cancelled']);
 const ran = (job: RolloutJob) => !['skipped', 'cancelled', 'neutral'].includes(job.conclusion ?? '');
 /** The jobs a gate holds back. A phased rollout gates the same environment once per phase, so the gate's identity
  * is its environments plus these jobs; without any, the environments alone. */

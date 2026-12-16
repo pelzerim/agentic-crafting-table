@@ -16,3 +16,10 @@ export function providerSetupSteps(provider: Pick<ProviderDescription, 'setupHin
   }
   return steps;
 }
+
+/** A step's text around its link; a link whose words the text does not hold comes after it. */
+export function stepParts({ text, link }: Pick<ProviderSetupStep, 'text' | 'link'>): { before: string; link?: { text: string; url: string }; after: string } {
+  const start = link ? text.indexOf(link.text) : -1;
+  if (!link) return { before: text, after: '' };
+  return start < 0 ? { before: `${text} `, link, after: '' } : { before: text.slice(0, start), link, after: text.slice(start + link.text.length) };
+}

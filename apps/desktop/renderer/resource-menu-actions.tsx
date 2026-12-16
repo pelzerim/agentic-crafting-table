@@ -33,7 +33,7 @@ export function useResourceMenuActions(registry: ResourcePluginRegistry, onError
     const controller = new AbortController(); pending.current.set(key, controller);
     const title = `${label} · ${resource.title}`;
     setNotices(old => [...old.filter(notice => notice.key !== key), { originNodeId: nodeId, key, title, pending: true, mutation: true }]);
-    void (runtime ? window.craftingTable.runtimeRun({ nodeId, action: runtime as 'resource.action', arguments: { operation: actionId, ...input } }) : window.craftingTable.runtimeRun({ nodeId, action: 'resource.action', arguments: { actionId, input } })).then(result => {
+    void (runtime ? window.craftingTable.runtimeRun({ nodeId, action: runtime as 'resource.action', arguments: { operation: actionId, ...input } }) : window.craftingTable.runtimeRun({ nodeId, action: 'resource.action', arguments: { actionId, input: { ...input, answerAtOnce: true } } })).then(result => {
       const confirming = (result as { pending?: unknown } | null)?.pending;
       if (!controller.signal.aborted) setNotices(old => old.map(notice => notice.key === key ? { ...notice, pending: false, ...(typeof confirming === 'string' ? { confirming } : {}) } : notice));
     }).catch(error => { if (!controller.signal.aborted) { dismiss(key); onError(`${title}: ${error.message ?? String(error)}`); } }).finally(() => pending.current.delete(key));

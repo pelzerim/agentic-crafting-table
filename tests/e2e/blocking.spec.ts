@@ -102,7 +102,7 @@ test('the link menu turns a connection blocking and back with the keyboard, and 
     await page.getByRole('menuitem', { name: 'Merge…', exact: true }).hover();
     const submenu = page.getByRole('menu', { name: 'Merge…', exact: true });
     await expect(submenu.getByRole('menuitem').nth(1)).toHaveText('Blocked by #64 Thumbnail refresh loop (open). Merge #42 “Make billing plan changes predictable” into main at aaaaaaa?');
-    await expect(submenu.getByRole('menuitem')).toHaveText(['Cancel', /^Blocked by/, 'Squash and merge anyway', 'Create a merge commit anyway', 'Rebase and merge anyway']);
+    await expect(submenu.getByRole('menuitem')).toHaveText(['Don’t merge', /^Blocked by/, 'Squash and merge anyway', 'Create a merge commit anyway', 'Rebase and merge anyway']);
     await shot(page, 'blocking-merge-warning-menu.png');
     await page.keyboard.press('Escape'); await expect(page.getByRole('menu')).toHaveCount(0);
 

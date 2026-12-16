@@ -81,7 +81,7 @@ test('the PR view header toggles draft, closes without a comment, reopens and re
     await prActions(page, view).pick('Convert to draft');
     const draftMenu = page.getByRole('menu', { name: 'Convert to draft', exact: true });
     await expect(draftMenu.locator('.resource-choice-prompt')).toHaveText(`Change #42 “${title}” on GitHub?`);
-    await expect(draftMenu.getByRole('menuitem')).toHaveText(['Convert to draft', 'Cancel']);
+    await expect(draftMenu.getByRole('menuitem')).toHaveText(['Convert to draft']);
     await draftMenu.getByRole('menuitem', { name: 'Convert to draft', exact: true }).click();
     await expect(chip).toHaveText('Draft', { timeout: 20_000 });
     const ready = view.locator('.pr-draft-toggle');
@@ -93,7 +93,7 @@ test('the PR view header toggles draft, closes without a comment, reopens and re
     await expect(confirm).toContainText(`Close #42 “${title}”? You can reopen it later.`);
     await expect(confirm.getByRole('textbox', { name: 'Comment (optional)' })).toBeFocused();
     await expect(closeMenu).toHaveScreenshot('pr-close-confirm.png');
-    await confirm.getByRole('menuitem', { name: 'Cancel', exact: true }).click();
+    await confirm.getByRole('menuitem', { name: 'Keep open', exact: true }).click();
     await expect(closeMenu).toHaveCount(0); await expect(prActions(page, view).button).toBeFocused();
     await prActions(page, view).pick('Close…'); await page.keyboard.press('Escape'); await expect(closeMenu).toHaveCount(0);
     expect(providers.writes).toEqual(['draft:true']);

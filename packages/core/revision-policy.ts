@@ -205,7 +205,7 @@ export function revisionRefusal(commands: readonly WorkspaceCommand[], context: 
 }
 
 /** Node fields that sessions and providers report on their own, many times a minute. A user's command does not act on them. */
-const SESSION_STATUS: ReadonlySet<string> = new Set([...SCENE_FIELDS, 'summary', 'lastLine', 'recap', 'turnEndedAt', 'activity', 'activityAt', 'indicators', 'pips',
+const SESSION_STATUS: ReadonlySet<string> = new Set([...SCENE_FIELDS, 'summary', 'lastLine', 'recap', 'turnEndedAt', 'activity', 'activityAt', 'indicators', 'pips', 'cardFill',
   'attention', 'attentionNote', 'attentionNotes', 'attentionOutcome', 'attentionOutcomes', 'attentionSources', 'attentionVersion', 'attentionSeenVersion', 'attentionSoundVersion', 'agentRequestRaised', 'attentionAt', 'attentionEvents']);
 
 /** The ids `commands` name (as `id`, `ids` or `…Id` at any depth); `map:<nodeId>` to-do ids name their node. */

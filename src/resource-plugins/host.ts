@@ -146,7 +146,7 @@ export class ResourcePluginHost {
   actions(resource: ResourceRecord, signal: AbortSignal) {
     const { own, contributed } = this.allActions(resource, signal);
     // The expected-result function stays in the service; descriptions cross IPC and MCP as data.
-    return [...own, ...contributed.map(entry => entry.action)].map(({ optimistic: _optimistic, ...action }) => ({
+    return [...own, ...contributed.map(entry => entry.action)].map(({ optimistic: _optimistic, savedChoices: _savedChoices, ...action }) => ({
       ...action, ...(action.inputFields ? { inputSchema: fieldsSchema(action.inputFields) } : {}),
     }));
   }
@@ -157,6 +157,13 @@ export class ResourcePluginHost {
     const action = [...own, ...contributed.map(entry => entry.action)].find(candidate => candidate.id === actionId);
     if (!action?.updatesSnapshot || !action.optimistic) return undefined;
     try { return action.optimistic(structuredClone(snapshot), structuredClone(input)); } catch { return undefined; }
+  }
+
+  /** A read-only action's choices from the saved snapshot, without contacting the provider; undefined when it cannot build them. */
+  savedChoices(resource: ResourceRecord, actionId: string, snapshot: ResourceSnapshot) {
+    const { own, contributed } = this.allActions(resource, AbortSignal.timeout(1_000));
+    const action = [...own, ...contributed.map(entry => entry.action)].find(candidate => candidate.id === actionId);
+    return action?.readOnly && action.savedChoices ? action.savedChoices(structuredClone(snapshot), resource) : undefined;
   }
 
   async execute(resource: ResourceRecord, actionId: string, input: JsonObject, signal: AbortSignal) {

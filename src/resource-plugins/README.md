@@ -181,12 +181,25 @@ filesystem scanning, arbitrary package loading or marketplace is involved.
 
 `ResourcePluginHost` resolves connectors by plugin id, validates action inputs,
 rejects unadvertised actions, and bounds callers on cancellation even when a
-connector ignores its signal. A read-only action that returns menu choices may set
-`cacheChoices: true`: the coordinator saves its last answer per item, answers an ask
-with input `{ cached: true }` from it at once (marked `cachedAt`) and `{ refresh: true }`
-from the provider, and forgets it before any write on that item. `loadResourceChoices`
-uses this to show the saved menu first and replace it when the live read differs;
-`heedsBlockers` still applies to a saved answer. A read-only action whose result must not be copied into the
+connector ignores its signal. Menus follow ACTION-BEST-EFFORT of the specification: a
+read-only action that returns menu choices declares `savedChoices(snapshot, resource)`, which
+builds the same choices from the item's saved read without a request (the action and it share
+one function). The coordinator answers an ask with input `{ cached: true }`, which
+`loadResourceChoices` sends for a person opening a menu, from that function; when it returns
+undefined (an item never read, or a read older than the parts the choices need) the action runs
+once. An ask without the flag, such as an agent's over MCP or an engine's own check, always reads
+the provider. `heedsBlockers` applies to saved choices too. The write a choice sends goes out
+without reading the item first, so the read that fills the snapshot must carry what the choices
+need. A menu of choices that cannot be undone (`irreversible: true`) must name its way out by
+what stays (`dismissLabel`, such as "Don’t merge"); no provider menu ends with a bare Cancel. A
+choice's confirmation may name its own way back (`confirm.back`, such as "Keep open"), and its
+text field may be `required`, which keeps the action unavailable while the field is blank.
+Service code reads an item's saved copy in one of two ways: `resources.cached(nodeId)` is what a
+person sees, with a pending change's expected result; `resources.lastProviderRead(nodeId)` is the
+provider's last read as saved, for code that decides by itself (Auto deploy, rollout validation,
+the review loop, alert investigations), which must never take an unconfirmed write for the
+provider's state.
+A read-only action whose result must not be copied into the
 workspace database, such as the text of a file, sets `uncached: true`: the coordinator runs it on every ask
 and saves nothing. Late observations/results are discarded; cancellation
 does not promise to undo an external write. Durable writes need a coordinator. `getContext` lets any new
@@ -236,7 +249,8 @@ Archived map tasks are excluded. Moving a map task to another project changes it
 group on the next render; completed tasks retain their project grouping.
 
 1. `workspace_plugins` discovers the type, required fields and connected capabilities.
-2. `workspace_apply` with `item.add` creates it using `pluginId`, title and data.
+2. `workspace_apply` with `item.add` creates it using `pluginId` and data: the type's fields, or `{ url }`
+   for a type with `creation.mode: 'url'`. The title may be left out there and for a generated title.
    Optional `links` save its relationships in the same command (no item type needs
    anything for this; `relationships.cardinality` still applies).
    The registry supplies its current schema version. `item.update` replaces its

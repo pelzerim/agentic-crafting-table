@@ -36,7 +36,7 @@ test('the keyboard layer covers hotbar slots, Needs me, Undermap, Settings, zoom
   assert.equal(press('='), 'map.zoomIn'); assert.equal(press('-'), 'map.zoomOut'); assert.equal(press('0'), 'map.zoomReset');
   assert.equal(press('?', true), 'shortcuts.help');
   assert.equal(press('['), 'rollout.jobsRail'); assert.equal(shortcutKey('rollout.jobsRail'), '[');
-  assert.equal(matchWorkspaceShortcut({ ...key, key: 'e', metaKey: true }), 'view.closeSeen'); assert.equal(press('e'), undefined, 'plain E stays free'); assert.equal(shortcutKey('view.closeSeen'), '⌘E');
+  assert.equal(matchWorkspaceShortcut({ ...key, key: 'e', metaKey: true }), 'view.closeSeen'); assert.equal(press('e'), undefined, 'plain E is no one-press key'); assert.equal(shortcutKey('view.closeSeen'), '⌘E');
   assert.equal(press('Escape', true), 'view.close'); assert.equal(press('Escape'), 'sheet.close', 'plain Escape is not the close-view key'); assert.equal(shortcutKey('view.close'), '⇧esc');
   assert.equal(press('N', true), undefined, 'Shift still changes letters');
   assert.equal(matchWorkspaceShortcut({ ...key, key: ',', metaKey: true }), undefined, 'Cmd+, stays with the app menu');
@@ -73,4 +73,12 @@ test('AGENT-COFFEE-01: the Controls list names the coffee gesture, which no key 
   assert.deepEqual(map.find(row => row.id === 'map.coffee'), { id: 'map.coffee', label: 'Give a working agent a coffee', key: 'Ctrl+Alt+click' });
   for (const pressed of ['c', 'Control', 'Alt', 'click']) assert.equal(matchWorkspaceShortcut({ ...key, key: pressed, ctrlKey: true, altKey: true }, false), undefined, pressed);
   assert.equal(matchWorkspaceShortcut({ ...key, key: 'click', ctrlKey: true, altKey: true }, true), undefined);
+});
+
+test('W, A, S, D, Q and E are held map keys: one Map row lists the pan keys, one the zoom keys, and they never match as a press', () => {
+  const held = WORKSPACE_SHORTCUTS.filter(binding => 'code' in binding);
+  assert.deepEqual(held.map(binding => [binding.id, binding.code]), [['map.panUp', 'KeyW'], ['map.panLeft', 'KeyA'], ['map.panDown', 'KeyS'], ['map.panRight', 'KeyD'], ['map.zoomInHeld', 'KeyQ'], ['map.zoomOutHeld', 'KeyE']]);
+  for (const letter of ['w', 'a', 's', 'd', 'q', 'e', 'W', 'A', 'S', 'D', 'Q', 'E']) assert.equal(matchWorkspaceShortcut({ ...key, key: letter, shiftKey: letter !== letter.toLowerCase() }), undefined, letter);
+  const map = shortcutGroups().find(group => group.group === 'Map')!.rows.filter(row => row.id.startsWith('map.pan') || row.id.endsWith('Held'));
+  assert.deepEqual(map.map(row => [row.label, row.key]), [['Move the map', 'W A S D'], ['Zoom the map', 'Q E']]);
 });

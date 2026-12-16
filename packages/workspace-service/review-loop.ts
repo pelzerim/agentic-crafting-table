@@ -39,7 +39,7 @@ export interface LoopReviews {
 export interface LoopFindings { run(nodeId: string, input: JsonObject): Promise<unknown> }
 export interface ReviewLoopOptions {
   storage: PluginStorage; store: Pick<SqliteStore, 'reviewSend' | 'agentObservation' | 'agentBackground'>; control: WorkspaceControl;
-  resources: { cached(nodeId: string): Promise<{ detail?: unknown } | null> }; reviews?: LoopReviews; findings?: LoopFindings; sessions?: SessionCoordinator;
+  resources: { lastProviderRead(nodeId: string): Promise<{ detail?: unknown } | null> }; reviews?: LoopReviews; findings?: LoopFindings; sessions?: SessionCoordinator;
   changed: () => Promise<void>; now?: () => number; allowed?: () => boolean;
 }
 interface Listed { state: 'running' | 'complete' | 'failed'; reviewSessionId: string; format?: 'findings' | 'text'; review?: ReviewFindings; reason?: string; statuses: Record<string, FindingStatus>; ignored: string[]; headSha?: string }
@@ -279,7 +279,7 @@ export class ReviewLoops {
     return agentReadiness(this.options.sessions, state, agent, sessionId => this.options.store.agentObservation(sessionId), this.now, sessionId => this.options.store.agentBackground(sessionId));
   }
   private async pull(nodeId: string): Promise<PullRead | undefined> {
-    const pull = ((await this.options.resources.cached(nodeId).catch(() => null))?.detail as { pull?: { merged?: boolean; state?: string; head?: { sha?: unknown; ref?: unknown } } } | undefined)?.pull;
+    const pull = ((await this.options.resources.lastProviderRead(nodeId).catch(() => null))?.detail as { pull?: { merged?: boolean; state?: string; head?: { sha?: unknown; ref?: unknown } } } | undefined)?.pull;
     if (!pull) return undefined;
     return { lifecycle: pull.merged ? 'merged' : pull.state === 'closed' ? 'closed' : 'open', ...(typeof pull.head?.sha === 'string' ? { head: pull.head.sha } : {}), ...(typeof pull.head?.ref === 'string' ? { branch: pull.head.ref } : {}) };
   }

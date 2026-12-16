@@ -19,7 +19,7 @@ export const githubPullRequest = defineResourcePlugin({
   ] }, { id: 'reviewLoop', label: 'Review loop', children: [], choices: { load: 'options', apply: 'set', runtime: REVIEW_LOOP_OPERATION, loadingLabel: 'Checking the review loop…' } },
   { id: 'architecture', label: 'Explain architecture', children: [
     { id: 'architecture.explain', label: 'Claude', description: 'Read-only analysis · publishes one private claude.ai artifact' },
-  ] }, { id: 'merge', label: 'Merge', children: [], choices: { load: 'pr.merge.options', apply: 'pr.merge', loadingLabel: 'Checking merge options…', irreversible: true, pickConfirms: true } },
+  ] }, { id: 'merge', label: 'Merge', children: [], choices: { load: 'pr.merge.options', apply: 'pr.merge', loadingLabel: 'Checking merge options…', irreversible: true, pickConfirms: true, dismissLabel: 'Don’t merge' } },
     { id: 'autoDeploy', label: 'Auto deploy', children: [], choices: { load: 'options', apply: 'set', runtime: AUTO_DEPLOY_OPERATION, loadingLabel: 'Checking auto deploy…' } },
     { id: 'state', label: 'Change state', children: [], choices: { load: 'pr.state.options', apply: 'pr.state', loadingLabel: 'Checking the pull request…' } },
     { id: 'showShip', label: 'Show/Ship', children: [], choices: { load: 'pr.showShip.options', apply: 'pr.showShip', loadingLabel: 'Checking the title…' }, when: { plugin: 'github.pull-request', setting: 'showShip' } }],

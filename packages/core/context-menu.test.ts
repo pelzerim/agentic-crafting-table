@@ -22,7 +22,7 @@ test('plugin review submenus appear only on items and keep lifecycle actions int
   assert.deepEqual(actions.map(action => action.label), ['Open', 'Connect to…', 'Trigger review', 'Review loop', 'Explain architecture', 'Merge…', 'Auto deploy', 'Change state', 'Show/Ship', 'Settings', 'Mark done', 'Send to Undermap']);
   assert.deepEqual(actions[3].choices, { load: 'options', apply: 'set', runtime: 'review.loop', loadingLabel: 'Checking the review loop…' });
   assert.deepEqual(actions[4].children?.map(action => [action.id, action.label]), [['plugin:architecture.explain', 'Claude']]);
-  assert.deepEqual(actions[5].choices, { load: 'pr.merge.options', apply: 'pr.merge', loadingLabel: 'Checking merge options…', irreversible: true, pickConfirms: true });
+  assert.deepEqual(actions[5].choices, { load: 'pr.merge.options', apply: 'pr.merge', loadingLabel: 'Checking merge options…', irreversible: true, pickConfirms: true, dismissLabel: 'Don’t merge' });
   assert.deepEqual(actions[6].choices, { load: 'options', apply: 'set', runtime: 'github.rollout.autoDeploy', loadingLabel: 'Checking auto deploy…' });
   assert.deepEqual(actions[7].choices, { load: 'pr.state.options', apply: 'pr.state', loadingLabel: 'Checking the pull request…' });
   assert.deepEqual(actions[8].choices, { load: 'pr.showShip.options', apply: 'pr.showShip', loadingLabel: 'Checking the title…' });
@@ -54,7 +54,7 @@ test('agent items can hand their title back to automation; groups and projects c
 });
 
 test('item menus group provider actions, then opening, then map housekeeping; provider actions are marked remote', () => {
-  const declared = githubPullRequest.contextMenu!.find(group => group.id === 'merge')!, merge = { ...declared, choices: { ...declared.choices!, irreversible: true } };
+  const declared = githubPullRequest.contextMenu!.find(group => group.id === 'merge')!, merge = { ...declared, choices: { ...declared.choices!, irreversible: true as const, dismissLabel: 'Don’t merge' } };
   const actions = contextMenuActions('item', false, undefined, [githubPullRequest.contextMenu![0]!, merge], { enabled: false }, undefined, { label: 'Open on GitHub' }, true);
   assert.deepEqual(actions.map(action => [action.label, Boolean(action.divider), Boolean(action.remote)]), [
     ['Open', false, false], ['Connect to…', false, false],

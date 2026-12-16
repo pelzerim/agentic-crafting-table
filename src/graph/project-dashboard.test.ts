@@ -379,3 +379,9 @@ test('the dashboard, each plot and each block count their tiers with the worst o
   assert.deepEqual(Object.fromEntries(board.plots.map(plot => [plot.id, plot.tiers.outcomes])), { one: { turn: 'bad', finished: 'good' }, two: { asking: 'neutral' } });
   assert.deepEqual(Object.fromEntries(board.blocks!.map(block => [block.id, block.tiers.outcomes])), { one: { turn: 'bad', finished: 'good' }, two: { asking: 'neutral' } });
 });
+
+test('an item the host keeps hidden is not counted among the project\'s items on its dashboard', () => {
+  const shown = projectDashboard('p', [{ id: 'p', title: 'Photos', position: { x: 0, y: 0 } }, item('a'), item('b')]);
+  const withHidden = projectDashboard('p', [{ id: 'p', title: 'Photos', position: { x: 0, y: 0 } }, item('a'), item('b'), item('helper', { hiddenAt: '2026-09-30T10:00:00.000Z', hiddenFor: 'a' })]);
+  assert.equal(shown.items, 2); assert.equal(withHidden.items, 2);
+});

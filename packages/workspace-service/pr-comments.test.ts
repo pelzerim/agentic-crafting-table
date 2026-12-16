@@ -40,6 +40,14 @@ test('reply writes are bound, journaled, and replaying a completed request posts
   assert.equal(f.providers.posts.length, 1);
   await assert.rejects(f.resources.execute('pr', 'reply', { ...input, sourceResourceId: 'wrong' }, AbortSignal.timeout(1000)), /another item/);
 }));
+test('a reply GitHub confirmed whose read after it fails is posted once and journaled as done with the read’s error code', () => fixture(async f => {
+  f.providers.delay(async () => { if (f.providers.posts.length) throw new Error('offline'); });
+  const input = { sourceResourceId: 'pull', requestId: randomUUID(), kind: 'discussion', commentId: '5', body: 'Thanks, fixed.' };
+  assert.deepEqual(await f.resources.execute('pr', 'reply', input, AbortSignal.timeout(1000)), { done: true, note: 'Done on GitHub. Reading the item after it failed; it reads again on its next poll. Do not send this again.', refreshFailed: 'Error' });
+  assert.deepEqual([f.store.listJobs().at(-1).state, f.store.listJobs().at(-1).result], ['succeeded', { done: true, note: 'Done on GitHub. Reading the item after it failed; it reads again on its next poll. Do not send this again.', refreshFailed: 'Error' }]);
+  await f.resources.execute('pr', 'reply', input, AbortSignal.timeout(1000));
+  assert.equal(f.providers.posts.length, 1);
+}));
 test('a write runs on the service deadline, not on the shorter deadline of the call that asked for it', () => fixture(async f => {
   f.providers.delay(() => new Promise(resolve => setTimeout(resolve, 150)));
   const input = { sourceResourceId: 'pull', requestId: randomUUID(), kind: 'discussion', commentId: '5', body: 'Thanks, fixed.' };

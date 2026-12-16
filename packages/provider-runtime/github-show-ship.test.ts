@@ -124,6 +124,6 @@ test('connector binds options to this PR title, switches or removes the tag and 
 
   const r = githubFixture(), refreshing = githubPullRequestConnector(() => r.client);
   r.delay(async () => { if (r.titles.length) throw new Error('offline'); });
-  await assert.rejects(refreshing.execute!(resource, 'pr.showShip', signal(), { sourceResourceId: 'pr', expectedTitle: base, value: 'show', requestId: 'x' }), (error: any) => error.outcomeUnknown === true && /Title updated, but refresh failed/.test(error.message));
+  assert.deepEqual(await refreshing.execute!(resource, 'pr.showShip', signal(), { sourceResourceId: 'pr', expectedTitle: base, value: 'show', requestId: 'x' }), { done: true, note: 'Done on GitHub. Reading the item after it failed; it reads again on its next poll. Do not send this again.', refreshFailed: 'Error' });
   assert.equal(r.titles.length, 1);
 });

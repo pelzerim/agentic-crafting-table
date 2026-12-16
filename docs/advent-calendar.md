@@ -174,7 +174,7 @@ A new item type, **Santa's sled**: Santa in a red sled with brass runners behind
 under the cards like the map's own furniture. Opening the door parks one sled at the lower left of the current view.
 - **Drive.** A click on the sled, or Enter while it is focused, starts driving: a small bar at the bottom of the map shows
   the arrow keys and W A S D, a four-way pad and **Park**. Arrow keys and W A S D steer at 110 px a second (map pixels) and
-  do not pan the map meanwhile; the reindeer's legs alternate; the sled faces the way it last moved sideways. The map pans
+  do not pan the map meanwhile; Q and E are taken too and do not zoom it; the reindeer's legs alternate; the sled faces the way it last moved sideways. The map pans
   to keep the sled 40 px inside the view.
 - **Trail.** Two runner dots every 10 px, each fading in 1.5 s; none under reduced motion.
 - **Park.** Escape, Park, a click on the map, opening an item, focus moving to a text field, menu, dialog or terminal (⌘K, say), or the window losing focus parks it where it is; its place is

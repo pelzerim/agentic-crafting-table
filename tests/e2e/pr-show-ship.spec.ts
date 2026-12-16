@@ -61,7 +61,7 @@ test('the PR view button switches the tag in place, removes it, reports a GitHub
     await expect(page.locator('.expanded .card-heading .card-label strong')).toHaveText(base, { timeout: 20_000 });
     await expect(button).toHaveText('Show/Ship');
     expect(providers.titles).toEqual([`[show] ${base}`, base]);
-    await prActions(page).pick(/^(Show\/Ship|Show|Ship)$/); await expect(menu.getByRole('menuitem')).toHaveText([`[show]Becomes “[show] ${base}”`, `[ship]Becomes “[ship] ${base}”`, 'Cancel']);
+    await prActions(page).pick(/^(Show\/Ship|Show|Ship)$/); await expect(menu.getByRole('menuitem')).toHaveText([`[show]Becomes “[show] ${base}”`, `[ship]Becomes “[ship] ${base}”`]);
     providers.replyToTitle(() => ({ status: 422, body: { message: 'Validation Failed' }, headers: new Headers() }));
     await menu.getByRole('menuitem', { name: '[show]', exact: true }).click();
     await expect(page.locator('.pr-error')).toHaveText('Retitle of #42 didn’t go through: GitHub declined the new title.', { timeout: 20_000 });

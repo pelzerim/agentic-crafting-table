@@ -5,7 +5,7 @@ const ISSUE = /^[A-Z][A-Z0-9]*-[1-9]\d*$/;
 const SLUG = /^[A-Za-z0-9][A-Za-z0-9_-]{0,199}$/;
 export const LINEAR_QUERIES = Object.freeze({
   viewer: 'query CraftingTableViewer { viewer { id name } organization { id name urlKey previousUrlKeys } }',
-  issue: 'query CraftingTableIssue($id: String!) { viewer { id name } organization { id name urlKey previousUrlKeys } issue(id: $id) { id identifier previousIdentifiers title description url updatedAt archivedAt state { id name type } team { id } attachments(first: 50) { nodes { url } } } }',
+  issue: 'query CraftingTableIssue($id: String!) { viewer { id name } organization { id name urlKey previousUrlKeys } issue(id: $id) { id identifier previousIdentifiers title description url updatedAt archivedAt state { id name type } team { id states(first: 250) { nodes { id name type position } pageInfo { hasNextPage } } } attachments(first: 50) { nodes { url } } } }',
   workflow: 'query CraftingTableWorkflow($id: String!) { viewer { id name } organization { id name urlKey previousUrlKeys } team(id: $id) { id states(first: 250) { nodes { id name type position } pageInfo { hasNextPage } } } }',
   assigned: 'query CraftingTableAssigned($after: String, $states: [String!]!, $priorities: [Float!]!) { viewer { id name assignedIssues(first: 50, after: $after, orderBy: updatedAt, filter: { state: { type: { in: $states } }, priority: { in: $priorities } }) { nodes { id identifier title url updatedAt priority state { id name type } team { id key name } } pageInfo { hasNextPage endCursor } } } organization { id name urlKey previousUrlKeys } }',
 });
@@ -26,7 +26,10 @@ export interface LinearTransport { read(operation: keyof typeof LINEAR_QUERIES, 
 export interface LinearAccount { id: string; name: string; workspace: string; slug: string; previousSlugs: string[] }
 /** A GitHub pull request attached to an issue (Linear's GitHub integration). */
 export type LinearPull = { owner: string; repo: string; number: number };
-export interface LinearIssue { id: string; identifier: string; previousIdentifiers: string[]; title: string; description: string; url: string; updatedAt: string; archived: boolean; teamId: string; state: { id: string; name: string; type: string }; pulls: LinearPull[] }
+export type LinearWorkflowState = { id: string; name: string; type: string; position: number };
+export interface LinearIssue { id: string; identifier: string; previousIdentifiers: string[]; title: string; description: string; url: string; updatedAt: string; archived: boolean; teamId: string; state: { id: string; name: string; type: string }; pulls: LinearPull[];
+  /** The team's statuses in workflow order, when the read brought a complete list that holds the issue's status. */
+  states?: LinearWorkflowState[] }
 const PULL_URL = /^https:\/\/github\.com\/([A-Za-z0-9-]{1,39})\/([A-Za-z0-9._-]{1,100})\/pull\/([1-9]\d{0,9})(?:[/?#]|$)/;
 /** The GitHub pull requests among an issue's attachments, each once (owner and repository compared without case). */
 export function attachedPulls(attachments: unknown): LinearPull[] {
@@ -99,8 +102,21 @@ export function linearTransport(token: string, fetcher: typeof fetch = fetch, bu
     },
   };
 }
-type LinearWorkflowState = { id: string; name: string; type: string; position: number };
 /** Host-owned catalogue, shared across short-lived clients, never across accounts. */
+/** A team's statuses in workflow order, or undefined unless the list is complete, valid and holds the issue's status. */
+function workflowStates(team: unknown, teamId: string, stateId: string): LinearWorkflowState[] | undefined {
+  try {
+    const value = object(team), states = object(value.states);
+    if (!UUID.test(value.id) || value.id.toLowerCase() !== teamId || !Array.isArray(states.nodes) || !states.nodes.length || states.nodes.length > 250 || object(states.pageInfo).hasNextPage !== false) return undefined;
+    const choices = states.nodes.map((raw: unknown) => {
+      const state = object(raw);
+      if (!UUID.test(state.id) || typeof state.name !== 'string' || !state.name.trim() || state.name.length > 100 || typeof state.type !== 'string' || !Number.isFinite(state.position)) throw invalid();
+      return { id: state.id.toLowerCase(), name: state.name, type: state.type, position: state.position } as LinearWorkflowState;
+    });
+    if (new Set(choices.map(state => state.id)).size !== choices.length || !choices.some(state => state.id === stateId)) return undefined;
+    return choices.sort((a, b) => a.position - b.position);
+  } catch { return undefined; }
+}
 export class LinearWorkflowCache {
   private entries = new Map<string, LinearWorkflowState[]>();
   get(account: string, team: string) { const value = this.entries.get(`${account}/${team}`); return value && structuredClone(value); }
@@ -125,41 +141,37 @@ export class LinearClient {
     if (id.toLowerCase() !== issue.id.toLowerCase() && id !== issue.identifier && !issue.previousIdentifiers.includes(id)) throw invalid();
     let url; try { url = new URL(issue.url); } catch { throw invalid(); }
     if (url.protocol !== 'https:' || url.hostname !== 'linear.app' || url.username || url.password || url.hash || !(url.pathname === `/${account.slug}/issue/${issue.identifier}` || url.pathname.startsWith(`/${account.slug}/issue/${issue.identifier}/`)) || url.search) throw invalid();
-    return { id: issue.id.toLowerCase(), identifier: issue.identifier, previousIdentifiers: issue.previousIdentifiers, title: issue.title, description: issue.description ?? '', url: url.href, updatedAt: issue.updatedAt, archived: issue.archivedAt !== null, teamId: issue.team.id.toLowerCase(), state: { id: state.id.toLowerCase(), name: state.name, type: state.type }, pulls: attachedPulls(issue.attachments) };
+    const teamId = issue.team.id.toLowerCase(), stateId = state.id.toLowerCase(), states = workflowStates(issue.team, teamId, stateId);
+    if (states) this.workflows.set(this.account, teamId, states);
+    return { id: issue.id.toLowerCase(), identifier: issue.identifier, previousIdentifiers: issue.previousIdentifiers, title: issue.title, description: issue.description ?? '', url: url.href, updatedAt: issue.updatedAt, archived: issue.archivedAt !== null, teamId, state: { id: stateId, name: state.name, type: state.type }, pulls: attachedPulls(issue.attachments), ...(states ? { states } : {}) };
   }
   async workflow(id: string, workspace: string | undefined, signal: AbortSignal, fresh = false) {
     const issue = await this.issue(id, workspace, signal);
     if (issue.archived) throw new LinearReadError('Restore this issue in Linear before changing its status.');
+    if (issue.states) return { issue, states: issue.states };
     const cached = !fresh && this.workflows.get(this.account, issue.teamId);
     if (cached && cached.some(state => state.id === issue.state.id)) return { issue, states: cached };
     const data = object(await this.transport.read('workflow', { id: issue.teamId }, signal));
     signal.throwIfAborted();
     if (linearAccount(data).id !== this.account) throw new LinearReadError('The Linear credential belongs to another account.');
-    const team = object(data.team), states = object(team.states);
-    if (!UUID.test(team.id) || team.id.toLowerCase() !== issue.teamId || !Array.isArray(states.nodes) || !states.nodes.length || states.nodes.length > 250 || object(states.pageInfo).hasNextPage !== false) throw invalid();
-    const choices = states.nodes.map((raw: unknown) => {
-      const state = object(raw);
-      if (!UUID.test(state.id) || typeof state.name !== 'string' || !state.name.trim() || state.name.length > 100 || typeof state.type !== 'string' || !Number.isFinite(state.position)) throw invalid();
-      return { id: state.id.toLowerCase(), name: state.name, type: state.type, position: state.position };
-    });
-    if (new Set(choices.map(state => state.id)).size !== choices.length || !choices.some(state => state.id === issue.state.id.toLowerCase())) throw invalid();
-    choices.sort((a, b) => a.position - b.position);
+    const choices = workflowStates(data.team, issue.teamId, issue.state.id);
+    if (!choices) throw invalid();
     this.workflows.set(this.account, issue.teamId, choices);
     return { issue, states: choices };
   }
-  async setState(id: string, workspace: string | undefined, input: { value: string; expectedStateId: string; expectedUpdatedAt: string }, signal: AbortSignal) {
-    if (![input.value, input.expectedStateId].every(value => typeof value === 'string' && UUID.test(value)) || typeof input.expectedUpdatedAt !== 'string') throw new LinearReadError('Invalid Linear status update.');
-    const { issue, states } = await this.workflow(id, workspace, signal, true);
-    if (!states.some(state => state.id === input.value)) throw new LinearReadError('This status is not part of the issue’s current team workflow. Reopen the status menu.');
-    if (issue.state.id === input.value) return issue;
-    if (issue.state.id !== input.expectedStateId || issue.updatedAt !== input.expectedUpdatedAt) throw new LinearReadError('The issue changed in Linear. Refresh and choose the status again.');
+  /** Sets the status the person picked without reading the issue first (ACTION-BEST-EFFORT): Linear cannot compare, so a
+   * status set elsewhere since the last read is replaced. Picking the status the person saw sends nothing and reads the issue. */
+  async setState(id: string, workspace: string | undefined, input: { value: string; expectedStateId: string; expectedUpdatedAt?: string }, signal: AbortSignal) {
+    if (![input.value, input.expectedStateId].every(value => typeof value === 'string' && UUID.test(value))) throw new LinearReadError('Invalid Linear status update.');
+    if (input.value.toLowerCase() === input.expectedStateId.toLowerCase()) return this.issue(id, workspace, signal);
     if (!this.transport.updateState) throw new LinearReadError('This Linear connection does not support status updates.');
+    const issueId = UUID.test(id) ? id.toLowerCase() : (await this.issue(id, workspace, signal)).id;
     signal.throwIfAborted();
-    const raw = await this.transport.updateState(issue.id, input.value, signal);
+    const raw = await this.transport.updateState(issueId, input.value.toLowerCase(), signal);
     try {
       const result = object(raw), payload = object(result.issueUpdate), changed = object(payload.issue);
-      if (payload.success !== true || changed.id !== issue.id || object(changed.state).id !== input.value) throw invalid();
-      return await this.issue(issue.id, workspace, signal);
+      if (payload.success !== true || String(changed.id).toLowerCase() !== issueId || String(object(changed.state).id).toLowerCase() !== input.value.toLowerCase()) throw invalid();
+      return await this.issue(issueId, workspace, signal);
     } catch { throw Object.assign(new LinearReadError('Linear may have updated the issue, but confirmation failed. Refresh before trying again.'), { outcomeUnknown: true }); }
   }
   /** Issues assigned to this account in the chosen state types and priority, most recently updated

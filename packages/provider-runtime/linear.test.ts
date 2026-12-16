@@ -56,21 +56,23 @@ test('Linear state choices come from the issue team and explicit updates preserv
   const changed = await fixture.client.setState('BIL-128', 'fixture', input, signal());
   assert.equal(changed.state.name, 'Ready for QA'); assert.equal(changed.id, linearIssueId);
   assert.deepEqual(fixture.writes, [{ id: linearIssueId, stateId: fixture.states[2].id }]);
-  await fixture.client.setState('BIL-128', 'fixture', input, signal()); // already achieved
-  assert.equal(fixture.writes.length, 1);
+  await fixture.client.setState('BIL-128', 'fixture', { ...input, expectedStateId: input.value }, signal());
+  assert.equal(fixture.writes.length, 1, 'the status the person saw is not sent again');
 });
 
-test('status writes reject stale menus, other teams, archived issues and wrong accounts before mutation', async () => {
+test('a status write is the first request: Linear decides on a stale menu, another team or an archived issue', async () => {
   const fixture = linearFixture(), old = await fixture.client.issue('BIL-128', 'fixture', signal());
   const input = { value: fixture.states[3].id, expectedStateId: old.state.id, expectedUpdatedAt: old.updatedAt };
-  await assert.rejects(fixture.client.setState('BIL-128', 'fixture', { ...input, value: '99999999-9999-4999-8999-999999999999' }, signal()), /current team workflow/);
-  fixture.data.issue.updatedAt = '2026-09-28T13:00:00.000Z';
-  await assert.rejects(fixture.client.setState('BIL-128', 'fixture', input, signal()), /changed in Linear/);
-  fixture.data.issue.archivedAt = '2026-09-28T13:01:00.000Z';
-  await assert.rejects(fixture.client.setState('BIL-128', 'fixture', input, signal()), /Restore/);
-  fixture.data.issue.archivedAt = null;
-  await assert.rejects(new LinearClient(fixture.transport, 'wrong-account').setState('BIL-128', 'fixture', input, signal()), /another account/);
-  assert.equal(fixture.writes.length, 0);
+  await assert.rejects(fixture.client.setState(linearIssueId, 'fixture', { ...input, value: 'not-a-status' }, signal()), /Invalid Linear status update/);
+  fixture.data.issue.updatedAt = '2026-09-28T13:00:00.000Z'; fixture.calls.length = 0;
+  let readsAtWrite = -1; const original = fixture.transport.updateState!;
+  fixture.transport.updateState = async (...args) => { readsAtWrite = fixture.calls.length; return original(...args); };
+  const changed = await fixture.client.setState(linearIssueId, 'fixture', input, signal());
+  assert.equal(readsAtWrite, 0); assert.equal(changed.state.name, 'Done');
+  assert.deepEqual(fixture.writes, [{ id: linearIssueId, stateId: fixture.states[3].id }]);
+  fixture.calls.length = 0;
+  await fixture.client.setState('BIL-128', 'fixture', { ...input, value: fixture.states[2].id }, signal());
+  assert.deepEqual(fixture.calls.slice(0, 1), ['issue:BIL-128'], 'an item known only by its identifier reads once to learn the issue id');
 });
 
 test('status mutation transport fixes the operation and redacts failures without retries', async () => {
@@ -93,7 +95,7 @@ test('incomplete workflows and ambiguous mutation responses cannot report a succ
     (result: any) => { result.team.states.nodes[0].name = ''; },
   ]) {
     const fixture = linearFixture(), original = fixture.transport.read;
-    fixture.transport.read = async (...args) => { const result = await original(...args); if (args[0] === 'workflow') edit(result); return result; };
+    fixture.transport.read = async (...args) => { const result: any = await original(...args); if (args[0] === 'workflow') edit(result); if (args[0] === 'issue') edit({ team: result.issue.team }); return result; };
     await assert.rejects(fixture.client.workflow('BIL-128', 'fixture', signal()), /inconsistent/); assert.equal(fixture.writes.length, 0);
   }
   for (const result of [null, { issueUpdate: { success: false, issue: null } }, { issueUpdate: { success: true, issue: { id: 'wrong', state: {} } } }]) {
@@ -102,50 +104,38 @@ test('incomplete workflows and ambiguous mutation responses cannot report a succ
   }
 });
 
-test('workflow catalogue is reused by different clients and issues while current issue state stays fresh', async () => {
+test('the issue read brings its team statuses, so the status menu needs no second read', async () => {
   const fixture = linearFixture(), cache = new LinearWorkflowCache();
   const client = () => new LinearClient(fixture.transport, fixture.account.id, cache);
   const first = await client().workflow('BIL-128', 'fixture', signal());
   first.states[0].name = 'Caller cannot poison cache';
-  fixture.data.issue.identifier = 'BIL-129';
-  fixture.data.issue.url = 'https://linear.app/fixture/issue/BIL-129';
-  fixture.data.issue.state = { ...fixture.states[2] };
-  const second = await client().workflow('BIL-129', 'fixture', signal());
-  assert.equal(second.issue.state.name, 'In Review');
-  assert.equal(second.states[0].name, 'Todo');
-  assert.equal(fixture.calls.filter(call => call.startsWith('workflow:')).length, 1);
-  assert.equal(fixture.calls.filter(call => call.startsWith('issue:')).length, 2);
-  assert.equal(fixture.writes.length, 0);
-});
-
-test('workflow cache isolates accounts and teams and refreshes an unknown current state', async () => {
-  const fixture = linearFixture(), cache = new LinearWorkflowCache();
-  const client = () => new LinearClient(fixture.transport, fixture.account.id, cache);
-  await client().workflow('BIL-128', 'fixture', signal());
-  fixture.data.issue.team.id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
-  await client().workflow('BIL-128', 'fixture', signal());
   fixture.data.issue.state = { id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', name: 'Custom', type: 'started' };
   fixture.states.push({ ...fixture.data.issue.state, position: 5 });
-  assert.equal((await client().workflow('BIL-128', 'fixture', signal())).states.length, 5);
-  const other = linearFixture(); other.data.viewer.id = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
-  const account = `${other.data.organization.id}/${other.data.viewer.id}`;
-  await new LinearClient(other.transport, account, cache).workflow('BIL-128', 'fixture', signal());
-  assert.equal(fixture.calls.filter(call => call.startsWith('workflow:')).length, 3);
-  assert.equal(other.calls.filter(call => call.startsWith('workflow:')).length, 1);
-});
-
-test('status changes validate a fresh workflow even when choices were cached', async () => {
-  const fixture = linearFixture(), choices = await fixture.client.workflow('BIL-128', 'fixture', signal());
-  const removed = fixture.states.pop()!;
-  await assert.rejects(fixture.client.setState('BIL-128', 'fixture', { value: removed.id, expectedStateId: choices.issue.state.id, expectedUpdatedAt: choices.issue.updatedAt }, signal()), /current team workflow/);
+  const second = await client().workflow('BIL-128', 'fixture', signal());
+  assert.equal(second.issue.state.name, 'Custom'); assert.equal(second.states.length, 5); assert.equal(second.states[0].name, 'Todo');
+  assert.deepEqual(fixture.calls, ['issue:BIL-128', 'issue:BIL-128']);
   assert.equal(fixture.writes.length, 0);
-  assert.equal(fixture.calls.filter(call => call.startsWith('workflow:')).length, 2);
 });
 
-test('failed workflow reads are not cached and aborted callers cannot use cached choices', async () => {
+test('an issue read whose statuses are incomplete keeps the issue and reads the workflow once', async () => {
+  const fixture = linearFixture(), original = fixture.transport.read;
+  fixture.transport.read = async (...args) => { const result: any = await original(...args); if (args[0] === 'issue') result.issue.team = { id: result.issue.team.id }; return result; };
+  const issue = await fixture.client.issue('BIL-128', 'fixture', signal());
+  assert.equal(issue.states, undefined);
+  assert.equal((await fixture.client.workflow('BIL-128', 'fixture', signal())).states.length, 4);
+  assert.deepEqual(fixture.calls, ['issue:BIL-128', 'issue:BIL-128', 'workflow:55555555-5555-4555-8555-555555555555']);
+});
+
+test('a status write Linear refuses is not retried', async () => {
+  const fixture = linearFixture(), removed = fixture.states.pop()!;
+  await assert.rejects(fixture.client.setState(linearIssueId, 'fixture', { value: removed.id, expectedStateId: fixture.data.issue.state.id }, signal()), /Unknown fixture state/);
+  assert.equal(fixture.writes.length, 1); assert.deepEqual(fixture.calls, []);
+});
+
+test('failed reads are not cached and aborted callers cannot use cached choices', async () => {
   const fixture = linearFixture(), original = fixture.transport.read;
   let fail = true;
-  fixture.transport.read = async (...args) => { if (args[0] === 'workflow' && fail) { fail = false; throw new Error('offline'); } return original(...args); };
+  fixture.transport.read = async (...args) => { if (args[0] === 'issue' && fail) { fail = false; throw new Error('offline'); } return original(...args); };
   await assert.rejects(fixture.client.workflow('BIL-128', 'fixture', signal()), /offline/);
   assert.equal((await fixture.client.workflow('BIL-128', 'fixture', signal())).states.length, 4);
   await assert.rejects(fixture.client.workflow('BIL-128', 'fixture', AbortSignal.abort()), { name: 'AbortError' });

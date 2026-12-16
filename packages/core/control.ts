@@ -1,6 +1,6 @@
 import { TODO_CONTEXT_LIMIT, checklistContext, checklistContextFields, groupWorkspaceTodos, mapTodoContext, mapTodoContextFields, mapTodoNode, todoEntries, todoList } from '../../src/graph/todos.ts';
 import { AGENT_ITEM_TYPE } from './agent-item-type.ts';
-import { cardPipsSchema, indicatorsSchema } from '../../src/resource-plugins/indicators.ts';
+import { cardFillSchema, cardPipsSchema, indicatorsSchema } from '../../src/resource-plugins/indicators.ts';
 import { mapDimensionsSchema, resolveMapSize } from './item-map-sizes.ts';
 import type { MapLayout } from '../../src/graph/snap.ts';
 import { snapPosition } from '../../src/graph/snap.ts';
@@ -79,6 +79,8 @@ const node = z.object({
   indicators: indicatorsSchema.optional(),
   /** Card pips the item's type presentation draws, with their count line. */
   pips: cardPipsSchema.optional(),
+  /** A status tint the provider asks for on the card's face (LOOK-01): the token pair of that status. */
+  cardFill: cardFillSchema.optional(),
   activityAt: z.iso.datetime().optional(),
   helpers: z.number().int().positive().max(999).optional(),
   waiting: z.literal(true).optional(),
@@ -167,7 +169,7 @@ const hidden = z.object({ label: z.string().trim().min(1).max(60), for: id.optio
 const fromBox = id.optional().describe('Set by the host. Omit it.');
 const itemCommands = <L extends z.ZodType>(link: L) => [
   z.object({ type: z.literal('item.create'), id, resource, projectId: id.optional(), position: createdPosition, near, hidden, links: z.array(link).max(ITEM_LINK_LIMIT).optional() }),
-  z.object({ type: z.literal('item.add'), id, resourceId: id, pluginId: id, title: title.optional(), data, connectionId: id.optional(), projectId: id.optional(), position: createdPosition, near, hidden, links: z.array(link).max(ITEM_LINK_LIMIT).optional(), fromBox }),
+  z.object({ type: z.literal('item.add'), id, resourceId: id, pluginId: id, title: title.optional().describe('May be left out for a type created from a URL and for a note.'), data: data.describe('The fields of the type (dataSchema in workspace_plugins), or { url } for a type created from a URL, such as github.pull-request.'), connectionId: id.optional(), projectId: id.optional(), position: createdPosition, near, hidden, links: z.array(link).max(ITEM_LINK_LIMIT).optional(), fromBox }),
 ] as const;
 const otherCommands = [
   z.object({ type: z.literal('project.create'), id, title, summary: z.string().max(4000).default(''), workingDirectory: z.string().max(4096).optional(), color: projectColorSchema.optional(),
@@ -181,7 +183,7 @@ const otherCommands = [
     sound: z.literal(true).optional().describe('Ask for the notification sound for this cycle. Only with reason error; it sounds only when the person allows it in Settings → Notifications.') }),
   z.object({ type: z.literal('attention.acknowledge'), id, versions: z.record(id, z.number().int().nonnegative()) }),
   z.object({ type: z.literal('attention.restore'), id, versions: z.record(id, z.number().int().nonnegative()) }),
-  z.object({ type: z.literal('node.update'), id, indicators: indicatorsSchema.optional(), pips: cardPipsSchema.nullable().optional(), title: title.optional(), summary: z.string().max(4000).optional(), lastLine: z.string().min(1).max(200).nullable().optional(), recap: recapSchema.nullable().optional(), turnEndedAt: z.iso.datetime().optional(), workingDirectory: z.string().max(4096).optional(), color: projectColorSchema.optional(), activity: activity.optional(), attention: attention.optional(), attentionNote: attentionNoteInput.optional(), attentionOutcome: attentionOutcome.optional(),
+  z.object({ type: z.literal('node.update'), id, indicators: indicatorsSchema.optional(), pips: cardPipsSchema.nullable().optional(), cardFill: cardFillSchema.nullable().optional(), title: title.optional(), summary: z.string().max(4000).optional(), lastLine: z.string().min(1).max(200).nullable().optional(), recap: recapSchema.nullable().optional(), turnEndedAt: z.iso.datetime().optional(), workingDirectory: z.string().max(4096).optional(), color: projectColorSchema.optional(), activity: activity.optional(), attention: attention.optional(), attentionNote: attentionNoteInput.optional(), attentionOutcome: attentionOutcome.optional(),
     attentionSeen: z.literal(true).optional().describe('Raise a new attention cycle already seen: it is listed under Earlier, never in Needs me. An item with unread attention stays unread.'),
     helpers: z.number().int().min(0).max(999).optional().describe('How many helpers (subagents, teammates) the item has busy right now; 0 clears it. Kept only while the item is working.'),
     waiting: z.boolean().optional().describe('The item itself only waits on its busy helpers. Kept only while it is working and has helpers.'),
@@ -241,9 +243,11 @@ type ItemCommand = Extract<WorkspaceCommand, { type: 'item.add' | 'item.create' 
 const proposedResourceId = (command: ItemCommand) => command.type === 'item.add' ? command.resourceId : command.resource.id;
 type Data = WorkspaceState['resources'][number]['data'];
 /** The record an item command proposes; `stamp` is where the host writes authorship into its data. */
-const proposedRecord = (registry: ResourcePluginRegistry, command: ItemCommand, project: WorkspaceState['nodes'][number] | undefined, stamp: (data: Data, pluginId: string) => Data = data => data): WorkspaceState['resources'][number] => command.type === 'item.add'
-  ? { ...registry.createRecord(command.pluginId, command.resourceId, { title: command.title, data: stamp(fieldDefaults(registry.get(command.pluginId)?.fields, project, command.data), command.pluginId) }), ...(command.connectionId ? { connectionId: command.connectionId } : {}) }
-  : { ...command.resource, data: stamp(command.resource.data, command.resource.pluginId) };
+const proposedRecord = (registry: ResourcePluginRegistry, command: ItemCommand, project: WorkspaceState['nodes'][number] | undefined, stamp: (data: Data, pluginId: string) => Data = data => data): WorkspaceState['resources'][number] => {
+  if (command.type === 'item.create') return { ...command.resource, data: stamp(command.resource.data, command.resource.pluginId) };
+  const draft = registry.draftFromUrl(command.pluginId, { title: command.title, data: command.data });
+  return { ...registry.createRecord(command.pluginId, command.resourceId, { title: draft.title, data: stamp(fieldDefaults(registry.get(command.pluginId)?.fields, project, draft.data), command.pluginId) }), ...(command.connectionId ? { connectionId: command.connectionId } : {}) };
+};
 /** The node that already shows a provider identity where a new item would land (MAP-14): on the map, in that project or floating like it. */
 function shownAlready(state: Pick<WorkspaceState, 'nodes' | 'resources'>, registry: ResourcePluginRegistry, key: string | undefined, projectId: string | undefined) {
   if (!key) return undefined;
@@ -676,7 +680,7 @@ function applyToDraft(state: WorkspaceState, command: WorkspaceCommand, registry
           const created = node.parse({ id: command.id, title: record.title, resourceId: record.id, projectId: context.projectId, position: command.position ?? { x: 0, y: 0 }, acceptsContext: resolved.plugin.acceptsContext === true,
             ...(command.hidden && !shown ? { hiddenAt: new Date().toISOString(), hideLabel: command.hidden.label, ...(command.hidden.for ? { hiddenFor: command.hidden.for } : {}) } : {}),
             ...(observed ? { activity: observed.activity, attention: observed.attention, attentionNote: observed.attentionNote, attentionOutcome: observed.attentionOutcome, attentionSources: observed.attentionSources, attentionNotes: observed.attentionNotes, attentionOutcomes: observed.attentionOutcomes, attentionVersion: observed.attentionVersion,
-              attentionSeenVersion: observed.attentionSeenVersion, attentionAt: observed.attentionAt, attentionEvents: observed.attentionEvents, indicators: observed.indicators, pips: observed.pips, summary: observed.summary, activityAt: observed.activityAt } : {}) });
+              attentionSeenVersion: observed.attentionSeenVersion, attentionAt: observed.attentionAt, attentionEvents: observed.attentionEvents, indicators: observed.indicators, pips: observed.pips, cardFill: observed.cardFill, summary: observed.summary, activityAt: observed.activityAt } : {}) });
           if (!shown) place(created, anchors ? itemPlacement(state.nodes, footprint, context, footprint(created), command.position) : command.position, command.position);
           for (const entry of command.links ?? []) {
             const wanted = itemLinkRecord(shown?.id ?? command.id, entry), taken = state.links.find(saved => saved.id === wanted.id);
@@ -719,7 +723,7 @@ function applyToDraft(state: WorkspaceState, command: WorkspaceCommand, registry
           state.resources = state.resources.map(r => r.id === record.id ? converted : r);
           for (const alias of state.nodes.filter(node => node.resourceId === record.id)) {
             // The old type's observations do not describe the new one; its first read supplies them.
-            alias.summary = ''; alias.activity = 'unknown'; delete alias.indicators; delete alias.pips;
+            alias.summary = ''; alias.activity = 'unknown'; delete alias.indicators; delete alias.pips; delete alias.cardFill;
             alias.acceptsContext = plugin.acceptsContext === true;
             if (alias.mapSize && !plugin.mapSizes?.sizes[alias.mapSize]) delete alias.mapSize;
             if (!plugin.todoSupport) { delete alias.inTodoList; delete alias.todoLabel; }
@@ -761,6 +765,7 @@ function applyToDraft(state: WorkspaceState, command: WorkspaceCommand, registry
           if (command.recap === null) delete target.recap; else if (command.recap !== undefined) target.recap = command.recap;
           if (command.turnEndedAt !== undefined) target.turnEndedAt = command.turnEndedAt;
           if (command.pips === null) delete target.pips; else if (command.pips !== undefined) target.pips = command.pips;
+          if (command.cardFill === null) delete target.cardFill; else if (command.cardFill !== undefined) target.cardFill = command.cardFill;
           if (command.color !== undefined && target.resourceId) throw new Error('Neighborhood colors belong to projects');
           if (command.color !== undefined) target.color = command.color.toLowerCase();
           if (command.attention && command.attention !== 'none' && command.attention !== target.attention) {

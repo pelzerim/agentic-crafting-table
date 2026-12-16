@@ -7,6 +7,9 @@ import { slackFixture, slackInput } from '../../tests/fixtures/slack.ts';
 import { linearTicket } from './items/linear-ticket/definition.ts';
 import { linearTicketConnector } from './items/linear-ticket/connector.ts';
 import { linearFixture } from '../../tests/fixtures/linear.ts';
+import { oncallAlert, oncallIncident, oncallShift } from './items/checkly-oncall/definition.ts';
+import { oncallConnectors } from './items/checkly-oncall/connector.ts';
+import { ACME, CHECKOUT, INCIDENT, oncallFixture } from '../../tests/fixtures/checkly-oncall.ts';
 import { notionPage } from './items/notion-page/definition.ts';
 import { notionPageConnector } from './items/notion-page/connector.ts';
 import { notionFixture, notionPageId } from '../../tests/fixtures/notion.ts';
@@ -38,6 +41,7 @@ const data: Record<string, JsonObject> = {
   'code.review': { provider: 'claude', sessionId: 'review', sourcePrId: 'pr', baseSha: 'b'.repeat(40), headSha: 'a'.repeat(40), model: 'opus' },
   'github.review-run': { requestId: 'request', sourcePrId: 'pr', repository: 'fixture/app' },
   'linear.ticket': { issueId: 'BIL-128' }, 'notion.page': { pageId: notionPageId },
+  'checkly-oncall.shift': { connection: 'fixture-account' }, 'checkly-oncall.alert': { groupId: CHECKOUT }, 'checkly-oncall.incident': { incidentId: INCIDENT },
   'slack.message': slackInput,
   'web.bookmark': { url: 'https://example.com' },
   'web.link': { url: 'https://example.com' }, 'workspace.todo': { notes: 'Fixture notes' }, 'workspace.note': { text: 'First line\nSecond line' },
@@ -84,6 +88,10 @@ const connectors = [
   { plugin: noteItem, connector: () => noteConnector, actions: {} },
   { plugin: slackMessage, connector: () => slackMessageConnector(async () => slackFixture().client), actions: {} },
   { plugin: linearTicket, connector: () => linearTicketConnector(async () => linearFixture().client), actions: { 'linear.status.options': {}, 'linear.status.complete': { done: 'true', restore: '', sourceResourceId: 'contract-resource', requestId: '99999999-9999-4999-8999-999999999998' }, 'linear.status.set': { value: '88888888-8888-4888-8888-888888888888', expectedStateId: '44444444-4444-4444-8444-444444444444', expectedUpdatedAt: '2026-09-26T12:00:00.000Z', sourceResourceId: 'contract-resource', requestId: '99999999-9999-4999-8999-999999999999' } } },
+  { plugin: oncallShift, connector: () => oncallFixtureConnectors().shift, actions: { 'checkly-oncall.shift.next': {}, 'checkly-oncall.shift.declare-options': {}, 'checkly-oncall.shift.declare': { value: 'MAJOR', name: 'Checkout down', sourceResourceId: 'contract-resource', requestId: '99999999-9999-4999-8999-999999999995' } } },
+  { plugin: oncallAlert, connector: () => oncallFixtureConnectors().alert, actions: { 'checkly-oncall.alert.detail': {}, 'checkly-oncall.alert.history': {}, 'checkly-oncall.alert.respond-options': {}, 'checkly-oncall.alert.close-options': {},
+    'checkly-oncall.alert.respond': { value: 'acknowledge', sourceResourceId: 'contract-resource', requestId: '99999999-9999-4999-8999-999999999990' }, 'checkly-oncall.alert.close': { value: 'resolve', sourceResourceId: 'contract-resource', requestId: '99999999-9999-4999-8999-999999999991' } } },
+  { plugin: oncallIncident, connector: () => oncallFixtureConnectors().incident, actions: { 'checkly-oncall.incident.detail': {} } },
   { plugin: githubIssue, connector: () => githubIssueConnector(() => githubIssueFixture().client), actions: { 'issue.state.options': {}, 'issue.pulls': {}, 'issue.state.complete': { done: 'true', sourceResourceId: 'contract-resource', requestId: '99999999-9999-4999-8999-999999999997' }, 'issue.state.set': { value: 'not_planned', expectedState: 'open', sourceResourceId: 'contract-resource', requestId: '99999999-9999-4999-8999-999999999996' } } },
   { plugin: notionPage, connector: () => notionPageConnector(async () => notionFixture().client), actions: {} },
   { plugin: bookmark, connector: () => bookmarkConnector, actions: { reference: {} } },
@@ -101,6 +109,10 @@ const connectors = [
     'pr.updateBranch': { pullRequestId: 'PR_kwDOfixture42', expectedHeadOid: 'a'.repeat(40), sourceResourceId: 'contract-resource', requestId: '00000000-0000-4000-8000-000000000005' },
     'pr.state.options': {}, 'pr.state': { value: 'close', pullRequestId: 'PR_kwDOfixture42', expectedState: 'open', comment: 'Fixture closing comment', sourceResourceId: 'contract-resource', requestId: '00000000-0000-4000-8000-000000000004' } } },
 ] as const;
+function oncallFixtureConnectors() {
+  const fixture = oncallFixture();
+  return oncallConnectors({ client: async () => fixture.client, connections: () => [{ id: 'fixture-account', account: ACME, label: 'Acme' }], settings: () => ({}) });
+}
 for (const fixture of connectors) resourceConnectorContract(fixture.plugin, { valid: data[fixture.plugin.id], connector: fixture.connector, actions: fixture.actions });
 test('every shipped backend connector runs the shared fixture contract', () => {
   const registry = createResourcePluginRegistry(), host = createResourcePluginHost(registry, githubFixture().connections);

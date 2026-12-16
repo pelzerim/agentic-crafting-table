@@ -1,4 +1,4 @@
-import type { JsonObject, MountedResourceView, ResourceRecord, ResourceSnapshot, ResourceViewServices } from '../../types.ts';
+import type { ChoiceSource, JsonObject, MountedResourceView, ResourceRecord, ResourceSnapshot, ResourceViewServices } from '../../types.ts';
 import type { RolloutObservation, RolloutQueue, RolloutQueueRun } from '../../../../packages/provider-runtime/github-rollout.ts';
 import { loadResourceChoices, openResourceChoices } from '../../choices.ts';
 import { openAutoDeploySettings } from './auto-deploy-settings.ts';
@@ -168,7 +168,7 @@ export function mountRolloutTimeline(container: HTMLElement, resource: ResourceR
    * and the one the service said covers the stage the run has reached. */
   let attached: string | undefined, reveal = false, reuse: string | undefined;
   const report = (message: string) => { if (active && !disposed) { error.textContent = message; error.hidden = !message; } };
-  const validation = { load: 'options', apply: 'trigger', runtime: 'rollout.validation' }, approval = { load: 'rollout.approval.options', apply: 'rollout.approve', irreversible: true };
+  const validation = { load: 'options', apply: 'trigger', runtime: 'rollout.validation' }, approval: ChoiceSource = { load: 'rollout.approval.options', apply: 'rollout.approve', irreversible: true, dismissLabel: 'Don’t approve' };
   const approvalLabels = { menu: 'Approve deployment', loading: 'Checking approvals…', pending: 'Approving on GitHub…', confirm: 'Confirm approval' };
   let approvalWait: { reread(): void; stop(): void } | undefined;
   /** Validation requests answered by a chat validation already covering the stage show it; one that was sent clears that. */
@@ -197,7 +197,8 @@ export function mountRolloutTimeline(container: HTMLElement, resource: ResourceR
   const approveThenValidate = (trigger: HTMLButtonElement, request: JsonObject) => openResourceChoices(trigger, { runAction: async (action, input) => {
     if (action !== 'resource.action' || input?.actionId !== approval.apply) return services.runAction(action, input);
     let result: Awaited<ReturnType<ResourceViewServices['runAction']>> = undefined;
-    try { result = await services.runAction(action, input); }
+    const { answerAtOnce: _atOnce, ...waits } = input.input as JsonObject;
+    try { result = await services.runAction(action, { ...input, input: waits }); }
     catch (failure) {
       const tried = approvalUnconfirmed(failure) && active && !disposed ? approvalAttempt(input.input as JsonObject) : undefined;
       if (!tried) throw failure;

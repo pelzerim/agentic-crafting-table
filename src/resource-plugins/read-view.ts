@@ -18,6 +18,8 @@ export interface ProviderReadOptions {
   choices?: { load: string; apply: string };
   /** Long-form documents repeat their title in the body when the view is wide. */
   documentTitle?: boolean;
+  /** Fills the header's action slot after each read, e.g. with the provider actions the item's state offers. */
+  actions?(slot: HTMLElement, snapshot: ResourceSnapshot, reload: () => Promise<void>): void;
 }
 
 /** Shared provider reading surface with optional explicit workflow controls;
@@ -61,9 +63,10 @@ export function mountProviderRead(container: HTMLElement, services: ResourceView
     if (status) { status.textContent = data.status?.label ?? snapshot.label; status.dataset.tone = data.status?.tone ?? 'neutral'; status.setAttribute('aria-label', `Change status: ${status.textContent}`); status.hidden = false; }
     header.freshness({ observedAt: snapshot.observedAt, stale: snapshot.stale, error: snapshot.error, provider: options.provider });
     if (options.documentTitle && snapshot.title) { title.textContent = snapshot.title; title.hidden = false; }
+    options.actions?.(header.actions, snapshot, () => active && !disposed ? load() : Promise.resolve());
     render(snapshot);
-    banner.textContent = snapshot.stale ? staleNotice({ observedAt: snapshot.observedAt, error: snapshot.error, provider: options.provider }) : '';
-    banner.hidden = !snapshot.stale;
+    banner.textContent = snapshot.reverted?.message ?? (snapshot.stale ? staleNotice({ observedAt: snapshot.observedAt, error: snapshot.error, provider: options.provider }) : '');
+    banner.hidden = !banner.textContent;
     shown = true;
     void reloadLocal();
   }

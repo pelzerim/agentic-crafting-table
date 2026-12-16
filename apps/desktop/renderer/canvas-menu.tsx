@@ -1,7 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { MenuAction, MenuActionId } from '../../../packages/core/context-menu.ts';
 import { ItemIcon } from './icons.tsx';
-import { canonical } from '../../../packages/core/control.ts';
 import { ColorPicker } from './ui/color-picker.tsx';
 import { useRecentColors } from './recent-colors.ts';
 import { aimsAtSubmenu, MENU_AIM_DELAY_MS } from './menu-aim.ts';
@@ -15,16 +14,14 @@ const ICONS: Partial<Record<MenuActionId, string>> = {
   'context-show': 'message-square', 'context-hide': 'message-square', 'context-add': 'message-square', 'standup-report': 'file-text', tidy: 'grid',
 };
 /** Top-level rows lead with a 16px glyph; provider actions pick theirs from the action. */
-/** What a person sees and would send, apart from each choice's fresh request id. */
-const shape = (children: MenuAction[]) => canonical(children.map(action => action.mutation ? { ...action, mutation: { ...action.mutation, input: { ...action.mutation.input, requestId: undefined } } } : action));
 const icon = (action: MenuAction) => ICONS[action.id] ?? (action.id.startsWith('convert:') ? 'refresh' : action.id.includes('review') ? 'review' : action.id.includes('merge') ? 'git-merge' : action.remote ? 'remote' : undefined);
 
 export function CanvasMenu({ screen, avoid, actions, act, close, loadChoices, onHighlight, label = 'Context actions' }: {
   screen: { x: number; y: number }; actions: MenuAction[]; label?: string;
   /** An item's title row: the menu opens at the pointer but moves below or above it rather than covering it. */
   avoid?: { x: number; y: number; width: number; height: number };
-  act(action: MenuAction): void; close(): void; /** `refreshed` replaces the entries while the submenu is open, when a saved answer was shown first. */
-  loadChoices?(action: MenuAction, refreshed: (children: MenuAction[]) => void): Promise<MenuAction[]>;
+  act(action: MenuAction): void; close(): void;
+  loadChoices?(action: MenuAction): Promise<MenuAction[]>;
   /** Hovered/focused options may point at map items and connections. */
   onHighlight?(highlight: MenuAction['highlight']): void;
 }) {
@@ -38,7 +35,8 @@ export function CanvasMenu({ screen, avoid, actions, act, close, loadChoices, on
   const asks = irreversible && !(group?.choices?.pickConfirms && loaded?.children.some(child => child.id === 'plugin:choice-prompt'));
   const [confirming, setConfirming] = useState<MenuActionId>(), [confirmText, setConfirmText] = useState(''), [confirmPick, setConfirmPick] = useState<string>();
   const { recent, remember } = useRecentColors();
-  const children = group?.choices ? loaded?.id === group.id ? [...(irreversible ? [{ id: 'plugin:cancel' as const, label: group.choices.dismissLabel ?? 'Cancel' }] : []), ...loaded.children] : [{ id: 'plugin:loading' as const, label: group.choices.loadingLabel ?? 'Loading statuses…', disabled: true }] : group?.children;
+  const wayOut = group?.choices?.irreversible ? group.choices.dismissLabel : undefined;
+  const children = group?.choices ? loaded?.id === group.id ? [...(irreversible && wayOut ? [{ id: 'plugin:cancel' as const, label: wayOut }] : []), ...loaded.children] : [{ id: 'plugin:loading' as const, label: group.choices.loadingLabel ?? 'Loading statuses…', disabled: true }] : group?.children;
   /** A submenu entry with `inPlace` entries shows them in the submenu's place, behind Back; there is no third level. */
   const [inPlace, setInPlace] = useState<MenuActionId>();
   const placed = inPlace ? children?.find(entry => entry.id === inPlace) : undefined;
@@ -63,14 +61,8 @@ export function CanvasMenu({ screen, avoid, actions, act, close, loadChoices, on
   const confirmSubject = (action: MenuAction) => { const options = loaded?.children.filter(option => option.mutation) ?? [], prompt = loaded?.children.find(option => option.id === 'plugin:choice-prompt'); return options.length === 1 && prompt ? prompt.label : `${action.label}?`; };
   useEffect(() => {
     if (!group?.choices || !loadChoices) return;
-    let disposed = false, shown = ''; setLoaded(undefined);
-    // Changed entries end a confirmation in progress and focus the list again; unchanged ones are swapped in place.
-    const refreshed = (children: MenuAction[]) => {
-      if (disposed) return;
-      if (shape(children) !== shown) { focusChild.current = Boolean(child.current?.contains(document.activeElement)); setConfirming(undefined); }
-      shown = shape(children); setLoaded({ id: group.id, children });
-    };
-    void loadChoices(group, refreshed).then(children => { if (!disposed) { shown = shape(children); setLoaded({ id: group.id, children }); } })
+    let disposed = false; setLoaded(undefined);
+    void loadChoices(group).then(children => { if (!disposed) setLoaded({ id: group.id, children }); })
       .catch(error => { if (!disposed) setLoaded({ id: group.id, children: [{ id: 'plugin:error', label: error.message ?? String(error), disabled: true }] }); });
     return () => { disposed = true; };
   }, [submenu]);
@@ -157,10 +149,10 @@ export function CanvasMenu({ screen, avoid, actions, act, close, loadChoices, on
     {action.row ? row(action, action.row, nested) : nested && confirming === action.id ? <div className="canvas-menu-confirm" role="group" aria-label={action.label}>
       <p><b>{action.confirm?.prompt ?? confirmSubject(action)}</b>{action.confirm ? action.confirm.note ? ` ${action.confirm.note}` : '' : ' This can’t be undone from here.'}</p>
       {action.confirm?.text && <label className="resource-choice-text">{action.confirm.text.label}
-        <textarea data-confirm-text rows={3} maxLength={action.confirm.text.maxLength} placeholder={action.confirm.text.placeholder} value={confirmText} onChange={event => setConfirmText(event.target.value)} /></label>}
+        <textarea data-confirm-text rows={3} required={action.confirm.text.required} maxLength={action.confirm.text.maxLength} placeholder={action.confirm.text.placeholder} value={confirmText} onChange={event => setConfirmText(event.target.value)} /></label>}
       {action.confirm?.pick && pickOf(action.confirm.pick)}
-      <button role="menuitem" tabIndex={-1} data-confirm-back onClick={() => { setConfirming(undefined); requestAnimationFrame(() => child.current?.querySelector<HTMLButtonElement>(`[data-action="${CSS.escape(action.id)}"]`)?.focus()); }}>Back</button>
-      <button role="menuitem" tabIndex={-1} className="canvas-menu-go" onClick={() => {
+      <button role="menuitem" tabIndex={-1} data-confirm-back onClick={() => { setConfirming(undefined); requestAnimationFrame(() => child.current?.querySelector<HTMLButtonElement>(`[data-action="${CSS.escape(action.id)}"]`)?.focus()); }}>{action.confirm?.back ?? 'Back'}</button>
+      <button role="menuitem" tabIndex={-1} className="canvas-menu-go" disabled={Boolean(action.confirm?.text?.required && !confirmText.trim())} onClick={() => {
         const field = action.confirm?.text?.field, pick = action.confirm?.pick;
         const extra = { ...(field && confirmText.trim() ? { [field]: confirmText } : {}), ...(pick && confirmPick ? { [pick.field]: confirmPick } : {}) };
         act(Object.keys(extra).length && action.mutation ? { ...action, mutation: { ...action.mutation, input: { ...action.mutation.input, ...extra } } } : action);

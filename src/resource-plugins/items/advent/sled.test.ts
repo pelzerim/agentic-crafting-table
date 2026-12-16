@@ -66,11 +66,24 @@ test('while driving, the arrows and W A S D steer and Escape parks, only with fo
   assert.equal(key('KeyK', { metaKey: true }), undefined, '⌘K reaches the app');
   assert.equal(key('KeyW', { ctrlKey: true }), undefined);
   assert.equal(key('KeyW', { altKey: true }), undefined);
-  assert.equal(key('KeyQ'), undefined);
+  assert.equal(key('KeyF'), undefined);
   assert.equal(key('Enter'), undefined);
   const typing = { key: 'd', code: 'KeyD', metaKey: false, ctrlKey: false, altKey: false };
   assert.equal(sledKey(typing, true), undefined, 'a key typed in a text field, menu, dialog or terminal is left to it');
   assert.equal(sledKey({ ...typing, key: 'Escape', code: 'Escape' }, true), undefined);
+});
+
+test('while driving, the sled withholds Q and E from the map, so they do not zoom, under the same conditions as its steering keys', () => {
+  const key = (code: string, extra: Partial<Parameters<typeof sledKey>[0]> = {}, offMap = false) => sledKey({ key: code.slice(3).toLowerCase(), code, metaKey: false, ctrlKey: false, altKey: false, ...extra }, offMap);
+  assert.equal(key('KeyQ'), 'withhold');
+  assert.equal(key('KeyE'), 'withhold');
+  assert.equal(key('KeyQ', { key: 'Q' }), 'withhold', 'also with Shift');
+  for (const modifier of ['metaKey', 'ctrlKey', 'altKey'] as const) {
+    assert.equal(key('KeyQ', { [modifier]: true }), undefined, `${modifier}: ⌘Q and ⌘E keep their meaning`);
+    assert.equal(key('KeyE', { [modifier]: true }), undefined, modifier);
+  }
+  assert.equal(key('KeyQ', {}, true), undefined, 'a Q typed in a text field is left to it');
+  assert.equal(key('KeyE', {}, true), undefined);
 });
 
 test('focus on a text field, menu, dialog, list or terminal is off the map', () => {

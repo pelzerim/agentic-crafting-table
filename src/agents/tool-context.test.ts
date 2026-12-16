@@ -19,8 +19,8 @@ test('the guide without package snippets stays within 3,560 characters, with roo
 });
 
 test('the guide that tells agents when to raise Needs me carries its own version, so resumed sessions receive it', () => {
-  assert.equal(AGENT_TOOL_CONTEXT_VERSION, '2026-12-07.5');
-  assert.ok(buildAgentToolContext(binding, []).prompt.startsWith('Agentic Crafting Table · workspace guide v2026-12-07.5\n'));
+  assert.equal(AGENT_TOOL_CONTEXT_VERSION, '2026-12-16.1');
+  assert.ok(buildAgentToolContext(binding, []).prompt.startsWith('Agentic Crafting Table · workspace guide v2026-12-16.1\n'));
   assert.match(AGENT_TOOL_GUIDE, /needs_me_raise, if you have it,/, 'agents without the tool (box setup, older clients) are not sent looking for it');
   assert.match(AGENT_TOOL_GUIDE, /background_wait, if you have it/);
 });
@@ -45,7 +45,7 @@ test('the compact guide keeps every behavioural rule', () => {
     'revisioned writes': [/workspace_apply/, /expectedRevision/, /conflict/i, /item\.update replaces data/],
     'revision only for changes': [/workspace_apply\(\{command\}\)/, /expectedRevision only to change, move or remove/, /chain the returned one/],
     'dedupe': [/provider identity/, /canonical URL/],
-    'PR registration': [/real PR/, /immediately register its URL/, /item\.add/, /links:\[\{agent:true,kind:"reference"\}\]/, /your session/],
+    'PR registration': [/real PR/, /immediately register its URL/, /item\.add data:\{url\}/, /links:\[\{agent:true,kind:"reference"\}\]/, /your session/],
     'later links': [/link\.save/],
     'published artifacts': [/artifact you publish is put on the map beside you automatically/, /never add it\./],
     'link kinds': [/reference/, /\bcontext\b/, /blocks/],

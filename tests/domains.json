@@ -121,15 +121,15 @@
     },
     "integrations": {
       "paths": [
-        "src/resource-plugins/items/{linear,slack,notion,web-link,video,bookmark}*/**",
+        "src/resource-plugins/items/{linear,slack,notion,web-link,video,bookmark}*/**", "src/resource-plugins/items/checkly-oncall/**",
         "src/resource-plugins/{notion-*,slack-*,web-link*,web-page*,url-attachment*}",
-        "packages/provider-runtime/{linear*,slack*,notion*,connections*}",
-        "packages/workspace-service/{linear*,slack*,notion*,video-*,connection*,provider-*}",
+        "packages/provider-runtime/{linear*,slack*,notion*,connections*,checkly-oncall*}",
+        "packages/workspace-service/{linear*,slack*,notion*,video-*,connection*,provider-*,card-fill*}",
         "packages/core/provider-resolution*",
         "apps/desktop/{video-file*,embedded-sites*,browser-url*}",
         "apps/desktop/renderer/{provider-settings*,connection-*,secrets-settings*}"
       ],
-      "e2e": ["linear", "slack", "notion", "web-links", "video-*", "provider-connections", "connection-status"]
+      "e2e": ["linear", "slack", "notion", "web-links", "video-*", "provider-connections", "connection-status", "checkly-oncall"]
     },
     "shell": {
       "paths": [
@@ -159,7 +159,7 @@
         "src/resource-plugins/*.ts",
         "!src/resource-plugins/{builtins.ts,claude-artifact*,comment-indicator*,notion-*,slack-*,web-link*,web-page*,url-attachment*,note.*,todo.*}",
         "examples/**",
-        "packages/workspace-service/{plugin-*,resources*}",
+        "packages/workspace-service/{plugin-*,resources*,best-effort*}",
         "apps/desktop/renderer/{plugin-*,installed-plugins*}"
       ],
       "e2e": ["plugins", "example-plugin", "plugin-compatibility"]

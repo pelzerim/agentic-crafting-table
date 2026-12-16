@@ -140,6 +140,8 @@
 /* long help */
 .settings-editor .settings-steps{margin:6px 0 0;padding:0 0 0 18px;font-size:var(--act-fs-ui);line-height:1.5;color:var(--act-ink-soft)}
 .settings-editor .settings-steps li{margin:4px 0}
+.settings-editor .settings-step-link{color:var(--act-link-text)}
+.settings-editor .settings-step-link:hover{color:var(--act-link-text-hover)}
 .settings-editor .settings-code{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:6px 0;padding:6px 6px 6px 10px;background:var(--act-bg);clip-path:var(--pixel-control-shape)}
 .settings-editor .settings-code code{font:var(--act-fs-meta) var(--act-font-mono);color:var(--act-settings-code);overflow-wrap:anywhere;user-select:text}
 .settings-editor .settings-content .settings-code button{flex:none}

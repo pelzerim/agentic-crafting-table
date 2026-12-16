@@ -1,4 +1,4 @@
-import { isArchived, isDrawn } from './archive.ts';
+import { isArchived, isDrawn, isHidden } from './archive.ts';
 import { attentionCounts, attentionDetails, attentionItems, attentionTier, memberAttentionCounts, nodeAttentionReasons, nodeWaitingAttention } from './attention.ts';
 import type { AttentionCounting, AttentionCounts, AttentionOutcome, AttentionTier } from './attention.ts';
 import { intersects } from './label-placement.ts';
@@ -79,7 +79,7 @@ export function projectDashboard(projectId: string, nodes: readonly DashboardNod
     entry.members.push(node); target.set(key, entry);
   };
   for (const node of nodes) {
-    if (node.projectId !== projectId || !node.resourceId || isArchived(node, nodes)) continue;
+    if (node.projectId !== projectId || !node.resourceId || isArchived(node, nodes) || isHidden(node)) continue;
     if (node.activityAt && (!board.lastActivityAt || node.activityAt > board.lastActivityAt)) board.lastActivityAt = node.activityAt;
     const identity = node.resourceId;
     if (identities.has(identity)) continue;

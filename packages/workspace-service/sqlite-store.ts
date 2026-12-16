@@ -353,10 +353,6 @@ export class SqliteStore implements WorkspaceStore, ValidatorStore {
     this.db.prepare('INSERT INTO resource_cache(resource_id, cache_key, fingerprint, body, error, retry_at, checked_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(resource_id, cache_key) DO UPDATE SET fingerprint=excluded.fingerprint, body=excluded.body, error=excluded.error, retry_at=excluded.retry_at, checked_at=excluded.checked_at').run(resourceId, key, fingerprint, body, error ?? null, retryAt ?? null, checkedAt);
   }
 
-  forgetResourceCache(resourceId: string, slotPrefix: string) {
-    this.db.prepare('DELETE FROM resource_cache WHERE resource_id = ? AND substr(cache_key, 1, length(?)) = ?').run(resourceId, slotPrefix, slotPrefix);
-  }
-
   validator(provider: string, account: string, path: string): CachedResponse | undefined {
     const row = this.db.prepare('SELECT etag, last_modified, link, body FROM provider_validators WHERE provider = ? AND account = ? AND path = ?').get(provider, account, path);
     return row ? { ...(row.etag === null ? {} : { etag: String(row.etag) }), ...(row.last_modified === null ? {} : { lastModified: String(row.last_modified) }), ...(row.link === null ? {} : { link: String(row.link) }), body: decode(row.body) } : undefined;

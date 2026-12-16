@@ -1,5 +1,5 @@
 import { isHexColor } from '../graph/colors.ts';
-import type { JsonObject, ResourceFields, ResourcePluginDefinition } from './types.ts';
+import type { JsonObject, ResourceField, ResourceFields, ResourcePluginDefinition } from './types.ts';
 
 /** Copy defaults once when creating a draft/launch; never overwrite explicit input. */
 export function fieldDefaults(fields: ResourceFields = {}, project?: { workingDirectory?: string }, input: JsonObject = {}): JsonObject {
@@ -21,24 +21,46 @@ export function validateCreationFields(fields: ResourceFields, data: JsonObject)
 
 /** A small declarative form vocabulary, not an arbitrary schema execution engine. */
 export function validateFields(fields: ResourceFields, data: JsonObject): boolean {
-  return Object.entries(fields).every(([key, field]) => {
-    const value = Object.hasOwn(data, key) ? data[key] : undefined;
-    if (value === undefined) return !field.required;
-    if (field.kind === 'boolean') return typeof value === 'boolean';
-    if (field.kind === 'multiselect') return Array.isArray(value) && new Set(value).size === value.length
-      && value.every(entry => typeof entry === 'string' && field.options?.includes(entry));
-    if (field.kind === 'number') return typeof value === 'number' && Number.isFinite(value)
-      && (!field.integer || Number.isSafeInteger(value))
-      && (field.min === undefined || value >= field.min) && (field.max === undefined || value <= field.max);
-    if (typeof value !== 'string' || (field.required && !value.trim())) return false;
-    if (field.kind === 'select' && !field.optionsSource && !field.options?.includes(value) && !(field.customColor && isHexColor(value))) return false;
-    if (field.pattern && !new RegExp(field.pattern).test(value)) return false;
-    if (field.kind === 'url' && value) {
-      try { if (!['https:', 'http:'].includes(new URL(value).protocol)) return false; }
-      catch { return false; }
-    }
-    return true;
-  });
+  return Object.entries(fields).every(([key, field]) => fieldAccepts(field, Object.hasOwn(data, key) ? data[key] : undefined));
+}
+
+function fieldAccepts(field: ResourceField, value: JsonObject[string] | undefined): boolean {
+  if (value === undefined) return !field.required;
+  if (field.kind === 'boolean') return typeof value === 'boolean';
+  if (field.kind === 'multiselect') return Array.isArray(value) && new Set(value).size === value.length
+    && value.every(entry => typeof entry === 'string' && field.options?.includes(entry));
+  if (field.kind === 'number') return typeof value === 'number' && Number.isFinite(value)
+    && (!field.integer || Number.isSafeInteger(value))
+    && (field.min === undefined || value >= field.min) && (field.max === undefined || value <= field.max);
+  if (typeof value !== 'string' || (field.required && !value.trim())) return false;
+  if (field.kind === 'select' && !field.optionsSource && !field.options?.includes(value) && !(field.customColor && isHexColor(value))) return false;
+  if (field.pattern && !new RegExp(field.pattern).test(value)) return false;
+  if (field.kind === 'url' && value) {
+    try { if (!['https:', 'http:'].includes(new URL(value).protocol)) return false; }
+    catch { return false; }
+  }
+  return true;
+}
+
+const fieldType = (field: ResourceField) => field.kind === 'number' ? field.integer ? 'integer' : 'number' : field.kind === 'boolean' ? 'true or false' : field.kind === 'url' ? 'http(s) URL' : field.kind === 'multiselect' ? 'list' : 'text';
+function fieldRule(field: ResourceField): string {
+  if (field.kind === 'number') return [field.integer ? 'an integer' : 'a number', ...(field.min !== undefined ? [`of at least ${field.min}`] : []), ...(field.max !== undefined ? [`of at most ${field.max}`] : [])].join(' ');
+  if (field.kind === 'boolean') return 'true or false';
+  if (field.kind === 'url') return 'an http(s) URL';
+  if (field.options?.length && !field.optionsSource) return `${field.kind === 'multiselect' ? 'a list of' : 'one of'} ${field.options.join(', ')}`;
+  return `text${field.required ? ' that is not empty' : ''}${field.pattern ? ` matching ${field.pattern}` : ''}`;
+}
+/** Why data does not fit an item type: what is wrong with its URL, or each field that is missing, unknown or wrong; then the shape the type takes. */
+export function dataProblem(plugin: Pick<ResourcePluginDefinition, 'id' | 'fields' | 'providerData' | 'settingsData' | 'authorship' | 'creation'>, data: JsonObject, urlProblem?: string): string {
+  const fields = plugin.fields ?? {}, entries = Object.entries(fields), byUrl = plugin.creation?.mode === 'url', list = (keys: string[]) => `${keys.slice(0, 10).map(key => `"${key.slice(0, 60)}"`).join(', ')}${keys.length > 10 ? ` and ${keys.length - 10} more` : ''}`;
+  const known = new Set([...Object.keys(fields), ...(plugin.providerData ?? []), ...(plugin.settingsData ?? []), ...(plugin.authorship ? [plugin.authorship.field] : []), ...(byUrl ? ['url'] : [])]);
+  const missing = entries.filter(([key, field]) => field.required && data[key] === undefined).map(([key]) => key), unknown = Object.keys(data).filter(key => !known.has(key));
+  const problems = [...(urlProblem ? [urlProblem] : missing.length ? [`missing ${list(missing)}`] : []),
+    ...entries.filter(([key, field]) => data[key] !== undefined && !fieldAccepts(field, data[key])).map(([key, field]) => `"${key}" must be ${fieldRule(field)}`),
+    ...(unknown.length ? [`unknown field${unknown.length > 1 ? 's' : ''} ${list(unknown)}`] : [])];
+  const required = entries.filter(([, field]) => field.required).map(([key, field]) => `${key} (${fieldType(field)}, required)`), optional = entries.filter(([, field]) => !field.required).map(([key]) => key);
+  const shape = [...required, ...(optional.length ? [`optional ${optional.join(', ')}`] : []), ...(byUrl ? [`or { url } such as ${plugin.creation!.urlPlaceholder ?? 'https://…'}`] : [])].join(', ');
+  return `${plugin.id} data is invalid: ${problems.join('; ') || 'its values do not fit together'}.${shape ? ` Expected ${shape}.` : ''}${byUrl ? ' workspace_plugins with the URL as input returns the data.' : ''}`;
 }
 
 /** JSON Schema is data, so neither UI nor MCP needs provider branches. */

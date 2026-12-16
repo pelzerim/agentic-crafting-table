@@ -3,7 +3,7 @@
 Releases are Git tags (`vX.Y.Z`); `npm run update` moves a checkout to the newest one. Entries contributed by others name
 their pull request and author.
 
-## Unreleased
+## 0.33.0 — 2026-12-16
 
 ### Updates
 - **Backup before an update**: Update and restart in Settings → General → About now saves and verifies a backup of the table and its session recordings before it updates, and keeps the newest three. **Backup folder before an update** under it shows where they go (beside the app data folder by default) and lets you choose another folder. If the backup fails, nothing is updated and About says why. (#54, @pmallol)
@@ -11,6 +11,42 @@ their pull request and author.
 
 ### Agents
 - **OpenCode 2**: sessions start through its interactive `mini` command, with the selected model, opening prompt and table tools. (#57, @timohuovinen)
+- **Agents add an item by its URL**: `item.add` with `data: {url}` now works for every type that is created from a URL, such as a pull request, an issue or a web link, as the agents' guide says, and the title may be left out. Data that does not fit is refused with the wrong fields by name and the expected shape.
+
+### Map
+- **W, A, S and D move the map**: hold a key for a smooth glide, two for a diagonal, Shift for speed. The keys are matched by position, so they sit in the same place on other keyboard layouts, and they leave text fields, terminals, open items and ⌘ shortcuts alone. Controls (`?`) lists them.
+- **W, A, S and D move the map in even steps**: the map now moves once per display frame and by whole device pixels, no longer also on every key repeat.
+- **Q and E zoom the map**: hold Q to zoom in and E to zoom out, smoothly around the middle of the view; Shift zooms faster. They work beside W, A, S and D, so you can move and zoom at once, and follow the same rules: matched by position, left alone in text fields, terminals and open items, and ⌘Q and ⌘E keep their meaning. Controls (`?`) lists them.
+- **Group names count only what you see**: an agent kept off the map, such as a rollout's validation agent, no longer belongs to a group on the map, and counts neither in the group's name nor on a project's dashboard nor in the Undermap. A group with such an agent may change its name or colour once.
+
+### Checkly On-call
+- **Your shift, alerts and incidents on the map**: connect your account with a user API key in Settings → Connections (“How to connect” links the page where you create the key and shows the command that stores it in the system keychain), then add its item from the add menu. It shows until when you are on call and lists the open alerts and incidents, who is on call now and your next shifts. Open incidents, and alerts that are open while you are on call, get their own cards beside it; one you delete does not come back, and a resolved one stays, done, until you remove it. A firing alert that pages you is in Needs me. Each item opens its own page on the web from its right-click menu and its open view: the account's alerts, that alert or that incident. Settings → Items → Checkly On-call chooses what gets a card. The app reads once a minute while it is open; it does not replace the phone that pages you.
+- **Acknowledge, snooze, escalate and resolve** an alert from its open view. Only you can: agents are refused. Escalating and resolving ask first.
+- **An agent investigates each alert that pages you** (on by default, **Investigate alerts that page me** turns it off): a hidden Claude or Codex agent looks for the cause, judges from 30 days of history whether the alert is flaky or its settings no longer fit, and may open a draft pull request in a GitHub repository of its working directory (**May open draft pull requests**). Its findings are at the top of the alert, with the evidence, the fix and the settings it would change. At most two run at a time per account, and each ends after 45 minutes of work. If one waits for your input, the alert says so in Needs me. It follows the `alert-investigation` skill that comes with the app, or the skill of that name in your working directory, and is pointed to the other skills there.
+- **Many alerts at once are one entry and one investigation**: alerts of the same open incident, or five or more that start asking within five minutes, share one entry in Needs me, on the Checkly On-call item, such as “13 alerts firing · P1”. It rings when they come together, when an alert of a higher priority joins, and when one fires again after none was asking. One agent investigates them together, looks for the cause that explains most of them and names those it does not explain; an alert that joins after it started is listed as not looked at. An investigation that already ran when the others came in runs on.
+- **Clearer cards and open views**: a live card has its icon and its state in colour. The open views show your shift and the open counts on top, lists whose whole row opens the alert or incident, people with their initials, a marked timeline, and two columns when there is room.
+- Not yet tried with a live account: everything above was tested against sample answers only.
+
+### Menus
+- **Pull request menus open at once, without asking GitHub**: Merge, Change state and Show/Ship are built from the pull request's last read, which now carries what they need, and the choice is sent to GitHub as it is; GitHub decides. The menus no longer read GitHub again in the background, and a background read makes no more requests than before. Only a pull request read by an older version reads its options once.
+- **Approve and Cancel rollout open at once**: both are built from the rollout's last read, and the approval or cancellation is sent for the run you saw without reading the rollout first; GitHub refuses a gate that no longer waits or a run that already finished. If the run was re-run on GitHub since the last read, the choice goes to its newest attempt. The rollout shows “Approved · confirming” or “Cancelled · confirming” at once and goes back, with GitHub's reason, when GitHub refuses.
+- **Change state of a GitHub issue opens at once**: it is built from the issue's last read, and the state you pick is sent without reading the issue first and shows at once as confirming. A state set on GitHub since the last read is replaced.
+- **Change status of a Linear ticket opens at once**: the ticket's read now brings its team's statuses in the same request, so the menu needs no read, and the status you pick is sent without reading the ticket first and shows at once as confirming. A status set in Linear since the last read is replaced.
+- **Checkly On-call alert menus open at once**: Acknowledge, Snooze, Escalate and Resolve are built from the alert's last read, which keeps the escalation counters when it brings them; only a read without them asks once, when Escalate is offered. The choice is the first request.
+- **The way out of a provider menu says what stays**: Merge reads **Don’t merge**, Approve **Don’t approve**, Cancel rollout **Keep running**, closing a pull request and resolving an alert **Keep open**, escalating an alert **Don’t page**. Provider menus no longer end with a bare “Cancel”, which read like an action; Escape still closes them.
+- **Declare an incident from the Checkly On-call item**: right-click it, or use its open view's header, pick Critical, Major, Medium or Minor, and name it; **Declare incident** stays unavailable until it has a name. It is sent once and never again: if it is not confirmed, the app asks you to look at the incidents before declaring it again. Only you can: agents are refused. The key needs the response-incidents:create permission, which How to connect now names. Not yet tried with a live account.
+
+### Open views
+- **Titles stay beside their icon**: the title of an open item that is in Needs me, such as a rollout waiting for approval, no longer slides to the middle of the header, and header actions that fit stay visible instead of going into the menu.
+
+### Rollouts
+- **Auto deploy no longer halts on an approval GitHub accepted**: when reading the rollout right after an approval failed, auto deploy stopped with “The approval could not be confirmed”. An approval, cancellation, merge, branch update, state change, retitle, reply or issue state change that GitHub confirmed is now done even if that read fails, and the item reads again on its next poll. Before halting on an approval whose outcome really is unknown, auto deploy reads the rollout once more and carries on when the gate no longer waits and the run has not failed or been cancelled.
+- **A Codex validation of a larger rollout starts**: its request was longer than the opening prompt the app allowed Codex. The opening prompt is now held to what the platform takes (200,000 characters on macOS, 131,071 bytes on Linux and on a box, a 32,767-character command line on Windows), and a longer one ends the validation with a reason that names the limit. On Windows a larger validation still does not fit.
+- **A hidden validation agent that waits for you says so**: while a validation agent the table started waits for your input, such as a permission or a Codex approval, its rollout shows in Needs me with “Validation agent waiting for your input”. Your own Codex approval and sandbox settings apply to a validation agent on Codex.
+- **Auto validate keeps to the rollout's own agent**: while the chosen validation agent cannot start, the rollout's idle hidden validation agent is asked first, whatever it runs on, before an agent you connected.
+
+### Fixes
+- **A timer that stood still**: in one of the app's small extras the timer did not move after Start. It runs again.
 
 ## 0.32.0 — 2026-12-10
 

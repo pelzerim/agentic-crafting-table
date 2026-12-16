@@ -20,8 +20,8 @@ export const providerConnectionsSchema = z.array(providerConnectionSchema).max(2
   });
 });
 export type ProviderConnection = z.infer<typeof providerConnectionSchema>;
-/** One setup instruction; `command` is shown as copyable Terminal input. */
-export interface ProviderSetupStep { text: string; command?: string }
+/** One setup instruction; `command` is shown as copyable Terminal input, and the words `link.text` of `text` open `link.url` in the browser. */
+export interface ProviderSetupStep { text: string; command?: string; link?: { text: string; url: string } }
 /** `setupHint` remains the plain-text contract; optional `setupSteps` lets Settings render numbered steps. */
 export interface ProviderDescription { id: string; name: string; setupHint: string; setupSteps?: ProviderSetupStep[]; manualAccount?: { label: string; placeholder: string; pattern: string } }
 export interface ProviderAccount { id: string; label: string; available: boolean; active: boolean; credentialSource: string }

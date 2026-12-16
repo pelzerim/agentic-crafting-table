@@ -232,6 +232,63 @@
   background: var(--act-info-bg);
 }
 
+/* LOOK-01: a provider's status tint on the face, also on the far zoom's icon tile. A Needs me frame keeps its own edge. */
+.map-card[data-fill=info] {
+  background: var(--act-info-bg);
+}
+
+.map-card[data-fill=error] {
+  background: var(--act-error-bg);
+}
+
+.map-card[data-fill=info]:not([data-tier]) {
+  --card-edge: var(--act-info-line);
+}
+
+.map-card[data-fill=error]:not([data-tier]) {
+  --card-edge: var(--act-error-line);
+}
+
+/* Its glyph and the state leading its line take the status ink, on the map and in the open view. */
+.map-card:is([data-fill=info], [data-band=info]) .item-glyph {
+  color: var(--act-info);
+}
+
+.map-card:is([data-fill=error], [data-band=error]) .item-glyph {
+  color: var(--act-tone-red);
+}
+
+.card-summary .card-state {
+  font-weight: 600;
+  color: var(--act-ink-soft);
+}
+
+.map-card[data-fill=error] .card-summary .card-state {
+  color: var(--act-tone-red);
+}
+
+/* The open view of a tinted card keeps the plain face under a band of its status. */
+.map-card.expanded[data-band]::before {
+  content: "";
+  position: absolute;
+  inset: 1px 10px auto;
+  height: 2px;
+  background: var(--act-info-line);
+  pointer-events: none;
+}
+
+.map-card.expanded[data-band=error]::before {
+  background: var(--act-error-line);
+}
+
+.map-card.expanded[data-band] .view-header-status > .view-chip:is([data-tone=blue], [data-tone=red]):not([data-pending]) {
+  border-color: var(--act-info-line);
+}
+
+.map-card.expanded[data-band] .view-header-status > .view-chip[data-tone=red]:not([data-pending]) {
+  border-color: var(--act-error-line);
+}
+
 .map-card.tone-indigo,
 .picker-center[data-preview=true].tone-indigo {
   --tone: var(--act-card-indigo);

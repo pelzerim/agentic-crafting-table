@@ -76,7 +76,7 @@ test('Linear URL-only creation shows a compact titled ticket, safe description, 
   } finally { await exitWithoutShutdown(app); await service.close(); await rm(directory, { recursive: true, force: true }); }
 });
 
-test('Linear workflow menus show custom states and explicitly sync map/detail with stale and permission errors', async () => {
+test('Linear workflow menus show custom states, sync map and detail, report a permission error and replace a remote edit', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'craft-linear-workflow-')), providers = linearProviders();
   providers.states[2].name = 'Ready for QA';
   const service = await startWorkspaceService(directory, undefined, undefined, providers);
@@ -125,18 +125,15 @@ test('Linear workflow menus show custom states and explicitly sync map/detail wi
     await status.click(); await expect(menu.getByRole('menuitemradio', { name: 'Ready for QA', exact: true })).toBeDisabled();
     await expect(frame).toHaveScreenshot('linear-status-detail-menu.png', { mask: [frame.locator('.view-freshness'), frame.locator('.view-meta')] });
     await page.keyboard.press('Escape'); await expect(menu).toHaveCount(0); await expect(status).toBeFocused(); expect(providers.writes).toHaveLength(1);
-    await status.click(); await expect(menu.getByRole('menuitemradio', { name: 'Done', exact: true })).toBeVisible();
-    // A remote edit while the menu is open must not be overwritten with a stale choice.
-    providers.data.issue.updatedAt = '2026-09-28T12:00:00.000Z';
-    await menu.getByRole('menuitemradio', { name: 'Done', exact: true }).click();
-    await expect(detail.getByRole('status')).toContainText('The issue changed in Linear'); expect(providers.writes).toHaveLength(1);
-    await expect(status).toBeEnabled();
     const write = providers.transport.updateState!;
     providers.transport.updateState = async () => { throw new Error('Linear credentials lack permission to update this issue.'); };
     await status.click(); await menu.getByRole('menuitemradio', { name: 'Done', exact: true }).click();
     await expect(detail.getByRole('status')).toContainText('lack permission'); expect(providers.writes).toHaveLength(1);
     await expect(status).toBeEnabled(); providers.transport.updateState = write;
-    await status.click(); await menu.getByRole('menuitemradio', { name: 'Done', exact: true }).click();
+    // A remote edit since the last read is replaced by the person's pick.
+    await status.click(); await expect(menu.getByRole('menuitemradio', { name: 'Done', exact: true })).toBeVisible();
+    providers.data.issue.updatedAt = '2026-09-28T12:00:00.000Z';
+    await menu.getByRole('menuitemradio', { name: 'Done', exact: true }).click();
     await expect(frame.getByRole('button', { name: 'Change status: Done', exact: true })).toHaveAttribute('data-tone', 'green');
     expect(providers.writes).toHaveLength(2);
     await page.getByRole('button', { name: 'Back to project' }).click();

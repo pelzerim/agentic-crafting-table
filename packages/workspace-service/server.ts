@@ -284,7 +284,7 @@ export async function startWorkspaceService(directory: string, registry?: Resour
     ...(reviews ? { reviews: { start: (prNodeId, provider, input) => reviews.start(prNodeId, provider, input, work => lifecycle.execute(work)) } } : {}) });
   const reportAdoption = new WorkflowReportAdoption({ storage: store.pluginStorage('github.review-run'), control, changed: broadcast, allowed: () => !closing && lifecycle.allowsBackgroundWork,
     enabled: () => adoptsWorkflowReports(control.registry.pluginSettings(store.readSettings().value.plugins)['github.review-run']),
-    resources: { cached: nodeId => resources.cached(nodeId), checkedAt: resourceId => store.resourceCacheCheckedAt(resourceId, 'snapshot') },
+    resources: { lastProviderRead: nodeId => resources.lastProviderRead(nodeId), checkedAt: resourceId => store.resourceCacheCheckedAt(resourceId, 'snapshot') },
     reviews: { reports: (nodeId, comments) => workflows.reports(nodeId, comments), adopt: (nodeId, report, signal) => lifecycle.execute(() => workflows.adopt(nodeId, report, signal)) } });
   const lifecycle = new WorkspaceLifecycle(store, control, {
     // Only this computer's sessions are closed with the app; a box session and its goal run on without it.
@@ -553,6 +553,9 @@ export async function startWorkspaceService(directory: string, registry?: Resour
             if (handled && windowOnlyCall(handled.options, request.arguments) && request.caller !== 'window') throw new Error(`${request.action} is only for the window: the person uses it in the app.`);
             if (handled?.options.requiresNode !== false && !node) throw new Error('Node not found');
             if (!handled) throw new Error('This runtime action is not connected');
+            // Only the window opens a menu from the saved read or takes a write's expected result as its answer.
+            const input = request.action === 'resource.action' && request.caller !== 'window' && request.arguments.input && typeof request.arguments.input === 'object' && !Array.isArray(request.arguments.input) ? request.arguments.input : undefined;
+            if (input) { const { cached: _cached, answerAtOnce: _atOnce, ...rest } = input; request.arguments = { ...request.arguments, input: rest }; }
             result = await handled.handler({ nodeId: request.nodeId, node, resource, arguments: request.arguments, signal: AbortSignal.timeout(10_000), execute: work => lifecycle.execute(work) });
             break;
           }

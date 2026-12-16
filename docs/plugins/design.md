@@ -85,7 +85,7 @@ What this means for a plugin:
   the comment glyph). It is never cut mid-word: "Approv…" is worse than an icon. Write labels
   that survive this: the glyph carries the meaning, the label adds detail.
 - At most four indicators, in priority order (most important first). Pick `icon` from `check`,
-  `message-square`, `git-pull-request`, `git-merge`, `x`, `clock`, `alert-triangle`.
+  `message-square`, `git-pull-request`, `git-merge`, `x`, `clock`, `alert-triangle`, `search`.
 - Indicator tones: `green` good outcome, `red` failure, `amber` only for something waiting on the
   person, `blue` running or informational, `violet` merged/finished in provider terms,
   `neutral` everything else.

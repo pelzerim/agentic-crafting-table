@@ -22,6 +22,7 @@ import { claudePermissionSettings, stricterPermissionMode } from '../core/claude
 import { BOX_DIRECTORY, BOX_HOME, isBoxFolder } from '../remote-boxes/install.ts';
 import { BOX_SUPERVISOR_DIRECTORY } from '../remote-boxes/link.ts';
 import { launchFolder } from './agent-hook-event.ts';
+import { openingPromptRefusal } from './protocol.ts';
 import { SETUP_AGENT_VARIABLES } from '../remote-boxes/setup-agent-environment.ts';
 import { agentSession } from '../../src/resource-plugins/items/agent-session/definition.ts';
 
@@ -166,7 +167,12 @@ export function prepareClaude(input: ClaudePreparation): PreparedSession {
     '--permission-mode', unprompted ? 'bypassPermissions' : permission.mode, ...verbose, ...settingsArgs, ...(remoteControl ? [sessionName ? `--remote-control=${sessionName}` : '--remote-control'] : []), ...(agentType ? ['--agent', agentType] : [])];
   // The same conversation, bindings and options, without an opening prompt: how a goal starts this process again.
   const continueArgs = ['--resume', ...args.slice(1)];
-  if (!resumed && !input.native && !input.blank) args.push('--', input.skill?.prompt ?? input.hosted?.prompt ?? launchContext.initialPrompt);
+  if (!resumed && !input.native && !input.blank) {
+    const prompt = input.skill?.prompt ?? input.hosted?.prompt ?? launchContext.initialPrompt;
+    const refusal = openingPromptRefusal(prompt, capability.executable, [...args, '--'], runsOn ? 'linux' : input.platform ?? process.platform);
+    if (refusal) throw new Error(refusal);
+    args.push('--', prompt);
+  }
   if (resumed && input.continueWork) args.push('--', RECOVERY_PROMPT);
   // Host provenance never overrides the session identity fields that follow.
   const data = { ...(resumed?.data ?? {}), ...(!resumed ? input.hosted?.data ?? {} : {}), sessionId: request.requestId, nativeSessionId, provider: 'claude', workspaceId, cwd, model: fields.model, ...(runsOn ? { runsOn } : {}), ...(agentType ? { agentType } : {}),

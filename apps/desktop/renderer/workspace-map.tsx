@@ -1252,7 +1252,7 @@ export function WorkspaceMap() {
       onMap={nodeId => { const nodes = withUndermapRef.current?.nodes ?? [], node = nodes.find(candidate => candidate.id === nodeId); return Boolean(node && !isArchived(node, nodes)); }} />}
     {settingsOpen && <Settings startGuide={() => { setSettingsOpen(false); toggleFirstRun(true); }} sessionRequestId={sessionRequestId} initialSessionView={sessionListView} installRequest={installRequest} initialSection={settingsSection} updates={updates} nodeTitles={new Map(withUndermap?.nodes.map(node => [node.id, node.title]) ?? [])} plugins={offeredPlugins ?? []} providers={providers} openArchive={() => setArchiveOpen(true)} clearOverlaps={() => history.track('Clear overlaps', () => commit([{ type: 'layout.repair' }]))} close={() => { setSettingsOpen(false); setInstallRequest(undefined); setSettingsSection(undefined); }} />}
     {editor?.mode === 'menu' && <CanvasMenu key={`${editor.nodeId ?? editor.linkId ?? ''}:${editor.screen.x}:${editor.screen.y}`} screen={editor.screen} avoid={editor.avoid} actions={menuActions}
-      loadChoices={async (action, refreshed) => {
+      loadChoices={async action => {
         if (!selected || !action.choices) return [];
         const entries = (options: ResourceChoices): MenuAction[] => {
         const prompt = options.prompt ? [{ id: 'plugin:choice-prompt' as const, label: options.prompt, disabled: true }] : [];
@@ -1260,7 +1260,7 @@ export function WorkspaceMap() {
           ...(options.current ? { checked: option.id === options.current, disabled: option.id === options.current } : option.disabled ? { disabled: true } : {}),
           ...(option.disabled ? {} : option.view ? { view: option.view } : { mutation: { actionId: action.choices!.apply, input: choiceInput(options, option.id), ...(options.current ? {} : { label: action.label }), ...(action.choices!.runtime ? { runtime: action.choices!.runtime } : {}) } }) }))];
         };
-        return entries(await loadResourceChoices({ runAction: (action, input) => window.craftingTable.runtimeRun({ nodeId: selected.id, action: action as 'resource.action', arguments: input ?? {} }) as any }, action.choices.load, action.choices.runtime, live => refreshed(entries(live))));
+        return entries(await loadResourceChoices({ runAction: (action, input) => window.craftingTable.runtimeRun({ nodeId: selected.id, action: action as 'resource.action', arguments: input ?? {} }) as any }, action.choices.load, action.choices.runtime));
       }}
       act={action => {
         if (action.mutation && selected && selectedResource) { setEditor(undefined); resourceMenu.mutate(selected.id, selectedResource, action.mutation.actionId, action.mutation.input, action.mutation.label ?? action.label, action.mutation.runtime); }

@@ -1394,6 +1394,44 @@ DNS cancellation is bounded too. A title failure still preserves the exact link
 with a domain fallback. Ordinary CI intercepts the browser launch at Electron's
 shell boundary rather than opening a user's browser.
 
+### Checkly On-call provider
+
+The built-in item family `checkly-oncall` (rules in [checkly-oncall.md](checkly-oncall.md))
+reads one provider through `packages/provider-runtime/checkly-oncall.ts`. Its key is a
+keychain provider like Linear and Slack (`KeychainProvider` in `keychain.ts` is
+`'linear' | 'slack' | 'checkly-oncall'`), its connection adapter
+(`checkly-oncall-connection.ts`) lists the key's accounts by name, and its transport
+goes through the account's request budget under the connection's name (`checkly-oncall-name.ts`). The
+transport sends only the documented reads and the five alert writes on an allow-list,
+never follows a redirect, caps an answer at 1 MiB and 15 s, sends each write once and
+reports a write without an answer as outcome unknown. In the package, one shared list
+read per connection and minute (`reads.ts`) feeds every item of that connection; a
+coordinator registered with `host.onWorkspace` places alert and incident cards beside
+the item of type `checkly-oncall.shift`. The family needed three host additions, all generic: a creation field
+may name the provider connection (`creation.connectionField`), `ProviderConnections.enabled`
+lists a provider's enabled connections, and the provider read view has an `actions`
+slot in its header. A provider snapshot may also carry `cardFill` (`info` or `error`),
+which tints the card's face.
+
+An alert card that pages the person is investigated by a hidden agent
+(ONCALL-INV). `investigations.ts` runs the queue on the package's own storage
+(`investigations`, one record per connection and alert group), at most two runs per
+connection, and launches through `WorkspaceServices.agents` with the alert as the
+hidden agent's owner and context; nothing starts where the app has no agent
+sessions. The pure rules (states, order, report limits, cues, history days) are in
+`investigation.ts`, the prompt with the alert data in a marked block in `prompt.ts`,
+and the skill ships as `skill/SKILL.md` with a byte-equal copy in `skill.ts`. The
+report arrives through the package's MCP tool `workspace_report_investigation`,
+which only the run's own agent may call; it goes to the runtime operation
+`checkly-oncall.investigation`, whose start, stop and show are window-only and in the
+box callers' deny list. The agent is launched with `itemContentWithheld: true`:
+the host's agent context (`agent-context.ts`) then offers it the items it is linked
+to by id and type only, with no titles, summaries, facts or content and no project
+items, so the alert's text reaches it only in the prompt's marked block. The
+package's presentation hook adds the cues and the review
+note (NEEDS-03) to the alert card. Adding them needed one host change: the 8×8
+`search` glyph is an allowed indicator icon.
+
 ### Provider request budget
 
 Remote services see one well-behaved client per account, whichever loop asks.
@@ -2151,12 +2189,13 @@ leaves the list or is cancelled restores the canonical order. Keys on a focused
 row (N, L, Space, Alt+↑/↓) emit the same command and prevent default, so the
 workspace shortcut catalog ignores them; fields and editors keep their keys.
 
-Linear workflow catalogues use a bounded (500-team), host-owned in-memory cache
-injected into short-lived clients. Keys contain account and team, never project
-or ticket. Successful validated reads populate cloned values; failed reads do
-not. Issue identity/current state is still read on menu opening. Unknown observed
-states trigger a catalogue read; explicit mutations always validate a fresh
-workflow. Restart creates an empty cache. Credentials remain outside the cache.
+The Linear issue read asks for its team's statuses (`team { id states(first: 250) … }`)
+in the same request, and the item's saved read keeps them, so the status menu opens
+without a request. A complete, valid list fills a bounded (500-team), host-owned
+in-memory cache injected into short-lived clients; keys contain account and team, never
+project or ticket, and failed reads fill nothing. Only a read whose list is incomplete
+falls back to the separate workflow read. A status write is sent without reading the
+issue first. Restart creates an empty cache. Credentials remain outside the cache.
 
 A checklist to-do may carry `triage`: `{ source, key, label, url?, status?, item }`,
 the provider work it was imported for, its provider state name and the item to

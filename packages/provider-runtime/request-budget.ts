@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { ProviderConnection, ProviderSyncStatus } from '../core/connections.ts';
+import { ONCALL_PROVIDER_NAME } from './checkly-oncall-name.ts';
 
 /** Who asked for a provider request. Reads a person started (opening an item, an
  * explicit refresh, an action) are `user`; host polling loops run as `background`. */
@@ -19,7 +20,7 @@ export class BudgetPausedError extends Error {
   readonly code = 'PROVIDER_BUDGET_PAUSED'; readonly retryAt: number;
   constructor(message: string, retryAt: number) { super(message); this.retryAt = retryAt; }
 }
-const NAMES: Record<string, string> = { github: 'GitHub', linear: 'Linear', slack: 'Slack', notion: 'Notion' };
+const NAMES: Record<string, string> = { github: 'GitHub', linear: 'Linear', slack: 'Slack', notion: 'Notion', 'checkly-oncall': ONCALL_PROVIDER_NAME };
 
 /** One shared request budget per provider account. Every caller of that account's
  * transport goes through it, so polling loops cannot jointly exceed the limit.

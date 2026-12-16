@@ -30,7 +30,8 @@ import { rolloutPresentation } from '../../src/resource-plugins/items/github-rol
 import type { JsonObject } from '../../src/resource-plugins/types.ts';
 
 const T0 = Date.parse('2026-10-08T10:00:00Z'), head = 'a'.repeat(40), sha = 'c'.repeat(40);
-type Outcome = 'succeeded' | 'failed' | 'unknown';
+/** `taken`: GitHub took the write, but its reply never confirmed it. */
+type Outcome = 'succeeded' | 'failed' | 'unknown' | 'taken';
 
 /** A pull request in a project, its merge discovering one rollout. GitHub is a script: readiness, snapshots and
  * observations the test sets, and writes journaled in the real job table the way the resource coordinator does. */
@@ -43,12 +44,14 @@ async function fixture(options: { starter?: boolean; tagging?: boolean; director
   ]);
   let now = T0;
   const readiness: PullMergeReadiness = { pullRequestId: 'PR_node42', number: 42, title: 'Batch exports', lifecycle: 'open', head, base: 'main', mergeStateStatus: 'CLEAN', reviewDecision: 'APPROVED', checks: 'passing', queued: false, queueEnabled: false, mergeWhenReady: false, method: 'SQUASH' };
-  const github = { readiness, failing: [] as string[], observation: undefined as RolloutObservation | undefined, outcomes: {} as Record<string, Outcome>, reads: 0,
+  const github = { readiness, failing: [] as string[], observation: undefined as RolloutObservation | undefined, outcomes: {} as Record<string, Outcome>, reads: 0, rolloutReads: 0, rolloutReadFails: false,
+    /** What happens to the rollout on GitHub while an approval's request is under way, whatever became of the request. */
+    meanwhile: undefined as ((observation: RolloutObservation) => RolloutObservation) | undefined,
     writes: [] as { nodeId: string; actionId: string; input: JsonObject }[], approvable: '', merged: false };
   /** Items whose map cues were recomputed from the saved read. */
   const repainted: string[] = [];
   const resources = {
-    async cached(nodeId: string) {
+    async lastProviderRead(nodeId: string) {
       if (nodeId === 'pr') return { detail: { pull: { title: github.readiness.title, state: github.merged ? 'closed' : 'open', merged: github.merged, draft: github.readiness.lifecycle === 'draft', base: { ref: 'main' }, head: { ref: 'feature/exports', sha: github.readiness.head } }, ...(github.failing.length ? { failingChecks: github.failing } : {}) } };
       return github.observation ? { detail: github.observation } : null;
     },
@@ -61,7 +64,9 @@ async function fixture(options: { starter?: boolean; tagging?: boolean; director
       store.transitionJob(job.id, 'queued', 'running');
       const outcome = github.outcomes[actionId] ?? 'succeeded';
       if (outcome === 'failed') { store.transitionJob(job.id, 'running', 'failed', { error: 'GitHub declined the merge: Pull Request is not mergeable' }); throw new Error('GitHub declined the merge: Pull Request is not mergeable'); }
-      if (outcome === 'unknown') { store.transitionJob(job.id, 'running', 'outcome-unknown', { error: 'GitHub may have merged it.' }); throw new Error('GitHub may have merged it.'); }
+      if (outcome === 'taken' && actionId === 'rollout.approve' && github.observation) github.observation = { ...github.observation, gates: [] };
+      if (actionId === 'rollout.approve' && github.observation && github.meanwhile) github.observation = github.meanwhile(github.observation);
+      if (outcome === 'unknown' || outcome === 'taken') { store.transitionJob(job.id, 'running', 'outcome-unknown', { error: 'GitHub may have merged it.' }); throw new Error('GitHub may have merged it.'); }
       if (actionId === 'pr.showShip') github.readiness.title = `[ship] ${github.readiness.title}`;
       if (actionId === 'pr.merge') github.readiness.lifecycle = 'merged';
       if (actionId === 'pr.state') github.readiness.lifecycle = 'open';
@@ -69,6 +74,11 @@ async function fixture(options: { starter?: boolean; tagging?: boolean; director
       if (actionId === 'rollout.approve' && github.observation) github.observation = { ...github.observation, gates: [] };
       store.transitionJob(job.id, 'running', 'succeeded', { result: {} });
       return {};
+    },
+    async read(nodeId: string) {
+      github.rolloutReads++;
+      if (github.rolloutReadFails || nodeId !== 'rollout' || !github.observation) throw new Error('offline');
+      return { detail: structuredClone(github.observation) };
     },
     async writing() {}, async refreshPresentation(nodeId?: string) { repainted.push(nodeId ?? 'all'); },
   } as unknown as ResourceCoordinator;
@@ -241,6 +251,78 @@ test('a write whose outcome is unknown, before or after a restart, halts and is 
   await resumed.pass();
   assert.deepEqual(resumed.github.writes, [], 'a merge the journal confirms is not sent again');
   assert.equal(resumed.record()!.step, 'waiting-rollout');
+});
+
+/** Auto deploy up to the approval of the gate before live, whose request ends with `outcome`. */
+async function approving(outcome: Outcome) {
+  const f = await fixture({ tagging: false });
+  await f.arm(); await f.pass();
+  await f.discover([f.gate(7, 'live')], [f.job(1, 'preview / ship'), f.job(2, 'live / ship', 'waiting', null)]);
+  await f.pass();
+  f.verdicts[0].state = 'final'; f.verdicts[0].verdict = 'passed'; f.github.approvable = '7'; f.github.outcomes['rollout.approve'] = outcome;
+  return f;
+}
+const approvals = (f: Awaited<ReturnType<typeof fixture>>) => f.github.writes.filter(write => write.actionId === 'rollout.approve').length;
+
+test('an approval left unconfirmed whose gate no longer waits on one fresh read counts as sent; auto deploy goes on and never approves again', async () => {
+  const f = await approving('taken');
+  await f.pass();
+  assert.equal(approvals(f), 1); assert.equal(f.github.rolloutReads, 1);
+  assert.deepEqual([f.record()!.state, f.record()!.writes.find(write => write.kind === 'approve')?.state], ['armed', 'sent']);
+  assert.equal(await f.attention(), null);
+  await f.pass(); await f.pass();
+  assert.equal(approvals(f), 1);
+  await f.discover([], [f.job(1, 'preview / ship'), f.job(2, 'live / ship')], 'completed', 'success');
+  await f.pass();
+  assert.equal(f.record()!.detail, 'whole run');
+  assert.equal(approvals(f), 1);
+});
+
+test('an approval left unconfirmed halts as before when the fresh read still shows its gate waiting, or fails', async () => {
+  for (const [outcome, readFails] of [['unknown', false], ['taken', true]] as const) {
+    const f = await approving(outcome);
+    f.github.rolloutReadFails = readFails;
+    await f.pass();
+    assert.equal(approvals(f), 1); assert.equal(f.github.rolloutReads, 1);
+    assert.deepEqual([f.record()!.state, f.record()!.halt?.code, f.record()!.halt?.reason], ['halted', 'outcome-unknown', 'The approval could not be confirmed. Check GitHub; nothing more was sent.']);
+    await f.pass();
+    assert.equal(approvals(f), 1);
+  }
+});
+
+test('an approval left unconfirmed whose gate is gone because the run was cancelled or the gate rejected halts as before, and is not counted as sent', async () => {
+  const ended = (conclusion: 'cancelled' | 'failure') => (observation: RolloutObservation): RolloutObservation => ({ ...observation, gates: [],
+    run: { ...observation.run!, status: 'completed', conclusion }, jobs: observation.jobs.map(job => job.status === 'waiting' ? { ...job, status: 'completed', conclusion } : job) });
+  const rejected = (observation: RolloutObservation): RolloutObservation => ({ ...observation, gates: [], jobs: observation.jobs.map(job => job.status === 'waiting' ? { ...job, status: 'completed', conclusion: 'failure' } : job) });
+  for (const meanwhile of [ended('cancelled'), ended('failure'), rejected]) {
+    const f = await approving('unknown');
+    f.github.meanwhile = meanwhile;
+    await f.pass();
+    assert.equal(approvals(f), 1); assert.equal(f.github.rolloutReads, 1);
+    assert.deepEqual([f.record()!.state, f.record()!.halt?.code, f.record()!.halt?.reason], ['halted', 'outcome-unknown', 'The approval could not be confirmed. Check GitHub; nothing more was sent.']);
+    assert.equal(f.record()!.writes.find(write => write.kind === 'approve')?.state, 'sending');
+  }
+});
+
+test('an approval left unconfirmed whose gate is gone while the run goes on counts as sent', async () => {
+  const f = await approving('unknown');
+  f.github.meanwhile = observation => ({ ...observation, gates: [], jobs: observation.jobs.map(job => job.status === 'waiting' ? { ...job, status: 'in_progress' } : job) });
+  await f.pass();
+  assert.deepEqual([f.record()!.state, f.record()!.writes.find(write => write.kind === 'approve')?.state], ['armed', 'sent']);
+  assert.equal(approvals(f), 1);
+});
+
+test('after a restart, an approval left sending whose gate a fresh read no longer shows counts as sent and is not sent again', async () => {
+  const f = await approving('unknown');
+  await f.pass();
+  assert.equal(f.record()!.state, 'halted');
+  const halted = f.record()!, rest = { ...halted, state: 'armed', step: 'approving' } as AutoDeployRecord;
+  delete rest.halt;
+  f.store.pluginStorage('github.rollout').put(AUTO_DEPLOY_COLLECTION, 'pr-r', rest as never);
+  f.github.observation = { ...f.github.observation!, gates: [] };
+  await f.pass();
+  assert.deepEqual([f.record()!.state, f.record()!.writes.find(write => write.kind === 'approve')?.state], ['armed', 'sent']);
+  assert.equal(approvals(f), 1);
 });
 
 test('GitHub declining a write halts with its reason', async () => {

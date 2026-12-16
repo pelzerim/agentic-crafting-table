@@ -6,12 +6,14 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AgentCoordinator, hookSchema, turnEndLine } from './agents.ts';
-import { WorkspaceControl, MemoryStore } from '../core/control.ts';
+import { WorkspaceControl, MemoryStore, canonical } from '../core/control.ts';
 import { SqliteStore } from './sqlite-store.ts';
 import { attentionItems, attentionReceipt } from '../../src/graph/attention.ts';
 import { TEAMMATE_QUIET_MS } from './agent-background.ts';
 import { followedConversation } from '../session-runtime/agent-hook-event.ts';
 import { BoxPlacements } from './box-placements.ts';
+import { agentProviders } from './agent-providers.ts';
+import type { AgentProvider } from './agent-providers.ts';
 
 test('Claude completed turns become unread once; replay, session closure and restart do not revive a seen turn', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'craft-agent-finished-'));
@@ -1063,6 +1065,36 @@ test('a hosted launch for a box, such as the setup agent, uses the box\'s CLI an
       /Codex does not run on a box yet/, 'a hosted launch starts the provider its request names');
     assert.equal(launched.length, 1);
   } finally { store.close(); await rm(directory, { recursive: true, force: true }); }
+});
+
+test('a hosted launch on a provider other than Claude gets its default model, frozen with the plan for a retry, and keeps a model it names', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'craft-agent-hosted-provider-'));
+  const store = new SqliteStore(join(directory, 'workspace.sqlite')), control = new WorkspaceControl(store);
+  const providers = agentProviders as Record<string, AgentProvider>, codex = providers.codex;
+  let defaultModel = 'fixture-model-a';
+  providers.codex = { ...codex, probe: async () => ({ executable: '/native/codex', version: 'fixture' }), models: async () => ({ options: [defaultModel], default: defaultModel }) };
+  try {
+    const launched: any[] = [];
+    const sessions = { runtime: { call: async () => ({}) }, launchPrepared: async (plan: any) => { launched.push(plan); return { session: { id: plan.launch.sessionId, state: 'running' } }; }, fallbackDirectory: () => directory };
+    const runtimeOptions = { directory: join(directory, 'runtime'), executable: '/Example App/Electron', entrypoint: '/Example App/dist/session-supervisor.cjs', electronRuntime: true };
+    const coordinator = new AgentCoordinator(directory, runtimeOptions, control, sessions as any, {} as any, async () => {}, store);
+    const request = (data: Record<string, string> = {}) => ({ requestId: randomUUID(), nodeId: randomUUID(), resourceId: randomUUID(), pluginId: 'agent.session', title: 'Validate · App / Deploy', position: { x: 0, y: 0 }, data: { provider: 'codex', cwd: directory, ...data } });
+    const hosted = { prompt: 'Check the rollout.', data: {} }, unnamed = request();
+    await coordinator.launchHosted(unnamed, hosted);
+    assert.equal(launched[0].launch.native.model, 'fixture-model-a');
+    assert.equal(launched[0].source.request.data.model, 'fixture-model-a', 'the default is saved with the plan');
+    defaultModel = 'fixture-model-b';
+    await coordinator.launchHosted(unnamed, hosted);
+    assert.equal(canonical(launched[1]), canonical(launched[0]), 'a retry after the default changed returns the saved plan');
+    await assert.rejects(coordinator.launchHosted(unnamed, { ...hosted, prompt: 'Another prompt.' }), /Agent launch ID was reused with different input/);
+    const named = request({ model: 'chosen-model' });
+    await coordinator.launchHosted(named, hosted);
+    assert.equal(launched.at(-1).launch.native.model, 'chosen-model');
+    assert.deepEqual(launched.at(-1).source.request, named);
+    await coordinator.launchHosted(named, hosted);
+    assert.equal(launched.length, 4);
+    assert.equal(canonical(launched[3]), canonical(launched[2]));
+  } finally { providers.codex = codex; store.close(); await rm(directory, { recursive: true, force: true }); }
 });
 
 test('BOX-MAP-02: an agent placed on a box that is not ready shows on the map at once and launches later as the same item, with no second item', async () => {

@@ -39,10 +39,10 @@ const fingerprint = (resource: ResourceRecord, providerData: readonly string[] =
 export const PENDING_WRITE_MS = 30 * 60_000;
 /** How long an item's reads carry the reason its last change was taken back. */
 const REVERTED_NOTICE_MS = 15 * 60_000;
-const PENDING_SLOT = 'pending-write', PENDING_KEY = 'write', CHOICES_SLOT = 'choices:';
+const PENDING_SLOT = 'pending-write', PENDING_KEY = 'write';
 const PENDING_CUE: ResourceIndicator = { id: 'pending', label: 'Confirming', icon: 'clock', tone: 'amber' };
 /** A person's change shown before the provider confirms it; `writing` while the write is in flight. */
-interface PendingWrite { requestId: string; actionId: string; nodeId: string; input: JsonObject; base: ResourceSnapshot; since: number; writing: boolean; optimism: ResourceOptimism }
+interface PendingWrite { requestId: string; actionId: string; nodeId: string; input: JsonObject; base: ResourceSnapshot; since: number; writing: boolean; optimism: ResourceOptimism; unconfirmed?: string }
 /** A repaint of more cards than one envelope holds is sent in batches, each against the newest revision. */
 const MAXIMUM_PRESENTATION_BATCHES = 50;
 
@@ -79,8 +79,8 @@ export class ResourceCoordinator {
   private writes = new Map<string, PendingWrite>();
   private failures = new Map<string, { requestId: string; message: string; at: number }>();
   private restored = false;
-  /** Counts the writes on each resource, so a choices read that a write overtook is not saved. */
-  private choiceWrites = new Map<string, number>();
+  /** Items whose provider refused a write since their last read: the saved read is behind, so their menus read once. */
+  private refused = new Set<string>();
   private providerActionMs: number;
   constructor(store: SqliteStore, control: WorkspaceControl, host: ResourcePluginHost, connections: ProviderConnections, changed: () => Promise<void>, now = Date.now, allowed = () => true, providerActionMs = PROVIDER_ACTION_MS) {
     this.store = store; this.control = control; this.host = host; this.connections = connections; this.changed = changed; this.now = now; this.allowed = allowed; this.providerActionMs = providerActionMs;
@@ -164,6 +164,7 @@ export class ResourceCoordinator {
     const cadence = this.cadence.get(resource.id) ?? { unchanged: 0, attention: 0, complete: false };
     cadence.unchanged = background && previous && observation(previous) === observation(snapshot) ? cadence.unchanged + 1 : 0;
     cadence.complete = snapshot.activity === 'complete'; cadence.within = snapshot.pollWithinMs; this.cadence.set(resource.id, cadence);
+    this.refused.delete(resource.id);
   }
   async close() { this.closing.abort(); await this.pause(); await Promise.allSettled([...this.pending.values()].map(entry => entry.promise)); }
   async recover() {
@@ -225,7 +226,8 @@ export class ResourceCoordinator {
     if (job.state === 'failed') job = this.store.transitionJob(job.id, job.state, 'queued');
     job = this.store.transitionJob(job.id, job.state, 'running');
     try {
-      const connectionId = typeof job.correlation.connectionId === 'string' ? job.correlation.connectionId : definition.connectionProvider ? this.connections.resolve(definition.connectionProvider, request.connectionId).id : undefined;
+      const field = definition.creation.connectionField, chosen = request.connectionId ?? (field && typeof request.data[field] === 'string' ? request.data[field] as string : undefined);
+      const connectionId = typeof job.correlation.connectionId === 'string' ? job.correlation.connectionId : definition.connectionProvider ? this.connections.resolve(definition.connectionProvider, chosen).id : undefined;
       if (definition.connectionProvider) this.connections.resolve(definition.connectionProvider, connectionId);
       if (connectionId) job = this.store.transitionJob(job.id, 'running', 'running', { correlation: { connectionId } });
       let resolved = job.correlation.resolved as { resource: ResourceRecord; snapshot: ResourceSnapshot } | undefined;
@@ -253,7 +255,7 @@ export class ResourceCoordinator {
           for (const id of new Set([nodeId, ...state.nodes.filter(node => matches.some(candidate => candidate.id === node.resourceId)).map(node => node.id)])) {
             const titled = findById(state.nodes, id)?.generatedTitle !== undefined;
             const shown = matches.find(candidate => findById(state.nodes, id)?.resourceId === candidate.id) ?? matches[0] ?? resource, pips = resourceMapPips(this.host, shown, resolved.snapshot, this.store);
-            commands.push({ type: 'node.update', id, ...(titled ? {} : { title: resolved.snapshot.title }), activity: resolved.snapshot.activity, summary: resolved.snapshot.label, indicators: resourceMapIndicators(this.host, shown, resolved.snapshot, this.store, state), ...(pips ? { pips } : {}) });
+            commands.push({ type: 'node.update', id, ...(titled ? {} : { title: resolved.snapshot.title }), activity: resolved.snapshot.activity, summary: resolved.snapshot.label, indicators: resourceMapIndicators(this.host, shown, resolved.snapshot, this.store, state), ...(pips ? { pips } : {}), ...(resolved.snapshot.cardFill ? { cardFill: resolved.snapshot.cardFill } : {}) });
           }
           this.observeAttention(commands, state, nodeId, resource, resolved.snapshot);
           prepared = { nodeId, created: !existing, envelope: { commandId: request.requestId + ':attach', expectedRevision: state.revision, actor: { kind: 'user', id: 'resource-attachment' }, commands } };
@@ -356,9 +358,18 @@ export class ResourceCoordinator {
       if (sample) this.store.queueAttachTitle(resource.id, title, sample, this.now());
     } catch { /* Untitled items keep their provider title. */ }
   }
-  /** Local-only preview: never waits for provider reads, writes or credentials.
-   * Exact resource/account fingerprints prevent showing another PR's content. */
+  /** Local-only preview for a person: never waits for provider reads, writes or credentials, and shows a pending change's
+   * expected result. Exact resource/account fingerprints prevent showing another PR's content. */
   async cached(nodeId: string): Promise<ResourceSnapshot | null> {
+    const saved = await this.saved(nodeId);
+    return saved && this.presented(saved.resourceId, saved.snapshot);
+  }
+  /** The provider's last read as saved, without the expected result of a change still being confirmed: for code that
+   * decides by itself (engines, investigations), which must not take a write nobody confirmed for the provider's state. */
+  async lastProviderRead(nodeId: string): Promise<ResourceSnapshot | null> {
+    return (await this.saved(nodeId))?.snapshot ?? null;
+  }
+  private async saved(nodeId: string) {
     this.closing.signal.throwIfAborted();
     const state = await this.control.read(), node = findById(state.nodes, nodeId);
     const resource = findById(state.resources, node?.resourceId);
@@ -367,7 +378,7 @@ export class ResourceCoordinator {
     if (!cache?.value) return null;
     const { attentionReceipt: _receipt, ...snapshot } = cache.value as ResourceSnapshot;
     this.restore(state);
-    return this.presented(resource.id, { ...snapshot, stale: true, ...(cache.error ? { error: cache.error, connection: 'disconnected' as const } : {}) });
+    return { resourceId: resource.id, snapshot: { ...snapshot, stale: true, ...(cache.error ? { error: cache.error, connection: 'disconnected' as const } : {}) } as ResourceSnapshot };
   }
   /** While a change with an expected result is being written, reads show that result without asking
    * the provider, so a poll that reaches it before the write lands cannot take the change back. */
@@ -437,8 +448,9 @@ export class ResourceCoordinator {
       for (const node of state.nodes.filter(node => matches.some(record => record.id === node.resourceId))) {
         const shown = matches.find(record => record.id === node.resourceId)!, indicators = resourceMapIndicators(this.host, shown, snapshot, this.store, state), pips = resourceMapPips(this.host, shown, snapshot, this.store);
         const title = node.generatedTitle === undefined ? snapshot.title : undefined, pipsChanged = pips !== undefined && canonical(node.pips ?? null) !== canonical(pips);
-        if (title && node.title !== title || node.summary !== snapshot.label || node.activity !== (node.rework ? 'working' : snapshot.activity) || indicators && canonical(node.indicators) !== canonical(indicators) || pipsChanged)
-          commands.push({ type: 'node.update', id: node.id, ...(title ? { title } : {}), summary: snapshot.label, activity: snapshot.activity, indicators, ...(pipsChanged ? { pips } : {}) });
+        const fillChanged = (node.cardFill ?? null) !== (snapshot.cardFill ?? null);
+        if (title && node.title !== title || node.summary !== snapshot.label || node.activity !== (node.rework ? 'working' : snapshot.activity) || indicators && canonical(node.indicators) !== canonical(indicators) || pipsChanged || fillChanged)
+          commands.push({ type: 'node.update', id: node.id, ...(title ? { title } : {}), summary: snapshot.label, activity: snapshot.activity, indicators, ...(pipsChanged ? { pips } : {}), ...(fillChanged ? { cardFill: snapshot.cardFill ?? null } : {}) });
       }
       // Provider completion mirrors onto Mark done only when it changes, so a local
       // check awaiting its provider write is not undone by an older observation.
@@ -512,16 +524,22 @@ export class ResourceCoordinator {
       catch (error) { if ((error as { code?: string }).code !== 'REVISION_CONFLICT' || attempt >= 4) throw error; }
     }
   }
+  /** Runs an item's action. A write answers with the provider's confirmed result or its refusal; one with an expected result
+   * shows that at once to people. Input `answerAtOnce: true`, which only the window's own menus and views may send (the
+   * service drops it from every other caller), answers with the expected result instead of waiting. */
   async execute(nodeId: string, actionId: string, input: JsonObject, caller: AbortSignal, completing = false) {
+    const atOnce = input.answerAtOnce === true;
+    if ('answerAtOnce' in input) { input = { ...input }; delete input.answerAtOnce; }
     const resource = await this.record(nodeId), signal = AbortSignal.any([caller, this.closing.signal]);
     const action = this.host.actions(resource, signal).find(action => action.id === actionId);
     if (action?.completion && !completing) throw new Error('Use Mark done or Reopen on the item; that updates the provider too.');
     const blockers = action?.heedsBlockers ? await this.blockers(nodeId) : [];
-    if (action?.readOnly && action.cacheChoices) {
-      const choices = await this.choices(nodeId, resource, actionId, input, signal);
-      return blockers.length ? heedBlockers(choices, blockers) : choices;
+    if (action?.readOnly && input.cached === true && !this.refused.has(resource.id)) {
+      const saved = this.store.resourceCache(resource.id, 'snapshot', this.fingerprint(resource))?.value as ResourceSnapshot | undefined;
+      const choices = saved && this.host.savedChoices(resource, actionId, saved);
+      if (choices) return blockers.length ? heedBlockers(choices as unknown as JsonValue, blockers) : choices as unknown as JsonValue;
     }
-    if (action?.readOnly === false) this.forgetChoices(resource.id);
+    if (action?.readOnly) { input = { ...input }; delete input.cached; }
     if (!action?.updatesSnapshot) {
       const sent = action?.readOnly === false ? this.signal() : signal;
       return blockers.length ? heedBlockers(await this.host.execute(resource, actionId, input, sent), blockers) : this.host.execute(resource, actionId, input, sent);
@@ -537,25 +555,7 @@ export class ResourceCoordinator {
     let show!: (result: JsonValue) => void;
     const shown = new Promise<JsonValue>(resolve => { show = resolve; });
     const written = this.once(`write:${resource.id}`, { actionId, input }, () => this.write(nodeId, resource, actionId, input, requestId, show));
-    return Promise.race([shown, written]);
-  }
-  /** A menu's choices, saved per item: the prompt, the context it carries back (head SHA, node id, expected
-   * state or title) and the blockers are the item's own, so another pull request in the same repository
-   * could not reuse them. `cached` answers from the saved copy when there is one; `refresh` always reads. */
-  private async choices(nodeId: string, resource: ResourceRecord, actionId: string, input: JsonObject, signal: AbortSignal): Promise<JsonValue> {
-    const { cached, refresh, ...rest } = input, slot = `${CHOICES_SLOT}${actionId}`, key = this.fingerprint(resource);
-    if (cached === true && refresh !== true) {
-      const saved = this.store.resourceCache(resource.id, slot, key);
-      if (saved?.value !== undefined) return { ...(saved.value as JsonObject), cachedAt: saved.checkedAt };
-    }
-    const writes = this.choiceWrites.get(resource.id) ?? 0, now = this.now();
-    const result = await this.host.execute(resource, actionId, rest, signal);
-    if ((this.choiceWrites.get(resource.id) ?? 0) === writes && this.fingerprint(await this.record(nodeId, false)) === key) this.store.cacheResource(resource.id, slot, key, result, now);
-    return result;
-  }
-  private forgetChoices(resourceId: string) {
-    this.choiceWrites.set(resourceId, (this.choiceWrites.get(resourceId) ?? 0) + 1);
-    this.store.forgetResourceCache(resourceId, CHOICES_SLOT);
+    return atOnce ? Promise.race([shown, written]) : written;
   }
   /** Sends one write, never retried, on the service's own deadline: the caller's shorter one would cut a write
    * off mid-request and leave its outcome unknown. An action that declares its expected result shows it at
@@ -582,6 +582,14 @@ export class ResourceCoordinator {
         show({ snapshot: this.presented(resource.id, base!), pending: optimism.pending } as unknown as JsonValue);
       }
       const result = await this.host.execute(resource, actionId, input, signal); confirmed = true;
+      if (typeof (result as { refreshFailed?: unknown } | null)?.refreshFailed === 'string') {
+        this.store.transitionJob(job.id, 'running', 'succeeded', { result });
+        const key = this.fingerprint(resource), saved = this.store.resourceCache(resource.id, 'snapshot', key);
+        if (saved) this.store.cacheResource(resource.id, 'snapshot', key, saved.value, 0, saved.error, saved.retryAt);
+        this.cadence.delete(resource.id);
+        if (pending) { pending.writing = false; this.persist(resource.id, pending); await this.changed(); }
+        return result;
+      }
       const snapshot = (result as unknown as { snapshot: ResourceSnapshot })?.snapshot;
       if (!snapshot || snapshot.connection !== 'connected' || !snapshot.label) throw new Error('The provider did not return a confirmed status. Refresh the item.');
       await this.acceptSnapshot(nodeId, resource, snapshot, signal);
@@ -595,9 +603,10 @@ export class ResourceCoordinator {
       await this.markStale(resource).catch(() => {});
       if (pending && this.writes.get(resource.id) === pending) {
         pending.writing = false;
-        if (unknown) { this.persist(resource.id, pending); await this.changed().catch(() => {}); }
+        if (unknown) { pending.unconfirmed = (error as Error).message; this.persist(resource.id, pending); await this.changed().catch(() => {}); }
         else await this.revert(resource, pending, (error as Error).message).catch(() => {});
       }
+      if (!unknown) this.refused.add(resource.id);
       throw unknown ? unconfirmed(error) : error;
     }
   }
@@ -617,13 +626,13 @@ export class ResourceCoordinator {
     }
   }
   private persist(resourceId: string, write: PendingWrite | undefined) {
-    const value = write && { requestId: write.requestId, actionId: write.actionId, nodeId: write.nodeId, input: write.input, base: write.base, since: write.since };
+    const value = write && { requestId: write.requestId, actionId: write.actionId, nodeId: write.nodeId, input: write.input, base: write.base, since: write.since, ...(write.unconfirmed ? { unconfirmed: write.unconfirmed } : {}) };
     try { this.store.cacheResource(resourceId, PENDING_SLOT, PENDING_KEY, value, this.now()); } catch { /* The overlay still holds in memory; only a restart forgets it. */ }
   }
   /** What a person sees of this resource: the expected result while a change is pending, or the read with the reason a change was taken back. */
   private presented(resourceId: string, snapshot: ResourceSnapshot): ResourceSnapshot {
     const write = this.writes.get(resourceId), failure = this.failures.get(resourceId);
-    if (write) return { ...write.optimism.snapshot, pending: write.optimism.pending, ...(snapshot.stale ? { stale: true, error: snapshot.error, connection: snapshot.connection } : {}) };
+    if (write) return { ...write.optimism.snapshot, pending: write.optimism.pending, ...(write.unconfirmed ? { unconfirmed: write.unconfirmed } : {}), ...(snapshot.stale ? { stale: true, error: snapshot.error, connection: snapshot.connection } : {}) };
     if (failure && this.now() - failure.at < REVERTED_NOTICE_MS) return { ...snapshot, reverted: { requestId: failure.requestId, message: failure.message } };
     return snapshot;
   }
@@ -636,7 +645,7 @@ export class ResourceCoordinator {
       const write = node.resourceId ? this.writes.get(node.resourceId) : undefined, resource = write && findById(state.resources, node.resourceId);
       if (!write || !resource) return node;
       const expected = write.optimism.snapshot, indicators = [...(resourceMapIndicators(this.host, resource, expected, this.store, state) ?? []).slice(0, 3), PENDING_CUE];
-      return { ...node, ...(node.generatedTitle === undefined && expected.title ? { title: expected.title } : {}), summary: expected.label, activity: expected.activity, indicators };
+      return { ...node, ...(node.generatedTitle === undefined && expected.title ? { title: expected.title } : {}), summary: expected.label, activity: expected.activity, indicators, cardFill: expected.cardFill };
     }) };
   }
   /** A provider read decides a change that is no longer being written: it shows the change, or it does not. */

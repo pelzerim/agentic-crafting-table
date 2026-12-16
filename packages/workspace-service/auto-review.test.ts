@@ -16,7 +16,7 @@ function fixture(directory = mkdtempSync(join(tmpdir(), 'craft-auto-review-'))) 
   const apply = async (...commands: WorkspaceCommand[]) => { await control.dispatch({ commandId: crypto.randomUUID(), expectedRevision: (await control.read()).revision, actor: { kind: 'user', id: 'test' }, commands }); };
   const adopted = new Set<string>();
   const create = () => new AutoReviews({ storage: store.pluginStorage('code.review'), store, control, changed: async () => {}, adoptedReport: resourceId => adopted.has(resourceId),
-    resources: { async cached(nodeId) { const pull = pulls.get(nodeId); return pull ? { detail: { pull } } : null; } },
+    resources: { async lastProviderRead(nodeId) { const pull = pulls.get(nodeId); return pull ? { detail: { pull } } : null; } },
     reviews: { start(nodeId, provider, input) { started.push([nodeId, provider, String(input.requestId)]); } } });
   const settings = (enabled: boolean, agents: string[] = ['claude']) => { const saved = store.readSettings(); store.writeSettings({ expectedRevision: saved.revision, value: { ...saved.value, autoReview: { enabled, agents } } as never }); };
   const pr = (id: string, number: number, pull: Pull = { state: 'open' }): WorkspaceCommand => { pulls.set(id, pull); return { type: 'item.add', id, resourceId: `${id}-r`, pluginId: 'github.pull-request', title: `PR ${number}`, data: { owner: 'acme', repo: 'app', number }, position: { x: number * 300, y: 0 } }; };

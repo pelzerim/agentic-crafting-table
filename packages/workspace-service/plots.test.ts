@@ -375,3 +375,14 @@ test('turning Show plots off stops naming as well as drawing', () => fixture(asy
   now.value += PLOT_NAME_DEBOUNCE_MS; await plots.tick();
   assert.equal(requests.length, 0);
 }));
+
+test('an item the host keeps hidden is no member of a plot and not counted in its name; shown, it joins', () => fixture(async ({ store, control, apply }) => {
+  const plots = new Plots(store, control);
+  await apply({ type: 'item.add', id: 'a4', resourceId: 'a4-r', pluginId: 'workspace.note', title: 'Billing helper', data: { text: 'Billing helper' }, projectId: 'photos', near: ['a1'], hidden: { label: 'helper' } } as WorkspaceCommand);
+  const hidden = plots.observe(await control.read());
+  assert.deepEqual(groups(hidden), ['a1,a2,a3', 'b1,b2,b3']);
+  assert.equal(hidden.list[0].name, 'Billing · 3 items');
+  const at = (await control.read()).nodes.find(node => node.id === 'a4')!.position;
+  await apply({ type: 'node.show', id: 'a4' } as WorkspaceCommand, { type: 'node.move', id: 'a4', position: at });
+  assert.equal(plots.observe(await control.read()).list.find(plot => plot.memberIds.includes('a1'))!.name, 'Billing · 4 items', 'shown where it was kept, it joins');
+}));

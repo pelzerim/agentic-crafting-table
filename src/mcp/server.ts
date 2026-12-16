@@ -48,7 +48,7 @@ export function createServer(control = new WorkspaceControl(), runtime?: Runtime
     catch (error) { return errorResponse(error); }
   });
   server.registerTool('workspace_run', {
-    description: 'Read plugin content, discover and execute item actions, or get context through registered connectors. resource.action arguments are {actionId, input}. Other operations use the host adapter for sessions, skills and PR workflows. Missing connectors fail explicitly. Runtime actions may send prompts, terminal input or a /review comment externally.',
+    description: 'Read plugin content, discover and execute item actions, or get context through registered connectors. resource.action arguments are {actionId, input}. Other operations use the host adapter for sessions, skills and PR workflows. Missing connectors fail explicitly. Runtime actions may send prompts, terminal input or a /review comment externally. A resource.action write whose result has done: true is done, also when it carries refreshFailed (the item could not be read right after it); never send it again.',
     inputSchema: runtimeSchema, annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
   }, async (request, extra) => {
     try {

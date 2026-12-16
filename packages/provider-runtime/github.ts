@@ -7,7 +7,7 @@ const text = z.string().max(200_000), short = z.string().max(1000);
 const user = z.object({ login: short, type: short.optional() });
 const ref = z.object({ ref: short, sha: z.string().regex(/^[a-f0-9]{40,64}$/i), repo: z.object({ full_name: short }).nullable() });
 const pull = z.object({
-  id: z.number().int().positive(), number: z.number().int().positive(), title: z.string().min(1).max(500), body: text.nullable(),
+  id: z.number().int().positive(), node_id: z.string().regex(/^[A-Za-z0-9_=-]{1,200}$/).optional(), number: z.number().int().positive(), title: z.string().min(1).max(500), body: text.nullable(),
   state: z.enum(['open', 'closed']), draft: z.boolean().default(false), merged: z.boolean(),
   merge_commit_sha: z.string().regex(/^[a-f0-9]{40,64}$/i).nullable().optional(), merged_at: short.nullable().optional(), merged_by: user.nullable().optional(),
   user, head: ref, base: ref, updated_at: short, created_at: short,
@@ -100,7 +100,7 @@ const assignedIssue = z.object({ number: z.number().int().positive(), title: z.s
   assignees: z.array(user), repository: z.object({ full_name: short }), pull_request: z.object({}).optional(), updated_at: short.optional(),
   labels: z.array(z.union([short, z.object({ name: short }).passthrough()])).default([]) });
 const issue = z.object({
-  id: z.number().int().positive(), number: z.number().int().positive(), title: z.string().min(1).max(500), body: text.nullable(),
+  id: z.number().int().positive(), node_id: z.string().regex(/^[A-Za-z0-9_=-]{1,200}$/).optional(), number: z.number().int().positive(), title: z.string().min(1).max(500), body: text.nullable(),
   state: z.enum(['open', 'closed']), state_reason: z.enum(['completed', 'not_planned', 'reopened', 'duplicate']).nullable().optional(),
   user: user.nullable(), assignees: z.array(user).default([]), labels: z.array(z.object({ name: short, color: z.string().max(20).nullable().optional() })).default([]),
   comments: z.number().int().nonnegative().default(0), created_at: short, updated_at: short, closed_at: short.nullable().optional(), pull_request: z.object({}).passthrough().optional(),
@@ -131,7 +131,8 @@ export interface PullChecks { head: string; failing: string[] }
 /** GitHub's auto-merge request (merge when ready): the method it will merge with, QUEUE for a merge queue. */
 export interface MergeWhenReady { method: PullMergeMethod | null; enabledAt: string | null }
 /** The fixed queue read also carries the head commit's check rollup, when readable, and merge when ready while it is on. */
-export interface MergeQueueState { queued: boolean; position: number | null; checks?: PullChecks; mergeWhenReady?: MergeWhenReady }
+/** `merge` is what the Merge and Change state menus need, when the read carried all of it. */
+export interface MergeQueueState { queued: boolean; position: number | null; checks?: PullChecks; mergeWhenReady?: MergeWhenReady; merge?: PullMergeState }
 /** `html` reads GitHub's rendered HTML of one body; `image` fetches a signed attachment copy without credentials. */
 export interface GitHubTransport { postComment?(path: string, body: string, signal: AbortSignal): Promise<GitHubResponse>; get(path: string, signal: AbortSignal): Promise<GitHubResponse>;
   html?(path: string, signal: AbortSignal): Promise<GitHubResponse>; image?(url: string, signal: AbortSignal): Promise<{ type: string; bytes: Uint8Array }>; mergeCommit?(identity: PullIdentity, signal: AbortSignal): Promise<GitHubResponse>; mergeQueue?(identity: PullIdentity, signal: AbortSignal): Promise<GitHubResponse>;
@@ -272,11 +273,12 @@ export class GitHubClient {
     if (!this.transport.mergeQueue) return null;
     signal.throwIfAborted();
     const response = await this.transport.mergeQueue(identity, signal); signal.throwIfAborted();
-    const parsed = mergeQueue.safeParse(checkedGitHubResponse(response, this.now()));
+    const body = checkedGitHubResponse(response, this.now()), parsed = mergeQueue.safeParse(body);
     if (!parsed.success) throw new GitHubError('GITHUB_INVALID_RESPONSE', 'GitHub returned an unsupported merge queue response. No saved content was replaced.');
     const { isInMergeQueue, isMergeQueueEnabled, mergeQueueEntry, autoMergeRequest: request } = parsed.data.data.repository.pullRequest, checks = failingChecks(parsed.data.data.repository.pullRequest);
     const mergeWhenReady: MergeWhenReady | undefined = request ? { method: isMergeQueueEnabled ? 'QUEUE' : request.mergeMethod ?? null, enabledAt: request.enabledAt ?? null } : undefined;
-    return { queued: isInMergeQueue, position: isInMergeQueue ? mergeQueueEntry?.position ?? null : null, ...(checks ? { checks } : {}), ...(mergeWhenReady ? { mergeWhenReady } : {}) };
+    const repository = (body as { data: { repository: { pullRequest: object } } }).data.repository, merge = mergeState.safeParse({ data: { repository: { ...repository, pullRequest: { ...repository.pullRequest, commits: undefined } } } }).data?.data.repository;
+    return { queued: isInMergeQueue, position: isInMergeQueue ? mergeQueueEntry?.position ?? null : null, ...(checks ? { checks } : {}), ...(mergeWhenReady ? { mergeWhenReady } : {}), ...(merge?.pullRequest.number === identity.number ? { merge } : {}) };
   }
   /** Fixed GraphQL read of the merge facts GitHub enforces: state, head, queue and allowed methods. */
   async mergeState(identity: PullIdentity, signal: AbortSignal): Promise<PullMergeState> {

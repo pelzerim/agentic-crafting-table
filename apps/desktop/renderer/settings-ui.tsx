@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useId, useRef, useSt
 import type { CSSProperties, FieldsetHTMLAttributes, InputHTMLAttributes, ReactNode } from 'react';
 import { settingsEntryId, settingsPageId } from './settings-tree.tsx';
 import type { ProviderSetupStep } from '../../../packages/core/connections.ts';
+import { stepParts } from './setup-steps.ts';
 import './settings.css';
 
 export type StatusTone = 'ok' | 'pending' | 'error';
@@ -129,9 +130,13 @@ export function EmptyState({ title, children }: { title: string; children?: Reac
   return <div className="settings-empty" role="listitem"><b>{title}</b>{children && <span>{children}</span>}</div>;
 }
 
+function StepText({ step }: { step: ProviderSetupStep }) {
+  const { before, link, after } = stepParts(step);
+  return <>{before}{link && <a className="settings-step-link" href={link.url} title={link.url} onClick={event => { event.preventDefault(); void window.craftingTable.openUrl(link.url).catch(() => {}); }}>{link.text}</a>}{after}</>;
+}
 export function SetupSteps({ steps }: { steps: ProviderSetupStep[] }) {
   const [copied, setCopied] = useState('');
-  return <ol className="settings-steps">{steps.map((step, index) => <li key={index}>{step.text}
+  return <ol className="settings-steps">{steps.map((step, index) => <li key={index}><StepText step={step} />
     {step.command && <span className="settings-code"><code>{step.command}</code><button type="button" aria-label={`Copy command for step ${index + 1}`} onClick={async () => { await navigator.clipboard.writeText(step.command!).catch(() => {}); setCopied(step.command!); }}>{copied === step.command ? 'Copied' : 'Copy'}</button></span>}
   </li>)}</ol>;
 }

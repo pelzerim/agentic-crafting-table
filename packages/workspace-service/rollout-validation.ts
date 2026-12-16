@@ -53,7 +53,7 @@ export const rolloutValidationInput = z.discriminatedUnion('operation', [
  * records is settled, also once its alert was acknowledged and the source is gone: raising it again would be refused
  * as a replay and asked for again on the next pass, without end. */
 export function validationAttentionCommand(node: { id: string; attentionSources?: Record<string, string>; attentionEvents?: Record<string, string> }, source: string,
-  wanted: { reason: 'validation' | 'error' | null; note?: string; eventId?: string }): WorkspaceCommand | undefined {
+  wanted: { reason: 'validation' | 'error' | 'input' | null; note?: string; eventId?: string }): WorkspaceCommand | undefined {
   const reason = node.attentionSources?.[source] ?? null;
   const settled = wanted.reason === null ? reason === null : node.attentionEvents?.[source] === wanted.eventId;
   if (settled) return undefined;
@@ -295,7 +295,7 @@ export async function agentReadiness(sessions: SessionCoordinator | undefined, s
   return now() - output.get(agent.sessionId)!.since >= AGENT_QUIET_MS ? 'idle' : 'working';
 }
 
-type Resources = Pick<ResourceCoordinator, 'context' | 'cached' | 'content' | 'refreshPresentation'>;
+type Resources = Pick<ResourceCoordinator, 'context' | 'lastProviderRead' | 'content' | 'refreshPresentation'>;
 type Stage = { due: DueStage; plans: readonly StagePlan[] };
 /** Plugin storage collection: per workflow (`owner/repo/workflow id`), the newest run that told whether it waits at a deployment gate. */
 const GATED_WORKFLOWS = 'gated-workflows';
@@ -531,9 +531,9 @@ export class RolloutValidations {
   /** Auto validate, asked of the rollout's validation agent as one click would: its idle hidden agent again, else a new hidden one.
    * A staged run gets one validation per stage that is due, while no validation of the attempt is still open; a stage is covered by
    * its own request or by one a person made after it fell due. Any other run gets the one validation of its attempt nobody asked
-   * for, while it runs or when first seen. Only while the validation agent provider cannot start a session here does a ready connected agent take the
-   * request instead: the agent of the attempt's last validation, then one connected through a pull request that discovered the
-   * rollout, then any. */
+   * for, while it runs or when first seen. Only while the validation agent provider cannot start a session here does another ready agent take the
+   * request instead: the rollout's own idle hidden validation agent on any provider, then the agent of the attempt's last validation,
+   * then one connected through a pull request that discovered the rollout, then any. */
   private async validateAutomatically(state: WorkspaceState, node: WorkspaceState['nodes'][number], resourceId: string, observation: RolloutObservation & { run: RolloutRun }, firstSeen: boolean) {
     // A pull request whose armed Auto deploy follows this rollout asks for its validations itself; asking here too would validate each stage twice.
     const run = observation.run, pulls = autoValidatingPulls(state, node.id).filter(id => !this.deploysRollout(state, id, node.id)), scope = { runId: run.id, attempt: run.run_attempt, headSha: run.head_sha };
@@ -553,13 +553,16 @@ export class RolloutValidations {
       || annotateValidations(attempt, run).some(view => !view.resolvedBy && (view.state === 'requested' || view.state === 'running')) : attempt.length) return false;
     return this.automatic(state, node, resourceId, { operation: 'trigger', sourceResourceId: resourceId, value: VALIDATION_AGENT, requestId }, pulls, due ? attempt : [], due && rule ? { due, plans: rule.stages } : undefined);
   }
-  /** Sends an automatic request to the rollout's validation agent, or while its provider cannot start one to a ready connected agent: the
-   * agent of the attempt's last validation in `earlier`, then one connected through a pull request in `pulls`, then any. */
+  /** Sends an automatic request to the rollout's validation agent, or while its provider cannot start one to a ready agent: the
+   * rollout's own hidden validation agent on any provider, then the agent of the attempt's last validation in `earlier`, then one
+   * connected through a pull request in `pulls`, then any. */
   private async automatic(state: WorkspaceState, node: WorkspaceState['nodes'][number], resourceId: string, args: Trigger, pulls: readonly string[], earlier: readonly Validation[], stage?: Stage) {
     const ready = (await this.agents(state, node.id)).filter(candidate => candidate.ready);
     const own = ready.find(candidate => candidate.direct && this.asksAgain(state, candidate.nodeId, node.id));
     if (own) return this.request(state, node, resourceId, own, { ...args, value: own.nodeId }, stage, true).then(() => true, () => false);
     if (!(await this.cannotStart(node.id))) return this.spawn(state, node, resourceId, args, stage).then(() => true, () => false);
+    const hidden = ready.find(candidate => candidate.direct && this.validationAgentOf(state, candidate.nodeId) === node.id);
+    if (hidden) return this.request(state, node, resourceId, hidden, { ...args, value: hidden.nodeId }, stage, true).then(() => true, () => false);
     // Through the pull request: reached from it without passing the rollout, so an earlier direct link does not hide it.
     const aliases = new Set(nodesOfResource(state.nodes, resourceId).map(candidate => candidate.id));
     const preferred = new Set(pulls.flatMap(pull => connectedAgents(state, pull, id => !aliases.has(id)).map(candidate => candidate.nodeId)));
@@ -634,7 +637,7 @@ export class RolloutValidations {
 
   /** The pull request a `github.pull-request` item's cached snapshot holds, read from the table's cache only. */
   private async cachedPull(nodeId: string) {
-    return ((await this.resources.cached(nodeId).catch(() => null))?.detail as { pull?: { head?: { sha?: unknown }; base?: { sha?: unknown }; body?: unknown } } | undefined)?.pull;
+    return ((await this.resources.lastProviderRead(nodeId).catch(() => null))?.detail as { pull?: { head?: { sha?: unknown }; base?: { sha?: unknown }; body?: unknown } } | undefined)?.pull;
   }
   observe() { if (!this.closed && this.allowed()) void this.reconcile().catch(() => {}); }
   start() { this.closed = false; clearInterval(this.timer); this.timer = setInterval(() => this.observe(), 15_000); this.timer.unref?.(); this.observe(); }
@@ -670,6 +673,8 @@ export class RolloutValidations {
       for (const [agentNodeId, wanted] of validationAttention(views)) {
         const command = validationAttentionCommand(node, `validation:${agentNodeId}`, wanted);
         if (command) commands.push(command);
+        const waiting = validationAttentionCommand(node, `validation-input:${agentNodeId}`, this.waitingForInput(state, agentNodeId));
+        if (waiting) commands.push(waiting);
       }
       repaint.push(node.id);
     }
@@ -734,6 +739,18 @@ export class RolloutValidations {
   private deleteArchivedAgents(state: WorkspaceState, now: number): WorkspaceCommand[] {
     return state.nodes.filter(node => node.archivedAt && now - Date.parse(node.archivedAt) >= ARCHIVED_VALIDATION_AGENT_KEPT_MS && this.validationAgentOf(state, node.id))
       .map(node => ({ type: 'node.delete' as const, id: node.id }));
+  }
+  /** Needs me on the rollout while its hidden validation agent waits for the person: a permission, a question or a Codex approval.
+   * An agent on the map asks on its own card, and Claude at its idle prompt waits for nothing. Each wait and each time the agent is
+   * hidden again is a cycle of its own, so an agent hidden while it still waits asks on the rollout again. */
+  private waitingForInput(state: WorkspaceState, agentNodeId: string): { reason: 'input'; note: string; eventId: string } | { reason: null } {
+    const agent = findById(state.nodes, agentNodeId);
+    if (!agent?.hiddenAt || isOffMap(agent, state.nodes) || agent.attention !== 'input') return { reason: null };
+    const data = findById(state.resources, agent.resourceId)?.data, sessionId = data?.sessionId;
+    // A hook recorded after Claude's idle prompt, such as SessionEnd, leaves the item as the idle prompt left it.
+    if ((data?.provider ?? 'claude') === 'claude' && agent.attentionNote === 'Agent waiting') return { reason: null };
+    if (typeof sessionId === 'string' && this.store.agentObservation(sessionId)?.event === 'Notification:idle_prompt') return { reason: null };
+    return { reason: 'input', note: 'Validation agent waiting for your input', eventId: `${agentNodeId}:${agent.attentionAt ?? 'input'}:${agent.hiddenAt}` };
   }
   /** Not working, waiting on no helper or background shell, and not held at a question: Claude's idle prompt only. */
   private atPrompt(state: WorkspaceState, agent: WorkspaceState['nodes'][number]) {
@@ -904,7 +921,7 @@ export class RolloutValidations {
     });
   }
   private async observation(nodeId: string) {
-    const snapshot = await this.resources.cached(nodeId).catch(() => null);
+    const snapshot = await this.resources.lastProviderRead(nodeId).catch(() => null);
     const detail = snapshot?.detail as unknown as RolloutObservation | undefined;
     return detail && 'jobs' in detail ? detail : undefined;
   }

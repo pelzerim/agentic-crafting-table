@@ -144,9 +144,10 @@ function overflowActions(document: Document, actions: HTMLElement, more: HTMLBut
       }
     }
     if (row.isConnected) {
+      const visible = new Set(shown());
       giveRoom(yielding, overflows);
-      // A folded control's stand-in joins the menu.
-      for (const control of shown()) { control.setAttribute('data-view-overflow', ''); collapsed.push(control); more.hidden = false; }
+      // A folded control's stand-in joins the menu; the actions that already fit stay where they are.
+      for (const control of shown()) if (!visible.has(control)) { control.setAttribute('data-view-overflow', ''); collapsed.push(control); more.hidden = false; }
       row.toggleAttribute('data-view-tight', overflows());
     }
     collapsed = [...actions.querySelectorAll<HTMLElement>('[data-view-overflow]')].filter(control => collapsed.includes(control));

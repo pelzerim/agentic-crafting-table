@@ -19,6 +19,11 @@ export class ProviderConnections {
     const adapter = this.adapters.get(providerId); if (!adapter) throw new Error('Provider is not installed');
     signal.throwIfAborted(); const result = await adapter.accounts(signal); signal.throwIfAborted(); return result;
   }
+  /** The enabled connections of a provider, the default first. */
+  enabled(providerId: string) {
+    if (!this.adapters.has(providerId)) throw new Error('Provider is not installed');
+    return this.read().filter(item => item.providerId === providerId && item.enabled).sort((a, b) => Number(b.isDefault) - Number(a.isDefault));
+  }
   resolve(providerId: string, connectionId?: string) {
     if (!this.adapters.has(providerId)) throw new Error('Provider is not installed');
     const connection = this.read().find(item => item.providerId === providerId && (connectionId ? item.id === connectionId : item.isDefault));

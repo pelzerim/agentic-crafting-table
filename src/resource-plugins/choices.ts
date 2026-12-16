@@ -1,5 +1,4 @@
 import type { ChoiceConfirm, ChoiceSource, JsonObject, ResourceChoices, ResourceViewServices } from './types.ts';
-import { canonical } from '../../packages/core/control.ts';
 type Services = Pick<ResourceViewServices, 'runAction'>;
 const bounded = (value: unknown, max: number, optional = false) => optional && value === undefined || typeof value === 'string' && Boolean(value.trim()) && value.length <= max;
 const freeField = (field: unknown, context: JsonObject, taken: readonly unknown[] = []) => typeof field === 'string' && /^[a-z][A-Za-z0-9]{0,39}$/.test(field) && !['value', 'requestId', ...Object.keys(context), ...taken].includes(field);
@@ -11,26 +10,14 @@ function validPick(pick: ChoiceConfirm['pick'], context: JsonObject, taken: unkn
 }
 function validConfirm(confirm: ChoiceConfirm | undefined, context: JsonObject) {
   if (confirm === undefined) return true;
-  if (!confirm || typeof confirm !== 'object' || !bounded(confirm.prompt, 500) || !bounded(confirm.action, 60) || !bounded(confirm.note, 300, true)) return false;
+  if (!confirm || typeof confirm !== 'object' || !bounded(confirm.prompt, 500) || !bounded(confirm.action, 60) || !bounded(confirm.note, 300, true) || !bounded(confirm.back, 40, true)) return false;
   const text = confirm.text;
   return (text === undefined || Boolean(text) && typeof text === 'object' && freeField(text.field, context)
-    && bounded(text.label, 80) && bounded(text.placeholder, 200, true) && Number.isSafeInteger(text.maxLength) && text.maxLength >= 1 && text.maxLength <= 60_000) && validPick(confirm.pick, context, text?.field);
+    && bounded(text.label, 80) && bounded(text.placeholder, 200, true) && (text.required === undefined || typeof text.required === 'boolean') && Number.isSafeInteger(text.maxLength) && text.maxLength >= 1 && text.maxLength <= 60_000) && validPick(confirm.pick, context, text?.field);
 }
-/** A saved answer (`cachedAt`) resolves at once; the live one is then read in the background and reaches
- * `onRefresh` only when it differs. A failed refresh keeps the saved menu: applying an outdated choice fails. */
-export async function loadResourceChoices(services: Services, actionId: string, runtime?: string, onRefresh?: (choices: ResourceChoices) => void): Promise<ResourceChoices> {
-  const value = validChoices(await (runtime ? services.runAction(runtime, { operation: actionId }) : services.runAction('resource.action', { actionId, input: { cached: true } })));
-  if (!runtime && value.cachedAt !== undefined) {
-    const saved = canonical(withoutCachedAt(value));
-    void services.runAction('resource.action', { actionId, input: { refresh: true } }).then(validChoices).then(live => {
-      const fresh = withoutCachedAt(live);
-      if (canonical(fresh) !== saved) onRefresh?.(fresh);
-    }).catch(() => {});
-  }
-  return value;
-}
-function withoutCachedAt(choices: ResourceChoices): ResourceChoices {
-  const live = { ...choices }; delete live.cachedAt; return live;
+/** A person's ask: a provider action answers from the item's saved read when it can (ACTION-BEST-EFFORT), else reads once. */
+export async function loadResourceChoices(services: Services, actionId: string, runtime?: string): Promise<ResourceChoices> {
+  return validChoices(await (runtime ? services.runAction(runtime, { operation: actionId }) : services.runAction('resource.action', { actionId, input: { cached: true } })));
 }
 function validChoices(answer: unknown): ResourceChoices {
   const value = answer as ResourceChoices;
@@ -44,6 +31,7 @@ export function choiceInput(choices: ResourceChoices, value: string, text?: stri
   const option = choices.options.find(option => option.id === value && !option.disabled);
   if (!option) throw new Error('This choice is unavailable. Reopen the menu.');
   const field = option.confirm?.text, pick = option.confirm?.pick, answer = picked ?? pick?.options[0]?.id;
+  if (field?.required && text !== undefined && !text.trim()) throw new Error(`${field.label} is required.`);
   if (field && text && text.length > field.maxLength) throw new Error(`${field.label} can be at most ${field.maxLength.toLocaleString('en-US')} characters.`);
   if (pick && !pick.options.some(entry => entry.id === answer)) throw new Error('This choice is unavailable. Reopen the menu.');
   return { ...choices.context, value, ...(field && text?.trim() ? { [field.field]: text } : {}), ...(pick ? { [pick.field]: answer! } : {}), requestId: crypto.randomUUID() };
@@ -103,27 +91,25 @@ export function openResourceChoices(trigger: HTMLButtonElement, services: Servic
   document.addEventListener('pointerdown', outside, true); document.addEventListener('keydown', key, true); document.addEventListener('scroll', scroll, true); document.defaultView?.addEventListener('resize', place);
   menu.oncontextmenu = event => { event.preventDefault(); event.stopPropagation(); close(true); };
   place();
-  // The choices on screen; a refresh with the same entries replaces them here only, so a confirmation stays open.
-  let onScreen: ResourceChoices | undefined;
   const narrow = (loaded: ResourceChoices) => labels.only ? { ...loaded, options: loaded.options.filter(option => option.id === labels.only) } : loaded;
-  const visible = (choices: ResourceChoices) => canonical({ current: choices.current, prompt: choices.prompt, options: choices.options });
   const show = (loaded: ResourceChoices) => {
     if (disposed) return;
     const choices = narrow(loaded);
     if (!choices.options.length) throw new Error('This action is unavailable right now. Refresh and try again.');
-    onScreen = choices;
     menu.replaceChildren(); delete menu.dataset.irreversible;
-    const cancel = document.createElement('button'); cancel.type = 'button'; cancel.setAttribute('role', 'menuitem'); cancel.textContent = actions.dismissLabel ?? 'Cancel'; cancel.setAttribute('aria-label', actions.dismissLabel ?? 'Cancel'); cancel.className = 'resource-choice-cancel';
+    // A provider menu's way out says what stays; only a menu of a local runtime action closes with Cancel.
+    const wayOut = actions.irreversible ? actions.dismissLabel : actions.runtime ? 'Cancel' : undefined;
+    const cancel = document.createElement('button'); cancel.type = 'button'; cancel.setAttribute('role', 'menuitem'); cancel.textContent = wayOut ?? ''; cancel.setAttribute('aria-label', wayOut ?? ''); cancel.className = 'resource-choice-cancel';
     cancel.onclick = () => close(true);
     if (actions.irreversible) { menu.dataset.irreversible = ''; menu.append(cancel); }
     const direct = choices.options.length === 1 && labels.only && choices.options[0].confirm && !choices.options[0].disabled;
     if (choices.prompt && !direct) { const prompt = document.createElement('p'); prompt.className = 'resource-choice-prompt'; prompt.textContent = choices.prompt; menu.append(prompt); }
     const apply = (option: ResourceChoices['options'][number], text?: string, picked?: string) => {
       if (busy || disposed) return;
-      const input = choiceInput(onScreen ?? choices, option.id, text, picked);
+      const input = choiceInput(choices, option.id, text, picked);
       if (choose) { close(true); choose(input); return; }
       busy = true; trigger.disabled = true; report(labels.pending); close(true);
-      void (actions.runtime ? services.runAction(actions.runtime, { operation: actions.apply, ...input }) : services.runAction('resource.action', { actionId: actions.apply, input }))
+      void (actions.runtime ? services.runAction(actions.runtime, { operation: actions.apply, ...input }) : services.runAction('resource.action', { actionId: actions.apply, input: { ...input, answerAtOnce: true } }))
         // Re-enable and clear the pending label before refreshing, so the refreshed view decides the final state and notice.
         .then(() => { trigger.disabled = false; report(''); return updated(); }).catch(error => { trigger.disabled = false; report(error.message ?? String(error)); });
     };
@@ -136,13 +122,14 @@ export function openResourceChoices(trigger: HTMLButtonElement, services: Servic
       box.className = 'resource-choice-confirm'; box.setAttribute('role', 'group'); box.setAttribute('aria-label', option.label);
       subject.textContent = own?.prompt ?? (choices.options.length === 1 && choices.prompt ? choices.prompt : `${option.label}?`);
       text.append(subject, own ? own.note ? ` ${own.note}` : '' : ' This can’t be undone from here.');
-      for (const [control, label] of [[back, direct ? 'Cancel' : 'Back'], [go, own?.action ?? labels.confirm ?? 'Confirm']] as const) { control.type = 'button'; control.setAttribute('role', 'menuitem'); control.textContent = label; }
+      for (const [control, label] of [[back, own?.back ?? (direct && actions.irreversible ? actions.dismissLabel : 'Back')], [go, own?.action ?? labels.confirm ?? 'Confirm']] as const) { control.type = 'button'; control.setAttribute('role', 'menuitem'); control.textContent = label; }
       go.className = 'resource-choice-go';
       let field: HTMLTextAreaElement | undefined, fieldLabel: HTMLLabelElement | undefined;
       if (own?.text) {
         fieldLabel = document.createElement('label'); fieldLabel.className = 'resource-choice-text'; fieldLabel.textContent = own.text.label;
         field = document.createElement('textarea'); field.rows = 3; field.maxLength = own.text.maxLength; if (own.text.placeholder) field.placeholder = own.text.placeholder;
         fieldLabel.append(field);
+        if (own.text.required) { const typed = field; go.disabled = true; typed.required = true; typed.oninput = () => { go.disabled = !typed.value.trim(); }; }
       }
       let picked = own?.pick?.options[0]?.id;
       const pick = own?.pick ? renderChoicePick(document, own.pick, id => { picked = id; place(); }) : [];
@@ -162,7 +149,7 @@ export function openResourceChoices(trigger: HTMLButtonElement, services: Servic
       options.set(button, button.disabled); menu.append(button);
     }
     if (direct) { cancel.remove(); confirm(options.keys().next().value!, choices.options[0]); return; }
-    if (!choices.current && !actions.irreversible) menu.append(cancel);
+    if (!choices.current && !actions.irreversible && wayOut) menu.append(cancel);
     place(); (actions.irreversible ? cancel : menu.querySelector<HTMLButtonElement>('button:not(:disabled)'))?.focus();
   };
   const failed = (error: Error) => {
@@ -171,11 +158,6 @@ export function openResourceChoices(trigger: HTMLButtonElement, services: Servic
     const alert = document.createElement('p'); alert.setAttribute('role', 'alert'); alert.textContent = error.message ?? String(error); menu.replaceChildren(alert); place();
     if (labels.reportLoad) report(alert.textContent);
   };
-  const refreshed = (live: ResourceChoices) => {
-    if (disposed || busy || !onScreen) return;
-    if (visible(narrow(live)) === visible(onScreen)) { onScreen = narrow(live); return; }
-    try { show(live); } catch (error) { failed(error as Error); }
-  };
-  void loadResourceChoices(services, actions.load, actions.runtime, refreshed).then(show).catch(failed);
+  void loadResourceChoices(services, actions.load, actions.runtime).then(show).catch(failed);
   return close;
 }

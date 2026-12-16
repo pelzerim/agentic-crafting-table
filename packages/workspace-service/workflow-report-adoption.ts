@@ -15,8 +15,8 @@ export type ReportAdoptionOutcome = 'adopted' | 'tracked' | 'unrelated' | 'pendi
 
 export interface WorkflowReportAdoptionOptions {
   storage: PluginStorage; control: WorkspaceControl; enabled: () => boolean;
-  /** `cached` is the pull request's last read; `checkedAt` says when that read was stored, without decoding it. */
-  resources: { cached(nodeId: string): Promise<{ detail?: unknown } | null>; checkedAt(resourceId: string): number | undefined };
+  /** `lastProviderRead` is the pull request's last read; `checkedAt` says when that read was stored, without decoding it. */
+  resources: { lastProviderRead(nodeId: string): Promise<{ detail?: unknown } | null>; checkedAt(resourceId: string): number | undefined };
   reviews: { reports(nodeId: string, comments: WorkflowBotComment[]): Promise<ReportedWorkflowRun[]>; adopt(nodeId: string, report: { runId: number; commentId: number }, signal: AbortSignal): Promise<ReportAdoptionOutcome> };
   changed: () => Promise<void>; allowed?: () => boolean; now?: () => number;
 }
@@ -56,7 +56,7 @@ export class WorkflowReportAdoption {
       visited.add(resourceId);
       const checkedAt = this.options.resources.checkedAt(resourceId), retryAt = this.retryAt.get(resourceId);
       if (checkedAt === undefined || (retryAt === undefined ? this.readAt.get(resourceId) === checkedAt : retryAt > this.now())) continue;
-      const detail = (await this.options.resources.cached(node.id).catch(() => null))?.detail as { pull?: { state?: unknown; merged?: unknown }; discussion?: unknown } | undefined;
+      const detail = (await this.options.resources.lastProviderRead(node.id).catch(() => null))?.detail as { pull?: { state?: unknown; merged?: unknown }; discussion?: unknown } | undefined;
       if (!detail?.pull || !Array.isArray(detail.discussion)) continue;
       this.readAt.set(resourceId, checkedAt); this.retryAt.delete(resourceId);
       try {

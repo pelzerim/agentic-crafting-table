@@ -1,5 +1,5 @@
 import type { AttentionOutcome, AttentionReason } from '../graph/attention.ts';
-import type { ResourceIndicator } from './indicators.ts';
+import type { CardFill, ResourceIndicator } from './indicators.ts';
 import type { ViewContribution } from '../../packages/plugin-sdk/host.ts';
 export type JsonValue = string | number | boolean | null | JsonValue[] | JsonObject;
 export type JsonObject = { [key: string]: JsonValue };
@@ -14,6 +14,8 @@ export interface MapSizePreset {
   fieldLines?: number;
   showType?: boolean;
   iconOnly?: boolean;
+  /** Draws the summary under the title also when the card has cues; a Needs me reason then stays in the cue row. */
+  summaryWithCues?: boolean;
   /** Dotted data path to at most 24 `{ tone, style }` pips drawn above the summary. */
   pips?: string;
   /** Draws the card pips the type's presentation sets on the node (`ServiceHost.presentation` `pips`), with their count line. */
@@ -194,7 +196,8 @@ export interface ResourcePluginDefinition {
   /** Omit for provider-created outputs that should not appear in Add item. */
   /** `hotkey` picks the type with one letter while the creation ring is open. */
   /** `titleFromPath` names a data field holding a path: a new item whose name is left empty is called after that path's last part. */
-  creation?: { label: string; shortLabel?: string; hotkey?: string; labelByField?: { field: string; labels: Readonly<Record<string, string>> }; titleLabel?: string; mode?: 'fields' | 'url'; urlFallback?: boolean; fileFallback?: boolean; group?: 'url'; urlPlaceholder?: string; requires?: 'runtime'; action?: string; fields?: ResourceFields; resume?: boolean; titleFromPath?: string };
+  /** `connectionField` names a creation field whose value is the provider connection the new item reads through (its options list the connections). */
+  creation?: { label: string; shortLabel?: string; hotkey?: string; labelByField?: { field: string; labels: Readonly<Record<string, string>> }; titleLabel?: string; mode?: 'fields' | 'url'; urlFallback?: boolean; fileFallback?: boolean; group?: 'url'; urlPlaceholder?: string; requires?: 'runtime'; action?: string; fields?: ResourceFields; resume?: boolean; titleFromPath?: string; connectionField?: string };
   matchInput?: (input: string) => ResourceDraft | undefined;
   /** Stable provider identity within one connection. Runs only in the trusted
    * backend registry; omitted from the serialized renderer/MCP description. */
@@ -254,10 +257,14 @@ export interface ResourceSnapshot {
   pollWithinMs?: number;
   /** The provider considers the item finished. A change mirrors onto the map's Mark done. */
   done?: boolean;
+  /** A status tint for the card's face while the item is not done; absent is the plain card. */
+  cardFill?: CardFill;
   /** Supplemental description only; never a source of lifecycle or attention state. */
   activitySummary?: { text: string; revision: string; generatedAt: string; model?: string };
   /** Set by the host while it shows a person's change before the provider confirms it ("Merged · confirming"). */
   pending?: string;
+  /** Set by the host when the person's last change was sent but got no answer: the provider's sentence, shown while the change is still pending. */
+  unconfirmed?: string;
   /** Set by the host when the person's last change did not go through and was taken back. */
   reverted?: { requestId: string; message: string };
 }
@@ -285,15 +292,17 @@ export interface ResourceAction {
   /** A write made in the person's name. Agent tools run it while Settings → General → Agents may act
    * for you is on, and refuse it while it is off. */
   actsForPerson?: boolean;
-  /** Explicit durable mutation returning a confirmed snapshot for map/cache sync. */
+  /** Explicit durable mutation returning a confirmed snapshot for map/cache sync, or, when the provider confirmed the write but
+   * the read after it failed, `refreshFailed` with that read's error code (`readAfterWrite`): the write is done and the next poll reads the item. */
   updatesSnapshot?: boolean;
   /** While the item has unresolved blockers, choices from this read-only action
    * name them and read “… anyway”; this write then needs that acknowledgement. */
   heedsBlockers?: boolean;
-  /** For a read-only action returning `ResourceChoices`: the host saves the last answer per item and
-   * returns it at once to an ask with input `cached: true` (marked `cachedAt`), while the caller asks
-   * again with `refresh: true`. Any write on the item forgets it. */
-  cacheChoices?: boolean;
+  /** For a read-only action returning `ResourceChoices`: the same choices built from the item's saved read, without
+   * a request (ACTION-BEST-EFFORT). The host answers an ask with input `cached: true` (a person opening a menu) from it;
+   * undefined when the saved read lacks what the choices need, and the host then runs the action. It throws to refuse,
+   * as the action would. The action and this function build the choices with one shared function. */
+  savedChoices?(snapshot: ResourceSnapshot, resource: ResourceRecord): ResourceChoices | undefined;
   /** For a read-only action: the host runs it on every ask and never saves what it returns. For results
    * that must not be copied into the workspace database, such as the text of a file. */
   uncached?: boolean;
@@ -476,18 +485,20 @@ export interface ResourceMenuGroup {
   when?: { plugin: string; setting: string };
 }
 
-/** `irreversible` lists Cancel first with focus and asks again before applying a picked option.
- * With `pickConfirms`, the loaded prompt is that question and picking an option answers it.
- * `dismissLabel` names the way out when “Cancel” would read as the action itself. */
-export interface ChoiceSource { load: string; apply: string; loadingLabel?: string; runtime?: string; irreversible?: boolean; pickConfirms?: boolean; dismissLabel?: string }
+/** `irreversible` lists its way out, `dismissLabel`, first with focus and asks again before applying a picked option;
+ * the way out says what stays (“Keep running”, “Don’t merge”), never “Cancel”, which reads as an action (ACTION-BEST-EFFORT).
+ * With `pickConfirms`, the loaded prompt is that question and picking an option answers it. */
+export type ChoiceSource = { load: string; apply: string; loadingLabel?: string; runtime?: string; pickConfirms?: boolean }
+  & ({ irreversible?: false; dismissLabel?: undefined } | { irreversible: true; dismissLabel: string });
 /** Map nodes/links to highlight while an option is hovered. */
 export interface ChoiceHighlight { nodes: string[]; links: string[] }
 /** One answer of a confirmation's pick: its `plan` lines and `foot` say what confirming with it will do. */
 export interface ChoicePickOption { id: string; label: string; note?: string; plan?: { name: string; text: string; tone?: 'do' | 'risk' }[]; foot?: string }
 /** Picking the option asks again in place: `prompt`, then `note`, an optional free-text
- * field sent as `input[text.field]` when not blank, an optional `pick` of one answer (the first
- * checked) sent as `input[pick.field]`, Back and an `action` button. */
-export interface ChoiceConfirm { prompt: string; note?: string; action: string; text?: { field: string; label: string; placeholder?: string; maxLength: number }; pick?: { field: string; label: string; options: ChoicePickOption[] } }
+ * field sent as `input[text.field]` when not blank (with `required`, the action stays unavailable while it is blank), an optional `pick` of one answer (the first
+ * checked) sent as `input[pick.field]`, the way back and an `action` button. `back` names the way back
+ * by what stays (“Keep open”, “Don’t page”); Back by default. */
+export interface ChoiceConfirm { prompt: string; note?: string; action: string; back?: string; text?: { field: string; label: string; placeholder?: string; maxLength: number; required?: boolean }; pick?: { field: string; label: string; options: ChoicePickOption[] } }
 export interface ResourceChoices {
   /** Empty when no option is currently selected (a confirmation, not a status). */
   current: string; context: JsonObject;
@@ -495,8 +506,6 @@ export interface ResourceChoices {
   prompt?: string;
   /** `view` opens the item's view with this request instead of applying the option there and then. */
   options: { id: string; label: string; description?: string; disabled?: boolean; highlight?: ChoiceHighlight; confirm?: ChoiceConfirm; view?: string }[];
-  /** Set by the host on a saved answer to a `cacheChoices` action: when it was read (ms). */
-  cachedAt?: number;
 }
 
 /** Native conversation metadata; never transcript contents or launch commands. */

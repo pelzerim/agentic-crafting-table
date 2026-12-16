@@ -1,5 +1,6 @@
-import type { JsonValue, ResourcePluginConnector, ResourceRecord, ResourceSnapshot } from '../../types.ts';
+import type { JsonObject, JsonValue, ResourceChoices, ResourceOptimism, ResourcePluginConnector, ResourceRecord, ResourceSnapshot } from '../../types.ts';
 import type { ResourceIndicator } from '../../indicators.ts';
+import { readAfterWrite } from '../../write-result.ts';
 import { ISSUE_STATES, issueLifecycle } from '../../../../packages/provider-runtime/github.ts';
 import type { GitHubClient, GitHubComment, GitHubIssue, IssueLifecycle, IssueStateChoice, PullIdentity } from '../../../../packages/provider-runtime/github.ts';
 
@@ -20,13 +21,35 @@ function issueComments(comments: GitHubComment[]) {
   return { comments: kept.reverse(), commentsTotal: comments.length };
 }
 
+/** The label, done flag, activity and cue an issue in this state shows. */
+function stateFacts(lifecycle: IssueLifecycle) {
+  const label = ISSUE_STATE_LABELS[lifecycle], closed = lifecycle !== 'open';
+  return { done: closed, activity: closed ? 'complete' as const : 'idle' as const, label, indicators: [{ id: 'state', label, ...CUE[lifecycle], showLabel: true, ...(closed ? { stage: 'done' as const } : {}) }] };
+}
+
 function snapshot(key: PullIdentity, issue: GitHubIssue, comments: GitHubComment[]): ResourceSnapshot {
-  const lifecycle = issueLifecycle(issue), label = ISSUE_STATE_LABELS[lifecycle], closed = lifecycle !== 'open';
-  return { title: issue.title, done: closed, activity: closed ? 'complete' : 'idle', attention: 'none', connection: 'connected', observedAt: new Date().toISOString(), label,
-    indicators: [{ id: 'state', label, ...CUE[lifecycle], showLabel: true, ...(closed ? { stage: 'done' as const } : {}) }],
+  const lifecycle = issueLifecycle(issue);
+  return { title: issue.title, attention: 'none', connection: 'connected', observedAt: new Date().toISOString(), ...stateFacts(lifecycle),
     detail: { number: issue.number, title: issue.title, body: issue.body ?? '', state: issue.state, lifecycle, author: issue.user?.login ?? 'Deleted user',
       labels: issue.labels.map(label => label.name), assignees: issue.assignees.map(user => user.login), createdAt: issue.created_at, updatedAt: issue.updated_at, ...(issue.closed_at ? { closedAt: issue.closed_at } : {}),
       url: `https://github.com/${key.owner}/${key.repo}/issues/${issue.number}`, ...issueComments(comments) } };
+}
+
+const savedLifecycle = (snapshot: ResourceSnapshot) => {
+  const lifecycle = snapshot.detail?.lifecycle;
+  return typeof lifecycle === 'string' && lifecycle in ISSUE_STATE_LABELS ? lifecycle as IssueLifecycle : undefined;
+};
+const stateChoices = (resourceId: string, current: IssueLifecycle): ResourceChoices =>
+  ({ current, context: { expectedState: current, sourceResourceId: resourceId }, options: ISSUE_STATES.map(state => ({ id: state, label: CHOICE_LABELS[state] })) });
+
+/** Changing the state: the chosen state at once; a read in that state confirms it, any other contradicts it. */
+function stateOptimism(snapshot: ResourceSnapshot, input: JsonObject): ResourceOptimism | undefined {
+  const value = input.value as IssueStateChoice, current = savedLifecycle(snapshot);
+  if (!current || !ISSUE_STATES.includes(value) || value === current) return undefined;
+  const facts = stateFacts(value), number = snapshot.detail?.number;
+  return { snapshot: { ...snapshot, ...facts, indicators: [...facts.indicators, ...(snapshot.indicators ?? []).filter(cue => cue.id !== 'state')],
+    detail: { ...snapshot.detail, lifecycle: value, state: value === 'open' ? 'open' : 'closed' } },
+  pending: `${facts.label} · confirming`, subject: `${value === 'open' ? 'Reopening' : 'Closing'} #${number ?? '?'}`, landed: read => { const after = savedLifecycle(read); return after ? after === value : undefined; } };
 }
 
 export function githubIssueConnector(clientFor: (resource: ResourceRecord) => GitHubClient): ResourcePluginConnector {
@@ -36,16 +59,13 @@ export function githubIssueConnector(clientFor: (resource: ResourceRecord) => Gi
     // Sequential reads stop at rate-limit/auth failures; an issue without comments needs no second read.
     return snapshot(key, issue, issue.comments ? await client.comments(key, signal) : []);
   };
-  const changed = async (resource: ResourceRecord, signal: AbortSignal, done: string) => {
-    try { return await read(resource, signal); }
-    catch { throw Object.assign(new Error(`${done}, but refresh failed. Check GitHub before trying again.`), { outcomeUnknown: true }); }
-  };
+  const changed = (resource: ResourceRecord, signal: AbortSignal, done: string) => readAfterWrite(() => read(resource, signal), signal, `${done}, but refresh failed. Check GitHub before trying again.`, 'GitHub');
   return {
     pollIntervalMs: 60_000,
     load: read,
     actions: () => [
-      { id: 'issue.state.options', label: 'Available states', readOnly: true },
-      { id: 'issue.state.set', label: 'Change GitHub issue state', readOnly: false, updatesSnapshot: true,
+      { id: 'issue.state.options', label: 'Available states', readOnly: true, savedChoices: (saved, resource) => { const current = savedLifecycle(saved); return current && stateChoices(resource.id, current); } },
+      { id: 'issue.state.set', label: 'Change GitHub issue state', readOnly: false, updatesSnapshot: true, optimistic: stateOptimism,
         description: 'Close the issue as completed or not planned, or reopen it, on GitHub. Use fresh options and a unique requestId; never retry an uncertain request with a new ID.',
         inputFields: Object.fromEntries(['value', 'expectedState', 'sourceResourceId', 'requestId'].map(key => [key, { label: key, kind: 'text' as const, required: true }])) },
       { id: 'issue.state.complete', label: 'Mirror Mark done to GitHub', readOnly: false, updatesSnapshot: true, completion: true,
@@ -56,23 +76,20 @@ export function githubIssueConnector(clientFor: (resource: ResourceRecord) => Gi
       const client = clientFor(resource), key = identity(resource);
       if (actionId === 'issue.pulls') return { pulls: (await client.issuePulls(key, signal)).map(pull => ({ ...pull })) };
       if (actionId === 'issue.state.options') {
-        const current = issueLifecycle(await client.issue(key, signal));
-        return { current, context: { expectedState: current, sourceResourceId: resource.id }, options: ISSUE_STATES.map(state => ({ id: state, label: CHOICE_LABELS[state] })) };
+        return stateChoices(resource.id, issueLifecycle(await client.issue(key, signal))) as unknown as JsonValue;
       }
       if (!['issue.state.set', 'issue.state.complete'].includes(actionId) || input.sourceResourceId !== resource.id) throw new Error('This GitHub issue action belongs to another item.');
-      const issue = await client.issue(key, signal), current = issueLifecycle(issue);
       if (actionId === 'issue.state.complete') {
-        const done = input.done === 'true';
+        const done = input.done === 'true', current = issueLifecycle(await client.issue(key, signal));
         if ((current !== 'open') === done) return { snapshot: await read(resource, signal) } as unknown as JsonValue;
         await client.setIssueState(key, done ? 'completed' : 'open', signal);
-        return { snapshot: await changed(resource, signal, done ? 'Issue closed' : 'Issue reopened') } as unknown as JsonValue;
+        return changed(resource, signal, done ? 'Issue closed' : 'Issue reopened');
       }
       const value = input.value as IssueStateChoice;
       if (!ISSUE_STATES.includes(value)) throw new Error('Choose open, completed or not planned.');
-      if (input.expectedState !== current) throw new Error('This issue changed on GitHub. Refresh it and choose again.');
-      if (value === current) return { snapshot: await read(resource, signal) } as unknown as JsonValue;
+      if (value === input.expectedState) return { snapshot: await read(resource, signal) } as unknown as JsonValue;
       await client.setIssueState(key, value, signal);
-      return { snapshot: await changed(resource, signal, value === 'open' ? 'Issue reopened' : 'Issue closed') } as unknown as JsonValue;
+      return changed(resource, signal, value === 'open' ? 'Issue reopened' : 'Issue closed');
     },
     async getContext(resource, signal) {
       const key = identity(resource), loaded = await read(resource, signal), detail = loaded.detail as { body: string; updatedAt: string; labels: string[]; comments: IssueComment[]; commentsTotal: number; url: string };

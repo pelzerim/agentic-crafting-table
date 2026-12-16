@@ -170,6 +170,12 @@
   grid-area: icon;
 }
 
+/* The open item's Needs me state takes a row of its own under the header, so it never widens the icon's column. */
+.expanded .card-heading:has(> .item-frame-slot > .view-header) > .item-needs {
+  grid-column: 1 / -1;
+  justify-self: start;
+}
+
 .expanded .card-heading:has(> .item-frame-slot > .view-header) > .frame-title {
   grid-area: title;
   display: flex;

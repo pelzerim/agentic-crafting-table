@@ -7,9 +7,10 @@ import type { ShowShipTag } from './show-ship.ts';
 import { PULL_LIFECYCLES, PULL_STATE_CHANGES, PULL_STATE_DONE, pullStateChoices } from './pull-state.ts';
 import { pullLifecycle } from '../../../../packages/provider-runtime/github.ts';
 import type { PullLifecycle, PullStateChange } from '../../../../packages/provider-runtime/github.ts';
-import type { ResourceFields, ResourcePluginConnector, ResourceRecord, JsonValue } from '../../types.ts';
+import type { JsonObject, ResourceChoices, ResourceFields, ResourcePluginConnector, ResourceRecord, ResourceSnapshot, JsonValue } from '../../types.ts';
+import { readAfterWrite } from '../../write-result.ts';
 import { mergeChoices, mergeReadiness, pullKey, WHEN_READY_SUFFIX } from '../../../../packages/provider-runtime/github.ts';
-import type { GitHubClient, GitHubWorkflowRun, PullIdentity, PullMergeMethod } from '../../../../packages/provider-runtime/github.ts';
+import type { GitHubClient, GitHubPullRequest, GitHubWorkflowRun, PullIdentity, PullMergeMethod, PullMergeState } from '../../../../packages/provider-runtime/github.ts';
 import { isDeployRun, MERGE_ROLLOUT_WINDOW_MS, pullStatus, rolloutDiscoveryKey } from '../../../../packages/provider-runtime/github-status.ts';
 
 const MERGE_METHODS = ['SQUASH', 'MERGE', 'REBASE', 'QUEUE'];
@@ -18,6 +19,20 @@ const IMAGE_FIELDS: ResourceFields = { kind: { kind: 'text', label: 'kind', requ
 const MERGE_CHOICES = [...MERGE_METHODS, ...MERGE_METHODS.map(method => `${method}${WHEN_READY_SUFFIX}`), 'CANCEL_WHEN_READY'];
 const STATE_FIELDS: ResourceFields = { ...Object.fromEntries(['value', 'pullRequestId', 'expectedState', 'sourceResourceId', 'requestId'].map(key => [key, { label: key, kind: 'text' as const, required: true }])),
   comment: { label: 'Comment posted before closing', kind: 'text', required: false, multiline: true } };
+
+/** The Merge menu for the merge facts GitHub reported; an already merged PR is refused. */
+function mergeOptions(resourceId: string, state: PullMergeState): ResourceChoices {
+  const choices = mergeChoices(state);
+  if ('refusal' in choices) throw new Error(choices.refusal);
+  return { current: '', prompt: choices.prompt, context: { sourceResourceId: resourceId, pullRequestId: state.pullRequest.id, expectedHeadOid: state.pullRequest.headRefOid }, options: choices.options };
+}
+function stateOptions(resourceId: string, pull: Pick<PullMergeState['pullRequest'], 'id' | 'number' | 'title' | 'state' | 'isDraft' | 'merged'>): ResourceChoices {
+  const choices = pullStateChoices(pull);
+  if ('refusal' in choices) throw new Error(choices.refusal);
+  return { current: '', ...choices, context: { sourceResourceId: resourceId, pullRequestId: pull.id, expectedState: pullLifecycle(pull) } };
+}
+const showShipOptions = (resourceId: string, pull: GitHubPullRequest): ResourceChoices => ({ ...showShipChoices(pull), context: { sourceResourceId: resourceId, expectedTitle: pull.title } });
+const savedPull = (snapshot: ResourceSnapshot) => snapshot.detail?.pull as unknown as GitHubPullRequest | undefined;
 
 /** `showShip` reports whether the Show/Ship title actions are switched on; omitted, they are offered.
  * `viewer` names the signed-in login of a resource's account, whose own comments never count as unseen. */
@@ -70,13 +85,17 @@ export function githubPullRequestConnector(clientFor: (resource: ResourceRecord)
       // Deploys chained after a merge start later; keep looking for them promptly, then less often.
       return { ...(discovered.length ? { discovered } : {}), ...(recentlyMerged ? { pollWithinMs: now - mergedAt < 3_600_000 ? 60_000 : 300_000 } : {}), title: pull.title, dataPatch: labelPatch(pull), activity: pull.state === 'closed' ? 'complete' : 'idle', attention: 'none', connection: 'connected',
         label: status.label, indicators: status.indicators, attentionReason: status.attention, ...(status.attentionNote ? { attentionNote: status.attentionNote } : {}), ...(status.attentionEventId ? { attentionEventId: status.attentionEventId } : {}),
-        observedAt: new Date().toISOString(), detail: { pull, status: status.state, ...(queue?.queued ? { queuePosition: queue.position } : {}),
+        observedAt: new Date().toISOString(), detail: { pull, status: status.state, ...(queue?.merge ? { merge: queue.merge as unknown as JsonObject } : {}), ...(queue?.queued ? { queuePosition: queue.position } : {}),
           ...(queue?.mergeWhenReady ? { mergeWhenReady: { ...queue.mergeWhenReady, statusWithout: status.statusWithoutMergeWhenReady ?? status.state } } : {}), ...(status.failingChecks ? { failingChecks: status.failingChecks.slice(0, 20) } : {}), comments: status.comments, ...discussion, ...(login ? { viewer: login } : {}) } };
     },
     actions: () => [
       { id: 'reply', label: 'Reply to comment', readOnly: false, updatesSnapshot: true, inputFields: Object.fromEntries(['kind', 'commentId', 'body', 'sourceResourceId', 'requestId'].map(key => [key, { kind: 'text' as const, label: key, required: true }])) },
       { id: 'files', label: 'Changed files', readOnly: true, inputFields: { head: { kind: 'text', label: 'Head commit', required: true, pattern: '^[a-fA-F0-9]{40,64}$' }, base: { kind: 'text', label: 'Base commit', required: true, pattern: '^[a-fA-F0-9]{40,64}$' } } },
-      { id: 'pr.merge.options', label: 'Merge options', readOnly: true, heedsBlockers: true, cacheChoices: true },
+      { id: 'pr.merge.options', label: 'Merge options', readOnly: true, heedsBlockers: true, savedChoices: (snapshot, resource) => {
+        const merge = snapshot.detail?.merge as unknown as PullMergeState | undefined;
+        if (merge) return mergeOptions(resource.id, merge);
+        if (savedPull(snapshot)?.merged) throw new Error('This pull request is already merged.');
+      } },
       { id: 'pr.mergeReadiness', label: 'Merge readiness', readOnly: true, description: 'GitHub\'s merge state, review decision and head check rollup of the pull request.' },
       { id: 'pr.merge', label: 'Merge pull request', readOnly: false, updatesSnapshot: true, actsForPerson: true, heedsBlockers: true, optimistic: mergeOptimism,
         description: 'Merge the pull request or add it to its merge queue on GitHub, now or when ready (auto-merge), or cancel merge when ready. Acts for the person.',
@@ -84,11 +103,14 @@ export function githubPullRequestConnector(clientFor: (resource: ResourceRecord)
       { id: 'pr.updateBranch', label: 'Update branch', readOnly: false, updatesSnapshot: true, actsForPerson: true,
         description: 'Rebase the pull request\'s branch onto the current head of its base on GitHub, at the head commit it was read at. Acts for the person.',
         inputFields: Object.fromEntries(['pullRequestId', 'expectedHeadOid', 'sourceResourceId', 'requestId'].map(key => [key, { label: key, kind: 'text' as const, required: true }])) },
-      { id: 'pr.state.options', label: 'Pull request state options', readOnly: true, cacheChoices: true },
+      { id: 'pr.state.options', label: 'Pull request state options', readOnly: true, savedChoices: (snapshot, resource) => {
+        const pull = savedPull(snapshot);
+        if (pull?.node_id) return stateOptions(resource.id, { id: pull.node_id, number: pull.number, title: pull.title, state: pull.merged ? 'MERGED' : pull.state === 'closed' ? 'CLOSED' : 'OPEN', isDraft: pull.draft, merged: pull.merged });
+      } },
       { id: 'pr.state', label: 'Change pull request state', readOnly: false, updatesSnapshot: true, actsForPerson: true, optimistic: stateOptimism,
         description: 'Mark the pull request ready for review, convert it to a draft, close it (posting an optional comment first) or reopen it on GitHub. Acts for the person.',
         inputFields: STATE_FIELDS },
-      ...(options.showShip?.() === false ? [] : [{ id: 'pr.showShip.options', label: 'Show/Ship options', readOnly: true, cacheChoices: true },
+      ...(options.showShip?.() === false ? [] : [{ id: 'pr.showShip.options', label: 'Show/Ship options', readOnly: true, savedChoices: (snapshot: ResourceSnapshot, resource: ResourceRecord) => { const pull = savedPull(snapshot); return pull ? showShipOptions(resource.id, pull) : undefined; } },
         { id: 'pr.showShip', label: 'Tag pull request title', readOnly: false, updatesSnapshot: true, actsForPerson: true, optimistic: showShipOptimism,
           description: 'Add, switch or remove the [show]/[ship] tag at the start of the pull request title on GitHub. Acts for the person.',
           inputFields: Object.fromEntries(['value', 'expectedTitle', 'sourceResourceId', 'requestId'].map(key => [key, { label: key, kind: 'text' as const, required: true }])) }]),
@@ -101,13 +123,10 @@ export function githubPullRequestConnector(clientFor: (resource: ResourceRecord)
       if (action === 'reply') {
         if (input?.sourceResourceId !== resource.id || !['inline', 'discussion', 'review'].includes(String(input?.kind))) throw new Error('Reply belongs to another comment.');
         await client.reply(key, input!.kind as 'inline' | 'discussion' | 'review', Number(input!.commentId), String(input!.body), signal);
-        try { return { snapshot: await connector.load!(resource, signal) } as unknown as JsonValue; }
-        catch { throw Object.assign(new Error('Reply sent, but refresh failed. Check GitHub before sending again.'), { outcomeUnknown: true }); }
+        return readAfterWrite(() => connector.load!(resource, signal), signal, 'Reply sent, but refresh failed. Check GitHub before sending again.', 'GitHub');
       }
       if (action === 'pr.merge.options') {
-        const state = await client.mergeState(key, signal), choices = mergeChoices(state);
-        if ('refusal' in choices) throw new Error(choices.refusal);
-        return { current: '', prompt: choices.prompt, context: { sourceResourceId: resource.id, pullRequestId: state.pullRequest.id, expectedHeadOid: state.pullRequest.headRefOid }, options: choices.options };
+        return mergeOptions(resource.id, await client.mergeState(key, signal)) as unknown as JsonValue;
       }
       if (action === 'pr.mergeReadiness') return mergeReadiness(await client.mergeState(key, signal)) as unknown as JsonValue;
       if (action === 'pr.merge') {
@@ -118,21 +137,17 @@ export function githubPullRequestConnector(clientFor: (resource: ResourceRecord)
         if (cancel) await client.cancelMergeWhenReady(key, pullRequestId, signal);
         else await client.merge(key, { pullRequestId, expectedHeadOid, method, ...(whenReady ? { whenReady: true } : {}) }, signal);
         const done = cancel ? 'Merge when ready cancelled' : whenReady ? 'Merge when ready turned on' : method === 'QUEUE' ? 'Added to the merge queue' : 'Merged';
-        try { return { snapshot: await connector.load!(resource, signal) } as unknown as JsonValue; }
-        catch { throw Object.assign(new Error(`${done}, but refresh failed. Check GitHub before trying again.`), { outcomeUnknown: true }); }
+        return readAfterWrite(() => connector.load!(resource, signal), signal, `${done}, but refresh failed. Check GitHub before trying again.`, 'GitHub');
       }
       if (action === 'pr.updateBranch') {
         if (input?.sourceResourceId !== resource.id) throw new Error('This branch update belongs to another item. Review the pull request again.');
         const pullRequestId = String(input.pullRequestId), expectedHeadOid = String(input.expectedHeadOid);
         if (!/^[A-Za-z0-9_=-]{1,200}$/.test(pullRequestId) || !/^[a-f0-9]{40,64}$/i.test(expectedHeadOid)) throw new Error('This branch update is incomplete. Review the pull request again.');
         await client.updateBranch(key, { pullRequestId, expectedHeadOid }, signal);
-        try { return { snapshot: await connector.load!(resource, signal) } as unknown as JsonValue; }
-        catch { throw Object.assign(new Error('Branch updated, but refresh failed. Check GitHub before trying again.'), { outcomeUnknown: true }); }
+        return readAfterWrite(() => connector.load!(resource, signal), signal, 'Branch updated, but refresh failed. Check GitHub before trying again.', 'GitHub');
       }
       if (action === 'pr.state.options') {
-        const pull = (await client.mergeState(key, signal)).pullRequest, choices = pullStateChoices(pull);
-        if ('refusal' in choices) throw new Error(choices.refusal);
-        return { current: '', ...choices, context: { sourceResourceId: resource.id, pullRequestId: pull.id, expectedState: pullLifecycle(pull) } } as unknown as JsonValue;
+        return stateOptions(resource.id, (await client.mergeState(key, signal)).pullRequest) as unknown as JsonValue;
       }
       if (action === 'pr.state') {
         if (input?.sourceResourceId !== resource.id) throw new Error('This change belongs to another item. Review the pull request again.');
@@ -140,12 +155,10 @@ export function githubPullRequestConnector(clientFor: (resource: ResourceRecord)
         if (!PULL_STATE_CHANGES.includes(change) || !PULL_LIFECYCLES.includes(expected) || typeof pullRequestId !== 'string' || !/^[A-Za-z0-9_=-]{1,200}$/.test(pullRequestId) || comment !== undefined && typeof comment !== 'string')
           throw new Error('This change is incomplete. Review the pull request again.');
         await client.changeState(key, { pullRequestId, change, ...(typeof comment === 'string' ? { comment } : {}) }, signal);
-        try { return { snapshot: await connector.load!(resource, signal) } as unknown as JsonValue; }
-        catch { throw Object.assign(new Error(`${PULL_STATE_DONE[change]}, but refresh failed. Check GitHub before trying again.`), { outcomeUnknown: true }); }
+        return readAfterWrite(() => connector.load!(resource, signal), signal, `${PULL_STATE_DONE[change]}, but refresh failed. Check GitHub before trying again.`, 'GitHub');
       }
       if (action === 'pr.showShip.options') {
-        const pull = await client.pull(key, signal);
-        return { ...showShipChoices(pull), context: { sourceResourceId: resource.id, expectedTitle: pull.title } };
+        return showShipOptions(resource.id, await client.pull(key, signal)) as unknown as JsonValue;
       }
       if (action === 'pr.showShip') {
         if (input?.sourceResourceId !== resource.id) throw new Error('This title change belongs to another item. Review the pull request again.');
@@ -156,8 +169,7 @@ export function githubPullRequestConnector(clientFor: (resource: ResourceRecord)
         const title = taggedTitle(expectedTitle, tag), problem = titleProblem(title);
         if (problem) throw new Error(problem);
         await client.retitle(key, title, signal);
-        try { return { snapshot: await connector.load!(resource, signal) } as unknown as JsonValue; }
-        catch { throw Object.assign(new Error('Title updated, but refresh failed. Check GitHub before trying again.'), { outcomeUnknown: true }); }
+        return readAfterWrite(() => connector.load!(resource, signal), signal, 'Title updated, but refresh failed. Check GitHub before trying again.', 'GitHub');
       }
       if (action === 'files') {
         const check = async () => { const pull = await client.pull(key, signal); if (pull.head.sha !== input?.head || pull.base.sha !== input?.base) throw new Error('This comparison changed. Refresh the pull request before opening its files.'); return pull; };

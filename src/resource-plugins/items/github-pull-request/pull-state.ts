@@ -12,7 +12,7 @@ export function pullStateChoices(pull: Pick<PullMergeState['pullRequest'], 'numb
   const lifecycle = pullLifecycle(pull);
   if (lifecycle === 'merged') return { refusal: 'Merged pull requests can’t be closed, reopened or converted to a draft.' };
   const option = (id: PullStateChange): ResourceChoices['options'][number] => id === 'close' ? { id, label: 'Close pull request…', confirm: {
-    prompt: `Close #${pull.number} ${quote(pull.title)}?`, note: 'You can reopen it later.', action: 'Close pull request',
+    prompt: `Close #${pull.number} ${quote(pull.title)}?`, note: 'You can reopen it later.', action: 'Close pull request', back: 'Keep open',
     text: { field: 'comment', label: 'Comment (optional)', placeholder: 'Posted on the pull request before it closes', maxLength: 60_000 } } }
     : { id, label: { ready: 'Mark ready for review', draft: 'Convert to draft', reopen: 'Reopen pull request' }[id] };
   return { prompt: `Change #${pull.number} ${quote(pull.title)} on GitHub?`, options: stateChanges(lifecycle).map(option) };

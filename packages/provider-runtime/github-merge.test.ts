@@ -143,7 +143,7 @@ test('connector binds options to this PR and head, and returns the merged or que
 
   const r = githubFixture(), refreshing = githubPullRequestConnector(() => r.client), context = (await refreshing.execute!(resource, 'pr.merge.options', signal()) as any).context;
   r.delay(async () => { if (r.merges.length) throw new Error('offline'); });
-  await assert.rejects(refreshing.execute!(resource, 'pr.merge', signal(), { ...context, value: 'MERGE', requestId: 'x' }), (error: any) => error.outcomeUnknown === true && /Merged, but refresh failed/.test(error.message));
+  assert.deepEqual(await refreshing.execute!(resource, 'pr.merge', signal(), { ...context, value: 'MERGE', requestId: 'x' }), { done: true, note: 'Done on GitHub. Reading the item after it failed; it reads again on its next poll. Do not send this again.', refreshFailed: 'Error' });
   assert.equal(r.merges.length, 1);
 });
 
@@ -177,15 +177,17 @@ test('connector offers merge readiness as a read-only action of this PR', async 
 test('the merge state and queue reads carry whether auto-merge is allowed and already on', async () => {
   assert.match(MERGE_OPTIONS_QUERY, / viewerDefaultMergeMethod autoMergeAllowed pullRequest\(number: \$number\) \{/);
   assert.match(MERGE_OPTIONS_QUERY, / \} \} \} \} autoMergeRequest \{ enabledAt mergeMethod \} \} \} \}$/);
-  assert.match(MERGE_QUEUE_QUERY, /\{ isMergeQueueEnabled isInMergeQueue mergeQueueEntry \{ position \} autoMergeRequest \{ enabledAt mergeMethod \} headRefOid /);
+  assert.match(MERGE_QUEUE_QUERY, / viewerDefaultMergeMethod autoMergeAllowed pullRequest\(number: \$number\) \{ id number title state isDraft merged baseRefName baseRefOid mergeStateStatus isMergeQueueEnabled isInMergeQueue mergeQueueEntry \{ position \} autoMergeRequest \{ enabledAt mergeMethod \} headRefOid /);
   const f = githubFixture(), enabledAt = '2026-10-30T09:00:00Z';
   let read = await f.client.mergeState(key, signal());
   assert.equal(read.autoMergeAllowed, false); assert.equal(read.pullRequest.autoMergeRequest, null);
-  assert.deepEqual(await f.client.mergeQueue(key, signal()), { queued: false, position: null });
+  const { merge, ...queue } = (await f.client.mergeQueue(key, signal()))!;
+  assert.deepEqual(queue, { queued: false, position: null });
+  assert.deepEqual(merge, { ...read, pullRequest: { ...read.pullRequest, commits: undefined } }, 'the queue read carries the merge facts the menus need');
   f.mergeSettings = { ...f.mergeSettings, autoMergeAllowed: true }; f.autoMerge = { method: 'SQUASH', enabledAt };
   read = await f.client.mergeState(key, signal());
   assert.equal(read.autoMergeAllowed, true); assert.deepEqual(read.pullRequest.autoMergeRequest, { enabledAt, mergeMethod: 'SQUASH' });
-  assert.deepEqual(await f.client.mergeQueue(key, signal()), { queued: false, position: null, mergeWhenReady: { method: 'SQUASH', enabledAt } });
+  assert.deepEqual({ ...await f.client.mergeQueue(key, signal()), merge: undefined }, { queued: false, position: null, mergeWhenReady: { method: 'SQUASH', enabledAt }, merge: undefined });
   f.mergeSettings = { ...f.mergeSettings, queueEnabled: true }; f.autoMerge = { method: null, enabledAt };
   assert.deepEqual((await f.client.mergeQueue(key, signal()))?.mergeWhenReady, { method: 'QUEUE', enabledAt });
   const older = new GitHubClient({ get: async () => { throw new Error('unused'); }, mergeQueue: async () => ({ status: 200, headers: new Headers(), body: { data: { repository: { pullRequest: { isInMergeQueue: false, mergeQueueEntry: null } } } } }) });
@@ -316,6 +318,6 @@ test('connector applies merge when ready and its cancel to this PR and returns t
   const r = githubFixture(), refreshing = githubPullRequestConnector(() => r.client); r.mergeSettings = { ...r.mergeSettings, autoMergeAllowed: true, status: 'BLOCKED' };
   const context = (await refreshing.execute!(resource, 'pr.merge.options', signal()) as any).context;
   r.delay(async () => { if (r.merges.length || r.mergeCancels.length) throw new Error('offline'); });
-  await assert.rejects(refreshing.execute!(resource, 'pr.merge', signal(), { ...context, value: 'REBASE_WHEN_READY', requestId: 'x' }), (error: any) => error.outcomeUnknown === true && /^Merge when ready turned on, but refresh failed/.test(error.message));
-  await assert.rejects(refreshing.execute!(resource, 'pr.merge', signal(), { ...context, value: 'CANCEL_WHEN_READY', requestId: 'y' }), (error: any) => error.outcomeUnknown === true && /^Merge when ready cancelled, but refresh failed/.test(error.message));
+  assert.deepEqual(await refreshing.execute!(resource, 'pr.merge', signal(), { ...context, value: 'REBASE_WHEN_READY', requestId: 'x' }), { done: true, note: 'Done on GitHub. Reading the item after it failed; it reads again on its next poll. Do not send this again.', refreshFailed: 'Error' });
+  assert.deepEqual(await refreshing.execute!(resource, 'pr.merge', signal(), { ...context, value: 'CANCEL_WHEN_READY', requestId: 'y' }), { done: true, note: 'Done on GitHub. Reading the item after it failed; it reads again on its next poll. Do not send this again.', refreshFailed: 'Error' });
 });

@@ -57,7 +57,7 @@ async function fixture() {
   const shipped = { since: { runId: 95, commit: 'c'.repeat(40), url: 'https://github.com/acme/app/actions/runs/95' }, commits: 3, truncated: true,
     pulls: [{ number: 32, title: 'Export invoices as CSV', url: 'https://github.com/acme/app/pull/32' }, { number: 28, title: 'Batch billing exports', url: 'https://github.com/acme/app/pull/28' }] };
   const resources = { async context() { return { resourceId: 'rollout-r', title: 'App / Deploy', sourceUrl: 'https://github.com/acme/app/actions/runs/101', content: 'App / Deploy\nPassed · 3/3 jobs finished' }; },
-    async cached(nodeId: string) {
+    async lastProviderRead(nodeId: string) {
       const state = await control.read(), node = state.nodes.find(candidate => candidate.id === nodeId);
       if (node && isArchived(node, state.nodes)) return null;
       return nodeId === 'pr' ? { detail: { pull: { head: { sha: 'c'.repeat(40) }, base: { sha: 'b'.repeat(40) }, ...bodies[nodeId] } } } : nodeId in bodies ? { detail: { pull: bodies[nodeId] } } : { detail: observation }; },

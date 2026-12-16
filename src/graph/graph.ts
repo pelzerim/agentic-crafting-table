@@ -1,4 +1,4 @@
-import type { CardPips, ResourceIndicator } from '../resource-plugins/indicators.ts';
+import type { CardFill, CardPips, ResourceIndicator } from '../resource-plugins/indicators.ts';
 import type { AttentionOutcome } from './attention.ts';
 import { assertNoBlockingCycle, blockingAcyclic } from './blocking.ts';
 export const ITEM_SIZES = ['small', 'medium', 'large'] as const;
@@ -75,6 +75,8 @@ export interface GraphNode {
   indicators?: ResourceIndicator[];
   /** Card pips the item's type presentation draws, with their count line. */
   pips?: CardPips;
+  /** A status tint the provider asks for on the card's face. */
+  cardFill?: CardFill;
   /** Last observed change of activity, attention or indicators. */
   activityAt?: string;
   /** How many helpers (subagents, teammates) a working item has busy right now; absent means none. Only a working item has it. */

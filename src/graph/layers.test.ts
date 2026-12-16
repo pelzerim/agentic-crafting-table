@@ -59,3 +59,8 @@ test('a malformed state is passed through untouched, so the window reports it as
   const malformed = { nodes: 5, links: 5, resources: 5, todos: 5 } as unknown as Parameters<typeof presentLayer>[0];
   assert.deepEqual(presentLayer(malformed, 'map'), { state: malformed, layers: { below: { items: 0, projects: [], working: 0 } } });
 });
+
+test('an item the host keeps hidden in a project below the map is not counted in the Undermap count', () => {
+  const below = [{ id: 'stored', title: 'Stored', position: { x: 0, y: 0 }, belowAt: AT }, item('kept', 'stored'), item('helper', 'stored', { hiddenAt: AT, hideLabel: 'Review', activity: 'working' })];
+  assert.deepEqual(belowSummary(below), { items: 1, working: 0, projects: ['stored'] });
+});

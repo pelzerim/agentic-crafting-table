@@ -1,7 +1,7 @@
 import { isResourceUrl } from './url-input.ts';
 import * as z from 'zod/v4';
 import type { JsonObject, ResourceDraft, ResourceFields, ResourceMenuGroup, ResourcePluginDefinition, ResourceRecord } from './types.ts';
-import { fieldDefaults, fieldsSchema, validateFields } from './define.ts';
+import { dataProblem, fieldDefaults, fieldsSchema, validateFields, webLinkUrl } from './define.ts';
 import { localItemTitle } from './generated-title.ts';
 
 export type AttachmentCandidate = ResourceDraft & {
@@ -83,6 +83,7 @@ export class ResourcePluginRegistry {
           || typeof preset.description !== 'string' || !preset.description.trim()
           || (preset.fieldLines !== undefined && (!Number.isInteger(preset.fieldLines) || preset.fieldLines < 0 || preset.fieldLines > 6))
           || (preset.presentationPips !== undefined && typeof preset.presentationPips !== 'boolean')
+          || (preset.summaryWithCues !== undefined && typeof preset.summaryWithCues !== 'boolean')
           || (preset.nodeView !== undefined && typeof preset.nodeView !== 'boolean')
           || (preset.counts !== undefined && typeof preset.counts !== 'string')
           || (preset.tags !== undefined && typeof preset.tags !== 'string')
@@ -141,13 +142,35 @@ export class ResourcePluginRegistry {
     return JSON.stringify([resource.pluginId, resource.connectionId ?? '', key]);
   }
 
+  /** A new item's draft given as `{ url }`: a type created from a URL reads it with the matcher that finds attachment
+   * candidates. A type with a `url` field of its own keeps complete data as it is given. */
+  draftFromUrl(pluginId: string, draft: { title?: string; data: JsonObject }): { title?: string; data: JsonObject } {
+    const plugin = this.plugins.get(pluginId), { url, ...rest } = draft.data;
+    if (plugin?.creation?.mode !== 'url' || url === undefined) return draft;
+    const complete = plugin.fields?.url !== undefined && plugin.validateData(fieldDefaults(plugin.fields, undefined, draft.data));
+    if (complete && Object.keys(rest).length) return draft;
+    const match = typeof url === 'string' && isResourceUrl(url) ? plugin.matchInput?.(url.trim()) : undefined;
+    if (!match) { if (complete) return draft; throw new Error(dataProblem(plugin, draft.data, '"url" is not a URL this type takes')); }
+    const other = Object.keys(rest).find(key => Object.hasOwn(match.data, key) && JSON.stringify(rest[key]) !== JSON.stringify(match.data[key]));
+    if (other) throw new Error(dataProblem(plugin, draft.data, `"url" already gives "${other}" with another value; leave one of them out`));
+    return { title: draft.title ?? match.title, data: { ...match.data, ...rest } };
+  }
+
+  /** The title its own URL gives an item, until its provider or the person names it. */
+  private urlTitle(plugin: ResourcePluginDefinition, data: JsonObject): string | undefined {
+    if (plugin.creation?.mode !== 'url') return undefined;
+    const url = data[plugin.activation?.urlField ?? 'url'] ?? (plugin.webLink?.template ? webLinkUrl(plugin.webLink.template, data) : undefined);
+    return typeof url === 'string' ? plugin.matchInput?.(url)?.title.trim() || undefined : undefined;
+  }
+
   createRecord(pluginId: string, id: string, draft: Omit<ResourceDraft, 'title'> & { title?: string }): ResourceRecord {
     const plugin = this.plugins.get(pluginId);
     if (!plugin) throw new Error('Plugin is not installed');
     if (!plugin.creation) throw new Error('This item is created by its provider, not the inline form');
-    const title = draft.title === undefined ? localItemTitle(plugin, draft.data) : draft.title.trim();
-    if (!id.trim() || !title) throw new Error('Resource id and title are required');
-    if (!plugin.validateData(draft.data)) throw new Error('Resource data is invalid');
+    if (!id.trim()) throw new Error(`${pluginId}: resource id is required.`);
+    if (!plugin.validateData(draft.data)) throw new Error(dataProblem(plugin, draft.data));
+    const title = draft.title === undefined ? localItemTitle(plugin, draft.data) ?? this.urlTitle(plugin, draft.data) : draft.title.trim();
+    if (!title) throw new Error(`${pluginId}: title is required.`);
     return { id, pluginId, schemaVersion: plugin.schemaVersion, title, data: structuredClone(draft.data) };
   }
 
