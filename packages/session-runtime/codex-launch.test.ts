@@ -104,13 +104,13 @@ test('a hosted Codex launch opens on the service\'s prompt, keeps its launch dat
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
-test('a hosted Codex launch carries an opening prompt up to 200,000 characters whole and refuses a longer one in words', async () => {
+test('on macOS a hosted Codex launch carries an opening prompt up to 200,000 characters whole and refuses a longer one in words', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'craft-codex-hosted-size-'));
   try {
     const control = new WorkspaceControl(new MemoryStore());
     await control.apply({ type: 'project.create', id: 'p', title: 'Billing', workingDirectory: directory, position: { x: 0, y: 0 } }, 0);
     const request = () => ({ requestId: randomUUID(), nodeId: randomUUID(), resourceId: randomUUID(), pluginId: 'agent.session', title: 'Validate · App / Deploy', projectId: 'p', data: { provider: 'codex', model: 'fixture-model', cwd: directory } });
-    const input = { state: await control.read(), directory, runtime: { directory, electronRuntime: false, executable: '/host/node', entrypoint: '/host/session-supervisor.cjs' }, capability: { executable: '/native/codex', version: 'fixture' } };
+    const input = { state: await control.read(), directory, runtime: { directory, electronRuntime: false, executable: '/host/node', entrypoint: '/host/session-supervisor.cjs' }, capability: { executable: '/native/codex', version: 'fixture' }, platform: 'darwin' as const };
     const large = 'Check the rollout. ' + 'x'.repeat(45_000);
     assert.equal(prepareCodex({ ...input, request: request(), hosted: { prompt: large, data: {} } }).launch.native?.initialPrompt, large);
     const longest = 'y'.repeat(200_000);
